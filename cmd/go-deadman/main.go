@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -103,24 +104,44 @@ func writePresetList(w io.Writer) error {
 }
 
 func main() {
+	os.Exit(run(os.Args[1:], os.Args[0], os.Stdout, os.Stderr, realUI, 2*time.Second))
+}
+
+// realUI 以全螢幕模式執行畫面，直到使用者離開
+func realUI(m tea.Model) error {
+	_, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
+	return err
+}
+
+// run 是 main 的本體，回傳結束代碼；參數與輸出都由呼叫端提供以便測試。
+// ui 負責執行畫面並阻塞到結束；shutdownTimeout 是結束時等待 worker 停止的上限。
+func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model) error, shutdownTimeout time.Duration) int {
 	// 參數說明與畫面、README 一致使用英文；錯誤訊息維持中文
-	presetFlag := flag.String("preset", "", "built-in target list ("+strings.Join(presets.Names(), ", ")+"); default "+presets.Default)
-	configPath := flag.String("config", "", "path to an external YAML config; overrides -preset")
-	listPresets := flag.Bool("list-presets", false, "list the built-in presets and exit")
-	showVersion := flag.Bool("version", false, "print the version and exit")
-	flag.Parse()
+	fs := flag.NewFlagSet(exe, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	presetFlag := fs.String("preset", "", "built-in target list ("+strings.Join(presets.Names(), ", ")+"); default "+presets.Default)
+	configPath := fs.String("config", "", "path to an external YAML config; overrides -preset")
+	listPresets := fs.Bool("list-presets", false, "list the built-in presets and exit")
+	showVersion := fs.Bool("version", false, "print the version and exit")
+	if err := fs.Parse(args); err != nil {
+		// 與 flag.ExitOnError 相同：-h 結束代碼 0，其餘參數錯誤為 2（說明已由 fs 印出）
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
 	version = resolveVersion(version, buildInfoVersion())
 
 	switch {
 	case *showVersion:
-		fmt.Printf("go-deadman %s\n", version)
-		return
+		fmt.Fprintf(stdout, "go-deadman %s\n", version)
+		return 0
 	case *listPresets:
-		if err := writePresetList(os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+		if err := writePresetList(stdout); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
 		}
-		return
+		return 0
 	}
 
 	var data []byte
@@ -129,47 +150,57 @@ func main() {
 		// #nosec G304 -- 路徑由執行者以 -config 明確指定
 		b, err := os.ReadFile(*configPath)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "讀取設定檔 %s 失敗：%v\n", *configPath, err)
-			os.Exit(1)
+			fmt.Fprintf(stderr, "讀取設定檔 %s 失敗：%v\n", *configPath, err)
+			return 1
 		}
 		data, source = b, *configPath
 	} else {
-		name := choosePreset(*presetFlag, os.Args[0])
+		name := choosePreset(*presetFlag, exe)
 		b, err := presets.Get(name)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			fmt.Fprintln(stderr, err)
+			return 1
 		}
 		data, source = b, "preset "+name
 	}
 
 	cfg, err := monitor.LoadConfig(data)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "設定檔（%s）無效：%v\n", source, err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "設定檔（%s）無效：%v\n", source, err)
+		return 1
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	wait := cfg.Start(ctx)
 
 	hostname, _ := os.Hostname()
-	p := tea.NewProgram(tui.New(cfg, hostname, version), tea.WithAltScreen())
-	_, runErr := p.Run()
+	runErr := ui(tui.New(cfg, hostname, version))
 
-	// 停止所有 worker（含 pinger 與 ping 子行程）；最多等 2 秒
+	// 停止所有 worker（含 pinger 與 ping 子行程）；最多等 shutdownTimeout
 	cancel()
+	waitTimeout(wait, shutdownTimeout)
+
+	if runErr != nil {
+		fmt.Fprintf(stderr, "畫面執行失敗：%v\n", runErr)
+		return 1
+	}
+	return 0
+}
+
+// waitTimeout 等待 wait 返回，最多等 timeout；回傳是否在時限內完成。
+// 逾時時 wait 仍在背景執行，程式隨即結束，不再等待
+func waitTimeout(wait func(), timeout time.Duration) bool {
 	done := make(chan struct{})
 	go func() {
 		wait()
 		close(done)
 	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
-	}
-
-	if runErr != nil {
-		fmt.Fprintf(os.Stderr, "畫面執行失敗：%v\n", runErr)
-		os.Exit(1)
+		return true
+	case <-timer.C:
+		return false
 	}
 }

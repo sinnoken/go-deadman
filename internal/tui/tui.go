@@ -44,7 +44,8 @@ type model struct {
 
 // New 建立儀表板 model；worker 由呼叫端以 cfg.Start 啟動
 func New(cfg monitor.Config, hostname, version string) tea.Model {
-	return model{cfg: cfg, hostname: hostname, version: version}
+	// Init 已設定分頁標題，這裡同步記下，避免第一個 dataMsg 重送相同標題
+	return model{cfg: cfg, hostname: hostname, version: version, title: appTitle}
 }
 
 // ---------------------------------------------------------

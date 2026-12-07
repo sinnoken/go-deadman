@@ -1,0 +1,259 @@
+package tui
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
+
+	"go-deadman/internal/monitor"
+)
+
+// withANSI 讓 lipgloss 在測試中實際輸出 ANSI 色碼（測試沒有 TTY，預設為 Ascii 而不上色）。
+// 修改的是全域 renderer，使用它的測試不可呼叫 t.Parallel。
+func withANSI(t *testing.T) {
+	t.Helper()
+	prev := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.ANSI256)
+	t.Cleanup(func() { lipgloss.SetColorProfile(prev) })
+}
+
+var sgrRe = regexp.MustCompile("\x1b\\[([0-9;]*)m")
+
+// sgr 是一段 SGR 序列：pos 為在字串中的位置，params 為以分號分隔的參數
+type sgr struct {
+	pos    int
+	params []string
+}
+
+func (s sgr) reset() bool {
+	return len(s.params) == 0 || (len(s.params) == 1 && (s.params[0] == "0" || s.params[0] == ""))
+}
+
+func sgrsOf(s string) []sgr {
+	var out []sgr
+	for _, m := range sgrRe.FindAllStringSubmatchIndex(s, -1) {
+		out = append(out, sgr{pos: m[0], params: strings.Split(s[m[2]:m[3]], ";")})
+	}
+	return out
+}
+
+// styleAt 回傳 substr 第一次出現處生效中的 SGR 參數（未上色時為 nil）
+func styleAt(t *testing.T, s, substr string) []string {
+	t.Helper()
+	at := strings.Index(s, substr)
+	if at < 0 {
+		t.Fatalf("%q not found in %q", substr, s)
+	}
+	var cur []string
+	for _, q := range sgrsOf(s) {
+		if q.pos > at {
+			break
+		}
+		if q.reset() {
+			cur = nil
+		} else {
+			cur = append(cur, q.params...)
+		}
+	}
+	return cur
+}
+
+// hasParams 檢查 SGR 參數包含 want 的每一項（順序不拘）
+func hasParams(params []string, want ...string) bool {
+	for _, w := range want {
+		if !slices.Contains(params, w) {
+			return false
+		}
+	}
+	return true
+}
+
+// has256 檢查是否以 38;5;n 設定 256 色前景
+func has256(params []string, n string) bool {
+	for i := 0; i+2 < len(params); i++ {
+		if params[i] == "38" && params[i+1] == "5" && params[i+2] == n {
+			return true
+		}
+	}
+	return false
+}
+
+const (
+	sgrReverse   = "7"
+	sgrBrightRed = "91" // lipgloss.Color("9")
+	sgrBrightGrn = "92" // lipgloss.Color("10")
+	sgrBrightYel = "93" // lipgloss.Color("11")
+)
+
+// snapshotOf 依序寫入探測結果後回傳快照；名稱與位址固定，方便在列中定位
+func snapshotOf(results ...float64) monitor.Snapshot {
+	d := &monitor.Device{Name: "target", IP: "192.0.2.1"}
+	for _, r := range results {
+		d.UpdateStats(max(r, 0), r >= 0, true) // 負值代表丟包
+	}
+	return d.Snapshot()
+}
+
+var wideLayout = computeLayout(120, colsBoth, lossW)
+
+// assertWholeRow 檢查整列只有一組外層樣式：列首 SGR 含 want，之後到 reset 之間沒有內層 SGR，
+// 且 reset 落在 HISTORY 之前（HISTORY 的柱狀字元在 reset 之後才自行上色）
+func assertWholeRow(t *testing.T, row string, want ...string) {
+	t.Helper()
+	seqs := sgrsOf(row)
+	if len(seqs) < 2 {
+		t.Fatalf("row is not styled: %q", row)
+	}
+	open, closing := seqs[0], seqs[1]
+	if !hasParams(open.params, want...) {
+		t.Errorf("row opens with SGR %v, want %v", open.params, want)
+	}
+	if !closing.reset() {
+		t.Errorf("inner SGR %v inside a whole-row style: %q", closing.params, row)
+	}
+	body := row[open.pos:closing.pos]
+	if !strings.Contains(body, "target") || !strings.Contains(body, "192.0.2.1") {
+		t.Errorf("whole-row style does not cover the cells: %q", body)
+	}
+	if strings.ContainsAny(body, strings.Join(barChars, "")+lossChar) {
+		t.Errorf("whole-row style leaks into HISTORY: %q", body)
+	}
+}
+
+func TestFlashRowStyles(t *testing.T) {
+	withANSI(t)
+	ds := snapshotOf(5, -1) // 最近一次失敗
+	down := renderRow(wideLayout, ds, colsBoth, lossWindow, flashDown)
+	assertWholeRow(t, down, sgrReverse, sgrBrightRed)
+	if !strings.Contains(down, "FAIL") {
+		t.Errorf("flashDown row should still show FAIL: %q", down)
+	}
+
+	up := renderRow(wideLayout, snapshotOf(-1, 5), colsBoth, lossWindow, flashUp)
+	assertWholeRow(t, up, sgrReverse, sgrBrightGrn)
+}
+
+func TestFailedRowSuppressesCellColours(t *testing.T) {
+	withANSI(t)
+	row := renderRow(wideLayout, snapshotOf(300, -1), colsBoth, lossWindow, flashNone)
+	assertWholeRow(t, row, sgrBrightRed, "1")
+	if hasParams(sgrsOf(row)[0].params, sgrReverse) {
+		t.Error("a failed row that is not flashing must not be reversed")
+	}
+	// reset 之後的 HISTORY 仍各自上色：丟包為紅色 █
+	if p := styleAt(t, row, lossChar); !hasParams(p, sgrBrightRed) {
+		t.Errorf("history loss bar style = %v", p)
+	}
+}
+
+func TestLatencyColourBoundaries(t *testing.T) {
+	withANSI(t)
+	cases := []struct {
+		rtt  float64
+		cell string
+		want string
+	}{
+		{10, "10.0", sgrBrightGrn},
+		{49.9, "49.9", sgrBrightGrn},
+		{50, "50.0", sgrBrightYel},
+		{149, "149", sgrBrightYel},
+		{150, "150", sgrBrightRed},
+	}
+	for _, c := range cases {
+		row := renderRow(wideLayout, snapshotOf(c.rtt), colsBoth, lossWindow, flashNone)
+		// RTT 欄在 AVG 欄之前，第一次出現的數值就是 RTT
+		p := styleAt(t, row, c.cell)
+		if !hasParams(p, c.want) || len(p) != 1 {
+			t.Errorf("RTT %v: style %v, want only %s", c.rtt, p, c.want)
+		}
+		if seqs := sgrsOf(row); seqs[0].reset() || hasParams(seqs[0].params, sgrReverse) {
+			t.Errorf("RTT %v: healthy row must not be wrapped: %q", c.rtt, row)
+		}
+	}
+}
+
+func TestLossCellColours(t *testing.T) {
+	withANSI(t)
+	// LOSS50 樣本未滿 WindowSize：即使 50% 丟包也以灰色表示
+	row := renderRow(wideLayout, snapshotOf(-1, 5), colsBoth, lossWindow, flashNone)
+	if p := styleAt(t, row, "50%"); !has256(p, "240") {
+		t.Errorf("LOSS50 with few samples: style %v, want 38;5;240", p)
+	}
+
+	// 累計丟包率：1% 黃、5% 紅、0 不上色
+	results := func(lost int) []float64 {
+		r := make([]float64, 100)
+		for i := range r {
+			r[i] = 5
+		}
+		for i := range lost {
+			r[i] = -1 // 丟包放在最前面，最近一次仍成功
+		}
+		return r
+	}
+	for _, c := range []struct {
+		lost int
+		cell string
+		want string
+	}{
+		{1, "1.0%", sgrBrightYel},
+		{5, "5.0%", sgrBrightRed},
+		{0, "0%", ""},
+	} {
+		row := renderRow(wideLayout, snapshotOf(results(c.lost)...), colsBoth, lossTotal, flashNone)
+		p := styleAt(t, row, " "+c.cell)
+		switch {
+		case c.want == "" && p != nil:
+			t.Errorf("loss %s: style %v, want none", c.cell, p)
+		case c.want != "" && !hasParams(p, c.want):
+			t.Errorf("loss %s: style %v, want %s", c.cell, p, c.want)
+		}
+	}
+
+	// LOSS50 滿 WindowSize 筆後改依丟包率上色：1/50 = 2% 黃
+	full := make([]float64, monitor.WindowSize)
+	for i := range full {
+		full[i] = 5
+	}
+	full[0] = -1
+	row = renderRow(wideLayout, snapshotOf(full...), colsBoth, lossWindow, flashNone)
+	if p := styleAt(t, row, "2.0%"); !hasParams(p, sgrBrightYel) || has256(p, "240") {
+		t.Errorf("full LOSS50 at 2%%: style %v, want yellow", p)
+	}
+}
+
+func TestViewFlashReachesScreen(t *testing.T) {
+	withANSI(t)
+	m := testModel(t, 120)
+	now := time.Unix(1_000_000, 0)
+	m.now = func() time.Time { return now }
+	m.trackStates(now) // d[1] 最近一次失敗、d[3] DNS 失敗 → flashDown
+	if m.flashFor(m.cfg.Devices[1], now) != flashDown {
+		t.Fatal("d[1] should be flashing down")
+	}
+	var line string
+	for l := range strings.SplitSeq(m.View(), "\n") {
+		if strings.Contains(l, "168.95.1.1") {
+			line = l
+		}
+	}
+	if p := styleAt(t, line, "168.95.1.1"); !hasParams(p, sgrReverse, sgrBrightRed) {
+		t.Errorf("flashing row in View: style %v, want reverse red", p)
+	}
+
+	// 閃爍結束後回到一般失敗列：紅字但不反白
+	now = now.Add(2 * flashDur)
+	for l := range strings.SplitSeq(m.View(), "\n") {
+		if strings.Contains(l, "168.95.1.1") {
+			line = l
+		}
+	}
+	if p := styleAt(t, line, "168.95.1.1"); !hasParams(p, sgrBrightRed) || hasParams(p, sgrReverse) {
+		t.Errorf("failed row after flash: style %v, want red without reverse", p)
+	}
+}
