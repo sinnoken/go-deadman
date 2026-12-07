@@ -74,3 +74,14 @@ func TestResolveVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestPresetFromExeEveryName(t *testing.T) {
+	// 每個 preset 都要能由執行檔名選到自己，即使另一個名稱是它的後綴（dns 之於 root-dns）
+	for _, n := range presets.Names() {
+		for _, exe := range []string{"go-deadman-" + n + ".exe", "/usr/local/bin/go-deadman-" + n, `C:\tools\GO-DEADMAN-` + strings.ToUpper(n) + ".EXE"} {
+			if got := choosePreset("", exe); got != n {
+				t.Errorf("choosePreset(%q) = %q, want %q", exe, got, n)
+			}
+		}
+	}
+}

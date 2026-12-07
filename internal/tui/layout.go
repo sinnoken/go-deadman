@@ -2,8 +2,10 @@ package tui
 
 import (
 	"strings"
+	"unicode"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/rivo/uniseg"
 
 	"go-deadman/internal/monitor"
 )
@@ -129,11 +131,14 @@ func (l layout) render(c rowCells) string {
 	return b.String()
 }
 
-// truncWidth 依顯示寬度截斷（CJK 字元佔 2 格），超出時以 ".." 結尾
+// truncWidth 依顯示寬度截斷（CJK 字元佔 2 格），超出時以 ".." 結尾。
+// 以字素（grapheme）為單位計算：emoji 加變體選擇符（如 ☺️）或 ZWJ 序列要整組量寬，
+// 逐 rune 加總會低估寬度而超出欄位
 func truncWidth(s string, w int) string {
 	if w <= 0 {
 		return ""
 	}
+	s = sanitize(s)
 	if lipgloss.Width(s) <= w {
 		return s
 	}
@@ -144,15 +149,30 @@ func truncWidth(s string, w int) string {
 	limit := w - len(tail)
 	var b strings.Builder
 	cur := 0
-	for _, r := range s {
-		rw := lipgloss.Width(string(r))
-		if cur+rw > limit {
+	for g := uniseg.NewGraphemes(s); g.Next(); {
+		cluster := g.Str()
+		cw := lipgloss.Width(cluster)
+		if cur+cw > limit {
 			break
 		}
-		b.WriteRune(r)
-		cur += rw
+		b.WriteString(cluster)
+		cur += cw
 	}
 	return b.String() + tail
+}
+
+// sanitize 把控制字元（含 ESC）換成 '?'：名稱可能來自 YAML（例如 "\e[2J"），
+// 直接輸出會注入終端控制序列，也會讓寬度計算失準。只用於尚未上色的純文字。
+func sanitize(s string) string {
+	if strings.IndexFunc(s, unicode.IsControl) < 0 {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return '?'
+		}
+		return r
+	}, s)
 }
 
 func fitWidth(s string, w int) string {

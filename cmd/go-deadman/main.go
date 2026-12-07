@@ -49,15 +49,17 @@ func buildInfoVersion() string {
 }
 
 // presetFromExe 讓改名為 go-deadman-<preset>(.exe) 的執行檔預設使用該 preset，
-// 方便在 Windows 上直接雙擊執行不同清單
+// 方便在 Windows 上直接雙擊執行不同清單。多個名稱都符合時取最長者，
+// 否則 go-deadman-root-dns 會被 dns 搶先比對到
 func presetFromExe(exe string, names []string) string {
 	base := strings.ToLower(strings.TrimSuffix(filepath.Base(exe), filepath.Ext(exe)))
+	best := ""
 	for _, n := range names {
-		if strings.HasSuffix(base, "-"+n) {
-			return n
+		if strings.HasSuffix(base, "-"+n) && len(n) > len(best) {
+			best = n
 		}
 	}
-	return ""
+	return best
 }
 
 // choosePreset 的優先順序：-preset 參數 > 執行檔名稱 > presets.Default

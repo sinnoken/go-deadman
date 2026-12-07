@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -508,5 +509,44 @@ func TestUnresolvedAddress(t *testing.T) {
 	m := testModel(t, 120) // d[3] DNS 失敗、尚無 IP
 	if v := m.View(); !strings.Contains(v, "unresolved") {
 		t.Fatalf("DNS failure should show unresolved:\n%s", v)
+	}
+}
+
+func FuzzTruncWidth(f *testing.F) {
+	for _, s := range []string{"", "abc", "中華電信-HiNet-骨幹", "☺️☺️☺️☺️abc", "🏠 Router", "👨‍👩‍👧‍👦 family", "🇹🇼 Taiwan", "e\u0301clair"} {
+		f.Add(s, 5)
+	}
+	f.Fuzz(func(t *testing.T, s string, w int) {
+		// 名稱來自 YAML（解析器拒絕不合法的 UTF-8）或 DNS，不會是無效位元組
+		if !utf8.ValidString(s) {
+			t.Skip()
+		}
+		w = w % 64
+		if got := lipgloss.Width(truncWidth(s, w)); got > max(w, 0) {
+			t.Fatalf("truncWidth(%q, %d) is %d cells", s, w, got)
+		}
+		if w > 0 {
+			if got := lipgloss.Width(fitWidth(s, w)); got != w {
+				t.Fatalf("fitWidth(%q, %d) is %d cells", s, w, got)
+			}
+			if got := lipgloss.Width(padLeft(s, w)); got != w {
+				t.Fatalf("padLeft(%q, %d) is %d cells", s, w, got)
+			}
+		}
+	})
+}
+
+func TestNamesCannotInjectEscapes(t *testing.T) {
+	cfg, err := monitor.LoadConfig([]byte("devices:\n  - name: \"evil\\e[2J\\e]0;pwned\\a\"\n    ip: \"192.0.2.1\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Devices[0].UpdateStats(1, true, true)
+	v := model{cfg: cfg, width: 120, height: 20}.View()
+	if strings.ContainsAny(v, "\x1b\a") {
+		t.Fatalf("control characters from a name reached the screen: %q", v)
+	}
+	if !strings.Contains(v, "evil?[2J?]0;pwned?") {
+		t.Fatalf("name should be shown with control characters replaced:\n%s", v)
 	}
 }
