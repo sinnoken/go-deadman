@@ -105,25 +105,6 @@ func goWorker(t *testing.T, fn func(ctx context.Context)) {
 	})
 }
 
-// waitFor 輪詢直到 cond 成立或逾時；只給無法用假時間的測試（例如 Windows 真實 loopback）使用
-func waitFor(t *testing.T, d *Device, timeout time.Duration, cond func(*Device) bool) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		d.mu.RLock()
-		ok := cond(d)
-		d.mu.RUnlock()
-		if ok {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-	t.Fatalf("condition not met: Snt=%d Loss=%d LastOK=%v Native=%v DNSFail=%v Name=%q IP=%q",
-		d.Snt, d.Loss, d.LastOK, d.Native, d.DNSFail, d.Name, d.IP)
-}
-
 // advance 在 bubble 內推進假時間 d，並等其他 goroutine 處理完畢
 func advance(d time.Duration) {
 	time.Sleep(d)

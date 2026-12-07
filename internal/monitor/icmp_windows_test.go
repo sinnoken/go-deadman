@@ -82,3 +82,22 @@ func TestWindowsNativeWorkerEndToEnd(t *testing.T) {
 	goWorker(t, func(ctx context.Context) { runNative(ctx, d, "127.0.0.1", 100*time.Millisecond) })
 	waitFor(t, d, 3*time.Second, func(d *Device) bool { return d.Snt >= 3 && d.Native && d.Loss == 0 })
 }
+
+// waitFor 輪詢直到 cond 成立或逾時；只給無法用假時間的 Windows 真實 loopback 測試使用；放在 windows 專屬檔案，否則 Linux 的 lint 會判定為未使用
+func waitFor(t *testing.T, d *Device, timeout time.Duration, cond func(*Device) bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		d.mu.RLock()
+		ok := cond(d)
+		d.mu.RUnlock()
+		if ok {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	t.Fatalf("condition not met: Snt=%d Loss=%d LastOK=%v Native=%v DNSFail=%v Name=%q IP=%q",
+		d.Snt, d.Loss, d.LastOK, d.Native, d.DNSFail, d.Name, d.IP)
+}

@@ -134,11 +134,11 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 
 	switch {
 	case *showVersion:
-		fmt.Fprintf(stdout, "go-deadman %s\n", version)
+		_, _ = fmt.Fprintf(stdout, "go-deadman %s\n", version)
 		return 0
 	case *listPresets:
 		if err := writePresetList(stdout); err != nil {
-			fmt.Fprintln(stderr, err)
+			_, _ = fmt.Fprintln(stderr, err)
 			return 1
 		}
 		return 0
@@ -150,7 +150,7 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 		// #nosec G304 -- 路徑由執行者以 -config 明確指定
 		b, err := os.ReadFile(*configPath)
 		if err != nil {
-			fmt.Fprintf(stderr, "讀取設定檔 %s 失敗：%v\n", *configPath, err)
+			_, _ = fmt.Fprintf(stderr, "讀取設定檔 %s 失敗：%v\n", *configPath, err)
 			return 1
 		}
 		data, source = b, *configPath
@@ -158,7 +158,7 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 		name := choosePreset(*presetFlag, exe)
 		b, err := presets.Get(name)
 		if err != nil {
-			fmt.Fprintln(stderr, err)
+			_, _ = fmt.Fprintln(stderr, err)
 			return 1
 		}
 		data, source = b, "preset "+name
@@ -166,7 +166,7 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 
 	cfg, err := monitor.LoadConfig(data)
 	if err != nil {
-		fmt.Fprintf(stderr, "設定檔（%s）無效：%v\n", source, err)
+		_, _ = fmt.Fprintf(stderr, "設定檔（%s）無效：%v\n", source, err)
 		return 1
 	}
 
@@ -181,7 +181,7 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 	waitTimeout(wait, shutdownTimeout)
 
 	if runErr != nil {
-		fmt.Fprintf(stderr, "畫面執行失敗：%v\n", runErr)
+		_, _ = fmt.Fprintf(stderr, "畫面執行失敗：%v\n", runErr)
 		return 1
 	}
 	return 0

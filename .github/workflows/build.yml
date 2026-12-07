@@ -214,6 +214,7 @@ jobs:
           EXE: ${{ steps.build.outputs.exe }}
           WANT: go-deadman ${{ steps.ver.outputs.version }}
         run: |
+          set -o pipefail
           got=$("$EXE" -version)
           [ "$got" = "$WANT" ] || { echo "::error::-version printed '$got', want '$WANT'"; exit 1; }
           listed=$("$EXE" -list-presets | wc -l)

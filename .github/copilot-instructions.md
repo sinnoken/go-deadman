@@ -89,8 +89,10 @@ path is `go-deadman`, so `go install ...@vX` does not work.
     session can't start or stops on its own, `fallbackWorker` shells out to
     `ping` (`pingArgs` per OS) and parses output with `parseRTT`.
   - Seams for tests: `newEchoSession`, `runPing`, `lookupIP`, `lookupAddr`,
-    `dnsRetryMin/Max` are package variables. Worker tests replace them and must
-    stop their goroutines before restoring (see `goWorker` in `worker_test.go`).
+    `dnsRetryMin/Max` are package variables. Timed worker tests run inside
+    `testing/synctest` (fake time, no sleeps): replace seams on the outer `t`
+    so they are restored only after `synctest.Test` returns and every bubble
+    goroutine has exited; start workers in the bubble with `goWorker`.
 - `internal/tui`
   - `tui.go` — Bubble Tea model, keys, `View`, `renderRow`. Redraws on
     `monitor.Updates()`, throttled to `renderFPS`; rows beyond
