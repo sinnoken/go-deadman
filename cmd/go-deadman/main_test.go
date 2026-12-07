@@ -56,3 +56,21 @@ func TestWritePresetList(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveVersion(t *testing.T) {
+	cases := []struct {
+		ldflags, buildInfo, want string
+	}{
+		{"v1.2.3", "v9.9.9", "v1.2.3"},                                   // ldflags 優先
+		{devVersion, "v1.4.0", "v1.4.0"},                                 // build info 帶有正式版本
+		{"", "v1.4.0", "v1.4.0"},                                         // 空字串視同未設定
+		{devVersion, "(devel)", devVersion},                              // 沒有 VCS 資訊的建置
+		{devVersion, "", devVersion},                                     // 讀不到 build info
+		{devVersion, "v0.0.0-20261208-abcdef", "v0.0.0-20261208-abcdef"}, // pseudo-version 照用
+	}
+	for _, c := range cases {
+		if got := resolveVersion(c.ldflags, c.buildInfo); got != c.want {
+			t.Errorf("resolveVersion(%q, %q) = %q, want %q", c.ldflags, c.buildInfo, got, c.want)
+		}
+	}
+}

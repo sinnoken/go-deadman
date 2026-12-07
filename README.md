@@ -32,6 +32,8 @@ Grab a zip from [Releases](https://github.com/sinnoken/go-deadman/releases):
 |---|---|
 | `go-deadman-windows-amd64.zip` | Windows x64 |
 | `go-deadman-darwin-arm64.zip` | macOS Apple Silicon (M-series, MacBook Neo) |
+| `go-deadman-linux-amd64.zip` | Linux x64 (static binary) |
+| `go-deadman-linux-arm64.zip` | Linux ARM64 (static binary) |
 
 Each binary contains every [preset](#-presets) — pick one with `-preset`.
 
@@ -78,7 +80,7 @@ The list scrolls when it is taller than the terminal; the footer then shows `Row
 | OS | Native mode needs |
 |---|---|
 | **Windows** | Nothing extra for IPv4 (uses the `IcmpSendEcho` API, timed with `QueryPerformanceCounter`); IPv6 targets need **Administrator** |
-| **Linux** | Unprivileged ICMP (`net.ipv4.ping_group_range`), enabled on most distros |
+| **Linux** | Unprivileged ICMP: your group must be in `net.ipv4.ping_group_range` (enabled on most distros; check with `sysctl net.ipv4.ping_group_range`) |
 | **macOS** | Nothing extra |
 
 Without it, each target **falls back** to the OS `ping` command automatically. The subtitle shows `Probe: native`, `fallback` or `mixed (n/m native)`.
@@ -183,6 +185,8 @@ Requires Go 1.26+.
 go build -trimpath -ldflags="-s -w" -o go-deadman ./cmd/go-deadman
 ```
 
+Inside a git checkout, a plain build reports the pseudo-version Go derives from git (e.g. `v1.16.1-0.20261207171957-ac7cd3bee9d9`, with `+dirty` for uncommitted changes); without VCS info (`-buildvcs=false`, a source archive) it reports `dev`. Release builds inject the tag with `-ldflags "-X main.version=vX.Y.Z"`.
+
 Every `presets/*.yaml` is embedded; adding a file there adds a preset. Each needs a `description:`, and `TestLoadConfigPresets` rejects duplicate targets and themed presets with more than 16 targets.
 
 Windows icon and version info (optional):
@@ -210,7 +214,7 @@ go test ./...                     # add -race where cgo is available
 go test ./internal/monitor -run '^TestProbeTracker$' -count=1
 ```
 
-CI (`.github/workflows/build.yml`) runs a tidy check, gofmt, vet, race tests, a coverage gate (`internal/monitor` ≥ 80%), golangci-lint, govulncheck and gosec on every push and PR, plus `go test` on Windows and macOS runners. All actions are pinned to commit SHAs and tools to fixed versions (Dependabot proposes updates). Pushing a `v*` tag builds every platform, attests the binaries and publishes a release; the tag becomes the app version and the Windows file version.
+CI (`.github/workflows/build.yml`) runs a tidy check, gofmt, vet, race tests, a coverage gate (`internal/monitor` ≥ 80%), golangci-lint, govulncheck and gosec on every push and PR, plus `go test` on a Windows runner (and on macOS for pushes to `main`, tags and manual runs; PRs skip it because macOS runners queue for a long time). All actions are pinned to commit SHAs and tools to fixed versions (Dependabot proposes updates). Pushing a `v*` tag builds every platform, attests the binaries and publishes a release; the tag becomes the app version and the Windows file version.
 
 The ping workers are unit-tested without network access: `newEchoSession`, `runPing` and the DNS lookups are package variables that tests replace with fakes.
 

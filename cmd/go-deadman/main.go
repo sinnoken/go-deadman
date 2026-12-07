@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -20,8 +21,32 @@ import (
 	"go-deadman/presets"
 )
 
-// version 於 CI 建置時以 -ldflags "-X main.version=..." 覆寫為 tag 名稱
-var version = "v1.16.0"
+// version 於 CI 建置時以 -ldflags "-X main.version=..." 覆寫為 tag 名稱；
+// 未覆寫時保持 devVersion，由 resolveVersion 改用 build info 的模組版本
+var version = devVersion
+
+const devVersion = "dev"
+
+// resolveVersion：ldflags 有設定就用；否則採用 build info 的模組版本——
+// 在 git checkout 內建置時是 Go 由 VCS 產生的 pseudo-version（有未提交改動時帶 +dirty）；
+// 沒有 VCS 資訊（-buildvcs=false、原始碼壓縮檔）時為 "(devel)"，與空字串一樣改回 dev
+func resolveVersion(ldflags, buildInfo string) string {
+	if ldflags != "" && ldflags != devVersion {
+		return ldflags
+	}
+	if buildInfo != "" && buildInfo != "(devel)" {
+		return buildInfo
+	}
+	return devVersion
+}
+
+// buildInfoVersion 回傳執行檔內嵌的主模組版本，讀不到時回傳空字串
+func buildInfoVersion() string {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		return bi.Main.Version
+	}
+	return ""
+}
 
 // presetFromExe 讓改名為 go-deadman-<preset>(.exe) 的執行檔預設使用該 preset，
 // 方便在 Windows 上直接雙擊執行不同清單
@@ -81,6 +106,7 @@ func main() {
 	listPresets := flag.Bool("list-presets", false, "列出內嵌 preset 後結束")
 	showVersion := flag.Bool("version", false, "顯示版本後結束")
 	flag.Parse()
+	version = resolveVersion(version, buildInfoVersion())
 
 	switch {
 	case *showVersion:

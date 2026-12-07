@@ -13,9 +13,10 @@ on:
 permissions:
   contents: read
 
-# 同一分支或 PR 的新提交取消舊的執行；tag 與 main 的 push 不取消，以免發版或 main 的結果中斷
+# PR 的新提交取消同一 PR 的舊執行。其他事件（push、tag、手動觸發）各用 run_id 自成一組：
+# 同組的排隊執行會被更新的排隊執行取消（不受 cancel-in-progress 影響），共用 ref 會讓 main 的結果遺失
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -101,13 +102,28 @@ jobs:
           echo "test=$TEST lint=$LINT"
           [ "$TEST" = success ] && [ "$LINT" = success ]
 
-  test-os:
-    name: Test on ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  # 以固定名稱的獨立 job 撰寫（不用 matrix）：matrix job 被 if 略過時名稱不會展開，對不上 ruleset 的必要檢查
+  test-windows:
+    name: Test on windows-latest
+    runs-on: windows-latest
     timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+
+      - run: go test -count=1 ./...
+
+  # macOS 沒有專屬程式碼（與 Linux 同走 pro-bing，darwin 已在 test job 中 vet），
+  # 而 macOS runner 常大排長龍，所以 PR 不跑、也不列為必要檢查；push 到 main、tag 與手動觸發才跑，
+  # 發版的 build 仍須等它通過
+  test-macos:
+    name: Test on macos-latest
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -119,7 +135,7 @@ jobs:
 
   build:
     name: Build ${{ matrix.goos }}-${{ matrix.goarch }}
-    needs: [test, lint, test-os]
+    needs: [test, lint, test-windows, test-macos]
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -129,12 +145,15 @@ jobs:
       attestations: write
     strategy:
       matrix:
-        goos: [windows, darwin]
         include:
           - goos: windows
             goarch: amd64
           - goos: darwin
             goarch: arm64   # Apple Silicon（含 MacBook Neo）；Go linker 會自動 ad-hoc 簽章
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
     env:
       GOOS: ${{ matrix.goos }}
       GOARCH: ${{ matrix.goarch }}
@@ -142,9 +161,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # 發布用的執行檔鎖定 Go 的 patch 版本，同一個 tag 重建會得到相同的二進位；
+      # test/lint 仍跟 stable，升級這裡時要刻意改（並確認 CI 在新版本上已通過）
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: stable
+          go-version: '1.27.4'
 
       - name: Resolve version
         id: ver

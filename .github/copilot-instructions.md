@@ -2,7 +2,8 @@
 
 ## Build, test, and lint
 
-`go.mod` and `go.sum` are committed; no setup step is needed. Every
+Requires Go 1.26+ (`go.mod`: `go 1.26.0`); `go.mod` and `go.sum` are
+committed, so no setup step is needed. Every
 `presets/*.yaml` is embedded and chosen at runtime:
 
 ```sh
@@ -17,7 +18,7 @@ Validation (mirrors CI in `.github/workflows/build.yml`):
 go mod tidy -diff
 gofmt -l .
 go vet ./... && GOOS=windows go vet ./... && GOOS=darwin go vet ./...
-go test -race -count=1 ./...
+go test -race -count=1 -cover ./...   # CI gate: internal/monitor >= 80%
 golangci-lint run --timeout=5m
 govulncheck ./...
 gosec ./...
@@ -25,10 +26,33 @@ gosec ./...
 
 Run a single test with `go test ./internal/monitor -run '^TestName$' -count=1`.
 
-CI builds one zip per platform (Windows amd64, macOS arm64) on `v*` tags or manual dispatch.
-The tag is injected via `-X main.version` and `go-winres make --in
-winres/winres.json --out cmd/go-deadman/rsrc --product-version/--file-version`;
-binaries get a build-provenance attestation.
+CI jobs run in parallel: "Test (race, coverage)" (tidy, gofmt, vet, then race
+tests and the coverage gate in a single `go test`), "Lint and security scan"
+(golangci-lint, govulncheck, gosec), "Test on windows-latest" and "Test on
+macos-latest". The gate job "Test, lint and security scan" aggregates the first
+two; it and "Test on windows-latest" are the required checks in the `main`
+ruleset, so change the ruleset before renaming either. The macOS test is a
+separate job that skips pull requests (macOS runners queue for a long time and
+there is no macOS-specific code); it runs on pushes to main, tags and manual
+dispatch, and release builds wait for it. OS tests are separate named jobs, not
+a matrix: a matrix job skipped by `if` reports an unexpanded name that never
+matches a required check.
+Pull requests have no `paths-ignore` (a skipped required check would block
+docs-only PRs), concurrency cancels superseded PR runs, and every job sets
+`timeout-minutes`.
+
+On `v*` tags or manual dispatch CI builds one zip per platform (Windows amd64,
+macOS arm64, Linux amd64/arm64; `CGO_ENABLED=0`). Release builds pin an exact
+Go patch version in `setup-go` (test/lint jobs follow `stable`); bump it
+deliberately after CI passes on that version. The tag is injected via
+`-X main.version` and `go-winres make --in winres/winres.json --out
+cmd/go-deadman/rsrc --product-version/--file-version`;
+binaries get a build-provenance attestation. Without ldflags `main.version`
+stays the sentinel `dev` and `resolveVersion` falls back to the module version
+from `runtime/debug` build info: inside a git checkout that is Go's VCS
+pseudo-version (with `+dirty` for uncommitted changes); without VCS info it is
+`(devel)` and the result stays `dev`. Releases need no code change. The module
+path is `go-deadman`, so `go install ...@vX` does not work.
 
 ## Architecture
 
@@ -50,8 +74,10 @@ binaries get a build-provenance attestation.
     workers start.
   - `stats.go` — `Device.UpdateStats` is the only place probe results are
     recorded (loss, SNT, last RTT/`LastOK`, moving average, jitter, history).
-    `Device.Snapshot` gives the renderer a consistent copy; `Updates()` signals
-    data changes.
+    `Device.Snapshot` gives the renderer a consistent copy;
+    `Snapshot.WindowLossRate` computes loss over the last `WindowSize` (50)
+    settled probes from `History` (a compile-time check enforces
+    `HistSize >= WindowSize`); `Updates()` signals data changes.
   - `ping.go` — `runDevice` fills a missing name (reverse DNS) or IP (resolving
     `host`, else `name`, retrying with backoff; `preferIPv4` picks the first
     IPv4 because Windows non-admin has a native path only for IPv4), then `deviceWorker` runs `runNative`: an
@@ -65,19 +91,34 @@ binaries get a build-provenance attestation.
   - Seams for tests: `newEchoSession`, `runPing`, `lookupIP`, `lookupAddr`,
     `dnsRetryMin/Max` are package variables. Worker tests replace them and must
     stop their goroutines before restoring (see `goWorker` in `worker_test.go`).
-- `internal/tui` — redraws on `monitor.Updates()`, throttled to `renderFPS`.
-  `computeLayout` assigns column widths by priority so no line exceeds the
-  terminal width; rows beyond `height - chromeRows` scroll via `offset`.
+- `internal/tui`
+  - `tui.go` — Bubble Tea model, keys, `View`, `renderRow`. Redraws on
+    `monitor.Updates()`, throttled to `renderFPS`; rows beyond
+    `height - chromeRows` scroll via `offset`. The subtitle shows
+    `Probe: native|fallback|mixed (n/m native)` (`probeMode`); the footer
+    carries `Unit: ms`.
+  - `layout.go` — `colMode` (`Tab`: HOSTNAME+ADDRESS → HOSTNAME → ADDRESS) and
+    `computeLayout(width, colMode, lossW)`, which assigns widths by priority so
+    no line exceeds the terminal width. Columns drop in the order HISTORY, JIT,
+    AVG, ADDRESS, LOSS; the first column and RTT always stay.
+  - `format.go` — `lossMode` (`l`: `LOSS50` → `LOSS` → `LOST/SNT`),
+    `formatLoss`, `lossStyle`, `compactCount`, `fmtMs`.
+  - `history.go` — `renderHistory`, `barLevel`, `latencyStyle`.
 
 ## Conventions
 
 - Record results from both ping paths only through `Device.UpdateStats`; guard
   shared `Device` fields with its mutex and read them via `Snapshot()`.
-- Metric definitions are fixed (see README "Columns"): non-zero loss never
-  renders as `0%`; a failed latest probe shows `FAIL`; jitter pairs only
-  adjacent successful probes; SNT counts settled probes.
+- Metric definitions are fixed (see README "Columns"; update it and the tests
+  together): non-zero loss never renders as `0%` nor rounds up to `100%`;
+  non-zero loss is yellow < 5%, red ≥ 5%; RTT is colored by latency like HISTORY
+  (< 50 ms green, < 150 ms yellow, else red); a failed latest probe shows
+  `FAIL`; RTT/AVG/JIT use 3/2/1/0 decimals below 1/10/100 ms and above
+  (`numW` = 6); jitter pairs only adjacent successful probes; SNT counts
+  settled probes and appears only in `LOST/SNT`.
 - Measure text with `lipgloss.Width` / `truncWidth` / `fitWidth`, not `len`, so
-  CJK names lay out correctly (`TestViewFitsWidth` checks widths 20–200).
+  CJK names lay out correctly (`TestViewFitsWidth` checks widths 20–200,
+  `TestViewFitsWidthAllModes` every `colMode` × `lossMode`).
 - Keep presets on the same schema; `TestLoadConfigPresets` validates every one
   and `checkPresetContent` requires a `description`, no duplicate targets and
   1–16 targets per themed preset (`internet` and `tasks` exempt).

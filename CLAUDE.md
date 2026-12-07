@@ -12,15 +12,16 @@ go-deadman 是以 Bubble Tea 製作的 TUI，持續對一組目標發送 ICMP pi
 
 ```sh
 go build -trimpath -ldflags="-s -w" -o go-deadman ./cmd/go-deadman   # 內嵌所有 presets/*.yaml
-go vet ./... && GOOS=linux go vet ./... && GOOS=darwin go vet ./...
+go vet ./... && GOOS=windows go vet ./... && GOOS=darwin go vet ./...
 go test -count=1 ./...
 go test ./internal/monitor -run '^TestName$' -count=1
 ```
 
 - 使用者本機可能沒有安裝 Go，平常靠 GitHub Actions 編譯與驗證。若需要在本機驗證，就在 scratchpad 放一份免安裝的 Go 來跑，不要裝到系統上。
-- Windows 本機沒有 cgo，`-race` 只在 CI 上跑。
+- `-race` 需要 cgo；本機沒有 cgo（例如 Windows）就交給 CI 跑。CI 的 race 測試與 `internal/monitor` 覆蓋率門檻是同一次 `go test`。
 - CI 會執行 `go mod tidy -diff` 與 `gofmt -l .`，go.mod 沒 tidy 或沒跑 gofmt 都會失敗。
 - CI 的 action 都鎖 commit SHA、工具都鎖版本；更新時一併更新註解中的版本號。gosec 目前鎖在 master 的 commit，因為正式版 v2.29.0 不支援 Go 1.27。
+- main 的 ruleset 要求的必要檢查是彙總 job「Test, lint and security scan」（`gate`）與「Test on windows-latest」，改名前要先改 ruleset。macOS 測試是獨立 job、PR 不跑（runner 常排很久，且沒有 macOS 專屬程式碼），只在 push 到 main、tag 與手動觸發時跑，發版的 build 仍會等它；OS 測試不要寫成 matrix，因為被 `if` 略過的 matrix job 名稱不會展開，對不上必要檢查。PR 觸發不可加 `paths-ignore`，否則只改文件的 PR 永遠等不到必要檢查。每個 job 都要設 `timeout-minutes`。
 
 ## 架構重點
 
@@ -33,7 +34,7 @@ go test ./internal/monitor -run '^TestName$' -count=1
 - worker 的生命週期由 `main` 控制：`cfg.Start(ctx)` 啟動，結束時 cancel 並等待（最多 2 秒）。新增任何會等待或阻塞的程式碼，都要能被 ctx 中斷（用 `sleepCtx`、`CommandContext`、`DefaultResolver` 的 ctx 版本）。
 - 測試替換點：`newEchoSession`、`runPing`、`lookupIP`、`lookupAddr`、`dnsRetryMin/Max`。替換後必須在 cleanup 時先停掉 worker 再還原（`worker_test.go` 的 `goWorker`），否則 CI 的 `-race` 會抓到。`internal/monitor` 覆蓋率要維持 ≥ 80%（CI 有門檻）。
 - 重繪是按需觸發：`signalUpdate()` → `monitor.Updates()` → tui 的 `dataMsg`，再以 `renderFPS` 節流。新增會改變畫面的狀態時，記得呼叫 `signalUpdate()`。
-- 列數超過 `height - chromeRows` 時以 `offset` 捲動；欄寬由 `computeLayout` 依優先順序分配；文字寬度一律用 `lipgloss.Width`／`truncWidth`／`fitWidth` 計算（CJK 佔 2 格）。
+- 列數超過 `height - chromeRows` 時以 `offset` 捲動；欄寬由 `computeLayout(width, colMode, lossW)` 分配，變窄時依序捨棄 HISTORY、JIT、AVG、ADDRESS、LOSS，第一欄與 RTT 永遠保留。`Tab` 切換名稱欄（`colMode`）、`l` 切換 LOSS 欄（`lossMode`），新增欄位或模式時要讓 `TestViewFitsWidthAllModes` 涵蓋。文字寬度一律用 `lipgloss.Width`／`truncWidth`／`fitWidth` 計算（CJK 佔 2 格）。
 
 ## Preset 規則
 
@@ -45,17 +46,18 @@ go test ./internal/monitor -run '^TestName$' -count=1
 
 ## 指標定義
 
-- 非零丟包不會顯示成 `0%`，未滿 100% 也不會進位成 `100%`。
-- 最近一次探測失敗時，RTT 欄顯示 `FAIL`。
+- LOSS 欄以 `l` 循環三種模式：`LOSS50`（預設，最近 `WindowSize`=50 筆已結算探測，`Snapshot.WindowLossRate` 由 History 計算，因此 `stats.go` 以編譯期檢查保證 `HistSize >= WindowSize`）→ `LOSS`（lost ÷ SNT）→ `LOST/SNT`（次數，超過 100000 以 k/M 縮寫）。
+- 非零丟包不會顯示成 `0%`，未滿 100% 也不會進位成 `100%`；非零丟包 <5% 黃、≥5% 紅。
+- 最近一次探測失敗時，RTT 欄顯示 `FAIL`；RTT 依延遲上色，門檻與 HISTORY 相同。RTT／AVG／JIT 的小數位數隨數值縮減（`fmtMs`，最寬 `numW`=6），單位 ms 寫在頁尾。
 - jitter 只配對相鄰兩次都成功的探測。
-- SNT 是已結算（回覆或逾時）的探測數。
+- SNT 是已結算（回覆或逾時）的探測數，只出現在 `LOST/SNT` 模式。
 - 探測逾時為 `max(interval, 1s)`，native 與 fallback 共用。
-- HISTORY：柱高為對數刻度（底數 2.4），最高只到 `▇`；顏色依絕對延遲（<50ms 綠、<150ms 黃、其餘紅）；`█` 專門代表掉包（紅色）。`Heartbeat` 只存 RTT 與成功與否，字元與顏色由 `tui.renderHistory` 決定。
+- HISTORY：柱高為對數刻度（底數 2.4），最高只到 `▇`；顏色依絕對延遲（<50ms 綠、<150ms 黃、其餘紅）；`█` 專門代表掉包（紅色）。`Heartbeat` 只存 RTT 與成功與否，字元與顏色由 `tui.renderHistory`（`history.go`）決定。
 
 修改指標時要同步更新 README 的「Columns」一節與測試。
 
 ## 發布
 
-推送 `v*` tag 即會觸發建置（每個平台一個 zip）、attestation 與 Release；版本號會由 tag 注入 `main.version` 與 winres。Release 是 zip 包，裡面的執行檔固定命名為 `go-deadman.exe`，與 winres 的 `OriginalFilename` 一致，請勿改成不一致的名稱。`cmd/go-deadman/main.go` 的 `version` 預設值請一併更新。
+推送 `v*` tag 即會觸發建置（每個平台一個 zip）、attestation 與 Release；版本號會由 tag 注入 `main.version` 與 winres。`main.version` 的預設值是哨兵值 `dev`，未經 ldflags 注入時由 `resolveVersion` 改用 build info 的模組版本（git checkout 內建置時是 VCS pseudo-version，可能帶 `+dirty`；沒有 VCS 資訊才是 `dev`），發版時不需要改程式碼。module 路徑是 `go-deadman`，所以 `go install …@vX` 不可用。發布用的 build job 把 Go 鎖在確切的 patch 版本（test／lint 跟 `stable`），升級時要刻意改並確認 CI 已在該版本通過。Windows zip 裡的執行檔固定命名為 `go-deadman.exe`，與 winres 的 `OriginalFilename` 一致，請勿改成不一致的名稱。
 
 `docs/screenshot.png` 是用真實資料產生的：暫時加一個測試去啟動 internet preset、等 90 秒後輸出 `View()` 的 ANSI 文字，再用 `charmbracelet/freeze --language ansi` 轉成 PNG。轉圖時要給足夠的 `--width`，因為方塊字元在 freeze 的預設字型下較寬。
