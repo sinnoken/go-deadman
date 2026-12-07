@@ -57,11 +57,11 @@ func TestViewFitsWidth(t *testing.T) {
 }
 
 func TestComputeLayoutPriority(t *testing.T) {
-	narrow := computeLayout(40)
+	narrow := computeLayout(40, colsBoth)
 	if narrow.name == 0 || narrow.hist != 0 || narrow.snt {
 		t.Errorf("narrow layout = %+v", narrow)
 	}
-	wide := computeLayout(200)
+	wide := computeLayout(200, colsBoth)
 	if !wide.loss || wide.addr == 0 || !wide.avg || !wide.jit || !wide.snt || wide.hist != monitor.HistSize {
 		t.Errorf("wide layout = %+v", wide)
 	}
@@ -139,6 +139,8 @@ func press(m model, key string) model {
 		msg = tea.KeyMsg{Type: tea.KeyEnd}
 	case "home":
 		msg = tea.KeyMsg{Type: tea.KeyHome}
+	case "tab":
+		msg = tea.KeyMsg{Type: tea.KeyTab}
 	default:
 		msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}
 	}
@@ -186,6 +188,45 @@ func TestScrolling(t *testing.T) {
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 80})
 	if v := next.(model).View(); strings.Contains(v, "Rows ") || !strings.Contains(v, first) {
 		t.Error("full-height view should not scroll")
+	}
+}
+
+func TestTabCyclesColumns(t *testing.T) {
+	m := testModel(t, 100)
+	if v := m.View(); !strings.Contains(v, "HOSTNAME") || !strings.Contains(v, "ADDRESS") || !strings.Contains(v, "168.95.1.1") {
+		t.Fatalf("default view should show both columns:\n%s", v)
+	}
+	both := computeLayout(100, colsBoth)
+
+	m = press(m, "tab")
+	if v := m.View(); !strings.Contains(v, "HOSTNAME") || strings.Contains(v, "ADDRESS") || strings.Contains(v, "168.95.1.1") {
+		t.Fatalf("name mode should hide addresses:\n%s", v)
+	}
+	if l := computeLayout(100, colsName); l.addr != 0 || l.hist <= both.hist {
+		t.Errorf("single column should free space for HISTORY: both=%+v name=%+v", both, l)
+	}
+
+	m = press(m, "tab")
+	if v := m.View(); strings.Contains(v, "HOSTNAME") || !strings.Contains(v, "ADDRESS") || !strings.Contains(v, "168.95.1.1") || strings.Contains(v, "HiNet") {
+		t.Fatalf("addr mode should show only addresses:\n%s", v)
+	}
+
+	if press(m, "tab").cols != colsBoth {
+		t.Error("tab should cycle back to both columns")
+	}
+}
+
+func TestViewFitsWidthAllModes(t *testing.T) {
+	for _, cols := range []colMode{colsName, colsAddr} {
+		for width := 20; width <= 200; width++ {
+			m := testModel(t, width)
+			m.cols = cols
+			for i, line := range strings.Split(m.View(), "\n") {
+				if w := lipgloss.Width(line); w > width {
+					t.Fatalf("mode %d width %d: line %d is %d cells", cols, width, i, w)
+				}
+			}
+		}
 	}
 }
 

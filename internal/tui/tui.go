@@ -31,6 +31,7 @@ type model struct {
 	width    int
 	height   int
 	offset   int // 第一個可見資料列的索引
+	cols     colMode
 	hostname string
 	version  string
 }
@@ -68,6 +69,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.String() {
 		case "q", "ctrl+c":
 			return m, tea.Quit
+		case "tab":
+			m.cols = (m.cols + 1) % colModes
 		case "up", "k":
 			m.offset = m.clampOffset(m.offset - 1)
 		case "down", "j":
@@ -122,6 +125,24 @@ const (
 	histGapW = 2
 )
 
+// colMode 決定名稱與位址要顯示哪幾欄，以 Tab 循環切換
+type colMode int
+
+const (
+	colsBoth colMode = iota // HOSTNAME 與 ADDRESS 兩欄
+	colsName                // 只顯示 HOSTNAME
+	colsAddr                // 只顯示 ADDRESS（佔用名稱欄的位置）
+	colModes
+)
+
+// label 是第一欄的表頭
+func (c colMode) label() string {
+	if c == colsAddr {
+		return "ADDRESS"
+	}
+	return "HOSTNAME"
+}
+
 // layout 描述各欄位寬度；0 / false 表示隱藏
 type layout struct {
 	name, addr          int
@@ -129,10 +150,11 @@ type layout struct {
 	hist                int
 }
 
-// computeLayout 依優先順序配置欄位：HOSTNAME 與 RTT 一定保留，
-// 接著依序是 LOSS、ADDRESS、AVG、JIT、SNT，剩餘空間給 HISTORY，
+// computeLayout 依優先順序配置欄位：第一欄與 RTT 一定保留，
+// 接著依序是 LOSS、ADDRESS（僅 colsBoth）、AVG、JIT、SNT，剩餘空間給 HISTORY，
 // 名稱欄則在空間充裕時加寬。整列寬度不會超過 width。
-func computeLayout(width int) layout {
+// colsName／colsAddr 只有一欄，第一欄放名稱或位址，ADDRESS 欄不配置。
+func computeLayout(width int, cols colMode) layout {
 	var l layout
 	free := width - indW - (1 + numW)
 	l.name = max(min(free, colMin), 1)
@@ -156,7 +178,7 @@ func computeLayout(width int) layout {
 	}
 
 	l.loss = take(1 + lossW)
-	if take(1 + colMin) {
+	if cols == colsBoth && take(1+colMin) {
 		l.addr = colMin
 	}
 	l.avg = take(1 + numW)
@@ -318,7 +340,7 @@ func (m model) View() string {
 	if m.height == 0 || m.width == 0 {
 		return " Loading..."
 	}
-	l := computeLayout(m.width)
+	l := computeLayout(m.width, m.cols)
 	var s strings.Builder
 
 	s.WriteString(lipgloss.PlaceHorizontal(m.width, lipgloss.Center, titleStyle.Render("go-deadman")) + "\n")
@@ -326,7 +348,7 @@ func (m model) View() string {
 	s.WriteString(lipgloss.PlaceHorizontal(m.width, lipgloss.Center, dimStyle.Render(truncWidth(subTitle, m.width))) + "\n\n")
 
 	header := strings.Repeat(" ", indW) + l.render(rowCells{
-		name: "HOSTNAME", addr: "ADDRESS", loss: "LOSS",
+		name: m.cols.label(), addr: "ADDRESS", loss: "LOSS",
 		rtt: "RTT(ms)", avg: "AVG(ms)", jit: "JIT(ms)", snt: "SNT ",
 	})
 	if l.hist > 0 {
@@ -343,10 +365,10 @@ func (m model) View() string {
 			s.WriteString(dimStyle.Render(strings.Repeat(" ", indW)+strings.Repeat("-", max(m.width-indW, 0))) + "\n")
 			continue
 		}
-		s.WriteString(renderRow(l, d.Snapshot()) + "\n")
+		s.WriteString(renderRow(l, d.Snapshot(), m.cols) + "\n")
 	}
 
-	footer := fmt.Sprintf(" Interval: %s | App Jitter: %.f%% | *: Native | Window: %d | FAIL: latest probe failed",
+	footer := fmt.Sprintf(" Interval: %s | App Jitter: %.f%% | *: Native | Window: %d | FAIL: latest probe failed | Tab: name/addr",
 		m.cfg.Interval, m.cfg.Jitter*100, monitor.WindowSize)
 	if off > 0 || end < len(devices) {
 		footer = fmt.Sprintf(" Rows %d-%d/%d (↑↓ PgUp PgDn) |", off+1, end, len(devices)) + footer
@@ -355,7 +377,7 @@ func (m model) View() string {
 	return s.String()
 }
 
-func renderRow(l layout, ds monitor.Snapshot) string {
+func renderRow(l layout, ds monitor.Snapshot, cols colMode) string {
 	indicator := strings.Repeat(" ", indW)
 	if ds.Loading {
 		indicator = arrowStyle.Render("> ")
@@ -367,6 +389,9 @@ func renderRow(l layout, ds monitor.Snapshot) string {
 	}
 	if ip == "" {
 		ip = "resolving..."
+	}
+	if cols == colsAddr {
+		name = ip
 	}
 
 	rtt := fmtMs(ds.LastRTT, ds.HasRTT)

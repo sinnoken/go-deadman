@@ -67,6 +67,7 @@ Without `-preset`, a binary renamed to `go-deadman-<preset>` (e.g. `go-deadman-t
 | `↑` `↓` / `k` `j` | Scroll one row |
 | `PgUp` `PgDn` / `b` `f` / `Space` | Scroll one page |
 | `Home` `End` / `g` `G` | Jump to top / bottom |
+| `Tab` | Cycle name columns: HOSTNAME + ADDRESS → HOSTNAME only → ADDRESS only (frees width for HISTORY) |
 | `q` / `Ctrl+C` | Quit (stops all probes and `ping` child processes) |
 
 The list scrolls when it is taller than the terminal; the footer then shows `Rows a-b/n`. Targets whose hostname fails to resolve show `DNS RESOLVE FAILED, retrying` and are retried with backoff (5 s doubling to 60 s), so they start pinging on their own once DNS works.
@@ -168,13 +169,13 @@ The file is validated at startup (interval, jitter range, each device has a name
 | **SNT** | Settled probes (replied or timed out). Each sequence number counts once; replies arriving after the timeout are ignored |
 | **HISTORY** | Newest on the left. Bar height is log-scaled RTT (`▁` ≈ 1 ms … `▇` ≥ ~190 ms); color is the absolute latency: green < 50 ms, yellow < 150 ms, red ≥ 150 ms. A full red block `█` is a lost probe |
 
-Probe timeout is `max(interval, 1s)` in both modes. On narrow terminals columns drop in this order: HISTORY, SNT, JIT, AVG, ADDRESS, LOSS — HOSTNAME and RTT always stay.
+Probe timeout is `max(interval, 1s)` in both modes. On narrow terminals columns drop in this order: HISTORY, SNT, JIT, AVG, ADDRESS, LOSS — the first column (HOSTNAME, or ADDRESS in address-only mode) and RTT always stay.
 
 ---
 
 ## 🛠️ Building
 
-Requires Go 1.25+.
+Requires Go 1.26+.
 
 ```bash
 go build -trimpath -ldflags="-s -w" -o go-deadman ./cmd/go-deadman
