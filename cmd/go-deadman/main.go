@@ -101,10 +101,11 @@ func writePresetList(w io.Writer) error {
 }
 
 func main() {
-	presetFlag := flag.String("preset", "", "內嵌 preset 名稱（"+strings.Join(presets.Names(), ", ")+"）；預設 "+presets.Default)
-	configPath := flag.String("config", "", "外部 YAML 設定檔路徑；指定時忽略 -preset")
-	listPresets := flag.Bool("list-presets", false, "列出內嵌 preset 後結束")
-	showVersion := flag.Bool("version", false, "顯示版本後結束")
+	// 參數說明與畫面、README 一致使用英文；錯誤訊息維持中文
+	presetFlag := flag.String("preset", "", "built-in target list ("+strings.Join(presets.Names(), ", ")+"); default "+presets.Default)
+	configPath := flag.String("config", "", "path to an external YAML config; overrides -preset")
+	listPresets := flag.Bool("list-presets", false, "list the built-in presets and exit")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	version = resolveVersion(version, buildInfoVersion())
 
