@@ -92,3 +92,49 @@ func TestWindowLossRate(t *testing.T) {
 		t.Fatalf("partial window: %v", r)
 	}
 }
+
+func TestHasRTTAndJitter(t *testing.T) {
+	d := &Device{}
+	d.UpdateStats(0, false, true)
+	d.UpdateStats(0, false, true)
+	if s := d.Snapshot(); s.HasRTT || s.HasJitter {
+		t.Errorf("only losses: HasRTT=%v HasJitter=%v", s.HasRTT, s.HasJitter)
+	}
+
+	// 成功、丟包、成功：兩次成功不相鄰，不可配成 jitter
+	d.UpdateStats(10, true, true)
+	d.UpdateStats(0, false, true)
+	d.UpdateStats(30, true, true)
+	if s := d.Snapshot(); !s.HasRTT || s.HasJitter {
+		t.Errorf("success,loss,success: HasRTT=%v HasJitter=%v", s.HasRTT, s.HasJitter)
+	}
+
+	d.UpdateStats(35, true, true)
+	if s := d.Snapshot(); !s.HasJitter || s.Jitter != 5 {
+		t.Errorf("two adjacent successes: HasJitter=%v Jitter=%v", s.HasJitter, s.Jitter)
+	}
+}
+
+func TestUpdatesSignalsAfterUpdateStats(t *testing.T) {
+	// 先清掉其他測試留下的通知
+	select {
+	case <-Updates():
+	default:
+	}
+	d := &Device{}
+	d.UpdateStats(1, true, true)
+	select {
+	case <-Updates():
+	default:
+		t.Fatal("UpdateStats should signal Updates()")
+	}
+	// 多次更新合併成一則，不會阻塞
+	d.UpdateStats(1, true, true)
+	d.UpdateStats(1, true, true)
+	<-Updates()
+	select {
+	case <-Updates():
+		t.Error("updates should coalesce into one signal")
+	default:
+	}
+}

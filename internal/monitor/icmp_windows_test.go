@@ -31,7 +31,15 @@ func TestWindowsSessionLoopback(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() { done <- sess.Run() }()
-	time.Sleep(450 * time.Millisecond)
+	// 輪詢到收滿 3 個回覆或 3 秒期限，而不是固定等待（CI 機器忙時固定時間不夠）
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		mu.Lock()
+		n := len(recv)
+		mu.Unlock()
+		if n >= 3 {
+			break
+		}
+	}
 	sess.Stop()
 	select {
 	case err := <-done:
