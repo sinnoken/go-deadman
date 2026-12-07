@@ -5,18 +5,24 @@ on:
     branches: [main]
     tags: ['v*']
     paths-ignore: ['**/*.md', '.gitignore', 'docs/**', 'LICENSE']
+  # PR 不設 paths-ignore：必要檢查若被略過，只改文件的 PR 會一直等不到檢查而無法合併
   pull_request:
     branches: [main]
-    paths-ignore: ['**/*.md', '.gitignore', 'docs/**', 'LICENSE']
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# 同一分支或 PR 的新提交取消舊的執行；tag 與 main 的 push 不取消，以免發版或 main 的結果中斷
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
-    name: Test, lint and security scan
+    name: Test (race, coverage)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -40,15 +46,26 @@ jobs:
           GOOS=windows go vet ./...
           GOOS=darwin go vet ./...
 
-      - name: go test (race)
+      # race 與覆蓋率一次跑完，不重複執行測試
+      - name: go test (race) + coverage gate (internal/monitor >= 80%)
         run: |
-          go test -race -count=1 ./...
-
-      - name: Coverage (internal/monitor >= 80%)
-        run: |
-          pct=$(go test -count=1 -cover ./internal/monitor | grep -oE '[0-9.]+% of statements' | cut -d% -f1)
+          set -o pipefail
+          go test -race -count=1 -cover ./... | tee test.out
+          pct=$(grep -E '[[:space:]]go-deadman/internal/monitor[[:space:]]' test.out | grep -oE '[0-9.]+% of statements' | cut -d% -f1)
+          if [ -z "$pct" ]; then echo "::error::internal/monitor coverage not found"; exit 1; fi
           echo "internal/monitor coverage: ${pct}%" | tee -a "$GITHUB_STEP_SUMMARY"
-          awk -v p="$pct" 'BEGIN { exit !(p >= 80) }'
+          awk -v p="$pct" 'BEGIN { exit !(p >= 80) }' || { echo "::error::internal/monitor coverage ${pct}% < 80%"; exit 1; }
+
+  lint:
+    name: Lint and security scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
@@ -68,12 +85,29 @@ jobs:
           go install github.com/securego/gosec/v2/cmd/gosec@1cbfd7e6488c2464f18603623354de1be9565b39
           gosec ./...
 
+  # main 的 ruleset 以這個名稱作為必要檢查；拆成平行 job 後由它彙總結果，改名前要先改 ruleset
+  gate:
+    name: Test, lint and security scan
+    needs: [test, lint]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All checks passed
+        env:
+          TEST: ${{ needs.test.result }}
+          LINT: ${{ needs.lint.result }}
+        run: |
+          echo "test=$TEST lint=$LINT"
+          [ "$TEST" = success ] && [ "$LINT" = success ]
+
   test-os:
     name: Test on ${{ matrix.os }}
     strategy:
       matrix:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -85,9 +119,10 @@ jobs:
 
   build:
     name: Build ${{ matrix.goos }}-${{ matrix.goarch }}
-    needs: [test, test-os]
+    needs: [test, lint, test-os]
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       id-token: write     # build provenance attestation
@@ -164,6 +199,7 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
