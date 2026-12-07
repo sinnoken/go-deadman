@@ -147,7 +147,7 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 	var data []byte
 	var source string
 	if *configPath != "" {
-		// #nosec G304 -- 路徑由執行者以 -config 明確指定
+		// #nosec G304 G703 -- 路徑由執行者以 -config 明確指定，讀取使用者指定的檔案正是此參數的用途
 		b, err := os.ReadFile(*configPath)
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "讀取設定檔 %s 失敗：%v\n", *configPath, err)
