@@ -4,7 +4,7 @@
 
 > A terminal dashboard that tracks **ICMP latency, jitter and packet loss** for many targets at once — a single executable with its target list built in.
 
-![Go](https://img.shields.io/badge/Go-1.25+-00ADD8?logo=go)
+![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -16,7 +16,7 @@ Inspired by [upa/deadman](https://github.com/upa/deadman).
 
 - **Responsive TUI** (Bubble Tea + Lipgloss) — columns adapt to the terminal width, CJK-aware, never overflow
 - **Socket-reuse ping engine** (`pro-bing`, infinite-send mode) — every probe tracked by sequence number
-- **Metrics** — loss %, last RTT, moving-average RTT, jitter, settled probe count, sparkline history
+- **Metrics** — loss % (recent window or total, `l` to switch), last RTT, moving-average RTT, jitter, sparkline history
 - **Fallback** to the OS `ping` command when raw ICMP is unavailable
 - **DNS resolution** — give a hostname, an IP, or a display name plus `host`; hostnames prefer IPv4
 - **22 embedded presets** (DNS, cloud, CDN, backbone, gaming, streaming, …) chosen at runtime (`-preset`), or an external `-config` file
@@ -68,6 +68,7 @@ Without `-preset`, a binary renamed to `go-deadman-<preset>` (e.g. `go-deadman-t
 | `PgUp` `PgDn` / `b` `f` / `Space` | Scroll one page |
 | `Home` `End` / `g` `G` | Jump to top / bottom |
 | `Tab` | Cycle name columns: HOSTNAME + ADDRESS → HOSTNAME only → ADDRESS only (frees width for HISTORY) |
+| `l` | Cycle the loss column: `LOSS50` (last 50 probes) → `LOSS` (since start) → `LOST/SNT` (counts) |
 | `q` / `Ctrl+C` | Quit (stops all probes and `ping` child processes) |
 
 The list scrolls when it is taller than the terminal; the footer then shows `Rows a-b/n`. Targets whose hostname fails to resolve show `DNS RESOLVE FAILED, retrying` and are retried with backoff (5 s doubling to 60 s), so they start pinging on their own once DNS works.
@@ -80,7 +81,7 @@ The list scrolls when it is taller than the terminal; the footer then shows `Row
 | **Linux** | Unprivileged ICMP (`net.ipv4.ping_group_range`), enabled on most distros |
 | **macOS** | Nothing extra |
 
-Without it, each target **falls back** to the OS `ping` command automatically. Native targets are marked with `*` after SNT.
+Without it, each target **falls back** to the OS `ping` command automatically. The subtitle shows `Probe: native`, `fallback` or `mixed (n/m native)`.
 
 ---
 
@@ -162,14 +163,15 @@ The file is validated at startup (interval, jitter range, each device has a name
 
 | Column | Meaning |
 |---|---|
-| **LOSS** | Lost ÷ SNT. Non-zero loss is never shown as `0%` (`<0.1%`, one decimal below 10%), and is never rounded up to `100%` |
-| **RTT** | Most recent successful RTT; **`FAIL`** (row in red) when the latest probe failed |
+| **LOSS50** / **LOSS** / **LOST/SNT** | One column, cycled with `l`. `LOSS50` (default): loss over the last 50 settled probes. `LOSS`: lost ÷ SNT since start. `LOST/SNT`: the raw counts (shortened to `k`/`M` past 100 000). Non-zero loss is never shown as `0%` (`<0.1%`, one decimal below 10%), and is never rounded up to `100%`. Yellow below 5%, red from 5% (the counts view is colored by total loss) |
+| **RTT** | Most recent successful RTT, colored like HISTORY (green < 50 ms, yellow < 150 ms, red ≥ 150 ms); **`FAIL`** (row in red) when the latest probe failed |
 | **AVG** | Mean of the last 50 successful RTTs |
 | **JIT** | Mean absolute difference between RTTs of *adjacent successful* probes (last 50 pairs); a lost probe breaks the pair. Same rule in native and fallback mode |
-| **SNT** | Settled probes (replied or timed out). Each sequence number counts once; replies arriving after the timeout are ignored |
 | **HISTORY** | Newest on the left. Bar height is log-scaled RTT (`▁` ≈ 1 ms … `▇` ≥ ~190 ms); color is the absolute latency: green < 50 ms, yellow < 150 ms, red ≥ 150 ms. A full red block `█` is a lost probe |
 
-Probe timeout is `max(interval, 1s)` in both modes. On narrow terminals columns drop in this order: HISTORY, SNT, JIT, AVG, ADDRESS, LOSS — the first column (HOSTNAME, or ADDRESS in address-only mode) and RTT always stay.
+**SNT** (shown in `LOST/SNT`) counts settled probes (replied or timed out); each sequence number counts once and replies arriving after the timeout are ignored. RTT, AVG and JIT are in milliseconds: three decimals below 1 ms, two below 10 ms, one below 100 ms, whole numbers above.
+
+Probe timeout is `max(interval, 1s)` in both modes. On narrow terminals columns drop in this order: HISTORY, JIT, AVG, ADDRESS, LOSS — the first column (HOSTNAME, or ADDRESS in address-only mode) and RTT always stay.
 
 ---
 

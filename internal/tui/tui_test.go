@@ -44,25 +44,25 @@ func TestViewFitsWidth(t *testing.T) {
 				t.Fatalf("width %d: line %d is %d cells: %q", width, i, w, line)
 			}
 		}
-		if !strings.Contains(view, "HOSTNAME") || !strings.Contains(view, "RTT(ms)") {
+		if !strings.Contains(view, "HOSTNAME") || !strings.Contains(view, "RTT") {
 			t.Fatalf("width %d: HOSTNAME/RTT column missing", width)
 		}
 		if !strings.Contains(view, "FAIL") {
 			t.Fatalf("width %d: failed latest probe not shown", width)
 		}
-		if width >= 60 && !strings.Contains(view, "12345.7") {
+		if width >= 60 && !strings.Contains(view, "12346") {
 			t.Fatalf("width %d: large RTT truncated", width)
 		}
 	}
 }
 
 func TestComputeLayoutPriority(t *testing.T) {
-	narrow := computeLayout(40, colsBoth)
-	if narrow.name == 0 || narrow.hist != 0 || narrow.snt {
+	narrow := computeLayout(30, colsBoth, lossW)
+	if narrow.name == 0 || narrow.hist != 0 || narrow.jit {
 		t.Errorf("narrow layout = %+v", narrow)
 	}
-	wide := computeLayout(200, colsBoth)
-	if !wide.loss || wide.addr == 0 || !wide.avg || !wide.jit || !wide.snt || wide.hist != monitor.HistSize {
+	wide := computeLayout(200, colsBoth, lossW)
+	if wide.loss != lossW || wide.addr == 0 || !wide.avg || !wide.jit || wide.hist != monitor.HistSize {
 		t.Errorf("wide layout = %+v", wide)
 	}
 	if wide.name > colMax || wide.addr > colMax {
@@ -196,13 +196,13 @@ func TestTabCyclesColumns(t *testing.T) {
 	if v := m.View(); !strings.Contains(v, "HOSTNAME") || !strings.Contains(v, "ADDRESS") || !strings.Contains(v, "168.95.1.1") {
 		t.Fatalf("default view should show both columns:\n%s", v)
 	}
-	both := computeLayout(100, colsBoth)
+	both := computeLayout(100, colsBoth, lossW)
 
 	m = press(m, "tab")
 	if v := m.View(); !strings.Contains(v, "HOSTNAME") || strings.Contains(v, "ADDRESS") || strings.Contains(v, "168.95.1.1") {
 		t.Fatalf("name mode should hide addresses:\n%s", v)
 	}
-	if l := computeLayout(100, colsName); l.addr != 0 || l.hist <= both.hist {
+	if l := computeLayout(100, colsName, lossW); l.addr != 0 || l.hist <= both.hist {
 		t.Errorf("single column should free space for HISTORY: both=%+v name=%+v", both, l)
 	}
 
@@ -217,16 +217,109 @@ func TestTabCyclesColumns(t *testing.T) {
 }
 
 func TestViewFitsWidthAllModes(t *testing.T) {
-	for _, cols := range []colMode{colsName, colsAddr} {
-		for width := 20; width <= 200; width++ {
-			m := testModel(t, width)
-			m.cols = cols
-			for i, line := range strings.Split(m.View(), "\n") {
-				if w := lipgloss.Width(line); w > width {
-					t.Fatalf("mode %d width %d: line %d is %d cells", cols, width, i, w)
+	for cols := range colModes {
+		for lm := range lossModes {
+			for width := 20; width <= 200; width++ {
+				m := testModel(t, width)
+				m.cols, m.loss = cols, lm
+				for i, line := range strings.Split(m.View(), "\n") {
+					if w := lipgloss.Width(line); w > width {
+						t.Fatalf("cols %d loss %d width %d: line %d is %d cells", cols, lm, width, i, w)
+					}
 				}
 			}
 		}
+	}
+}
+
+func TestLossKeyCycles(t *testing.T) {
+	m := testModel(t, 120)
+	// d[0]：150 筆、每 7 筆掉 1 筆 → 累計 22/150；最近 50 筆為另一個比例
+	ds := m.cfg.Devices[0].Snapshot()
+	want := []struct {
+		header, cell string
+	}{
+		{"LOSS50", formatLoss(ds.WindowLossRate())},
+		{"LOSS ", formatLoss(ds.LossRate)},
+		{"LOST/SNT", "22/150"},
+	}
+	for i, w := range want {
+		v := m.View()
+		if !strings.Contains(v, w.header) || !strings.Contains(v, w.cell) {
+			t.Fatalf("mode %d: want header %q and cell %q:\n%s", i, w.header, w.cell, v)
+		}
+		m = press(m, "l")
+	}
+	if m.loss != lossWindow {
+		t.Error("l should cycle back to the window loss")
+	}
+	if strings.Contains(m.View(), "SNT ") {
+		t.Error("separate SNT column should be gone")
+	}
+}
+
+func TestLossCellNoProbes(t *testing.T) {
+	for lm := range lossModes {
+		if got := lm.cell(monitor.Snapshot{}); got != "-" {
+			t.Errorf("mode %d with no probes = %q, want -", lm, got)
+		}
+	}
+}
+
+func TestCompactCount(t *testing.T) {
+	for n, want := range map[int]string{0: "0", 99_999: "99999", 100_000: "100k", 9_999_999: "9999k", 10_000_000: "10M"} {
+		if got := compactCount(n); got != want {
+			t.Errorf("compactCount(%d) = %q, want %q", n, got, want)
+		}
+	}
+	if w := len(compactCount(99_999) + "/" + compactCount(9_999_999)); w > lossCntW {
+		t.Errorf("count cell %d exceeds %d", w, lossCntW)
+	}
+}
+
+func TestFmtMs(t *testing.T) {
+	cases := map[float64]string{0.0456: "0.046", 1.234: "1.23", 12.34: "12.3", 123.4: "123", 12345.678: "12346"}
+	for v, want := range cases {
+		if got := fmtMs(v, true); got != want || len(got) > numW {
+			t.Errorf("fmtMs(%v) = %q, want %q (<= %d chars)", v, got, want, numW)
+		}
+	}
+	if fmtMs(1, false) != "-" {
+		t.Error("no RTT should be -")
+	}
+}
+
+func TestLossStyle(t *testing.T) {
+	if lossStyle(0) != nil || lossStyle(1) != &warnStyle || lossStyle(5) != &downStyle {
+		t.Error("loss colors: 0 none, <5% yellow, otherwise red")
+	}
+}
+
+func TestProbeMode(t *testing.T) {
+	cfg, err := monitor.LoadConfig([]byte(`
+devices:
+  - ip: "192.0.2.1"
+  - name: "---"
+  - ip: "192.0.2.2"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := cfg.Devices
+	if got := probeMode(d); got != "-" {
+		t.Errorf("no probes: %q", got)
+	}
+	d[0].UpdateStats(1, true, true)
+	if got := probeMode(d); got != "native" {
+		t.Errorf("one native: %q", got)
+	}
+	d[2].UpdateStats(1, true, false)
+	if got := probeMode(d); got != "mixed (1/2 native)" {
+		t.Errorf("mixed: %q", got)
+	}
+	d[0].UpdateStats(1, true, false)
+	if got := probeMode(d); got != "fallback" {
+		t.Errorf("fallback: %q", got)
 	}
 }
 

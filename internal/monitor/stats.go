@@ -7,8 +7,11 @@ import (
 
 const (
 	HistSize   = 100 // sparkline 歷史筆數
-	WindowSize = 50  // AvgRTT 與 Jitter 的滑動視窗大小
+	WindowSize = 50  // AvgRTT、Jitter 與 WindowLossRate 的滑動視窗大小
 )
+
+// 編譯期檢查 HistSize >= WindowSize（否則陣列長度為負，無法編譯）；WindowLossRate 依賴此條件
+var _ [HistSize - WindowSize]struct{}
 
 // Heartbeat 是一次已結算的探測；如何畫成 sparkline 由 UI 決定
 type Heartbeat struct {
@@ -112,7 +115,7 @@ type Snapshot struct {
 	Loading, Native, DNSFail, LastOK bool
 	HasRTT                           bool
 	LossRate, LastRTT, AvgRTT, Jit   float64
-	Snt, HistCount, HistIdx          int
+	Snt, Loss, HistCount, HistIdx    int
 	History                          [HistSize]Heartbeat
 }
 
@@ -132,10 +135,27 @@ func (d *Device) Snapshot() Snapshot {
 		AvgRTT:    d.AvgRTT,
 		Jit:       d.Jitter,
 		Snt:       d.Snt,
+		Loss:      d.Loss,
 		HistCount: d.HistCount,
 		HistIdx:   d.HistoryIdx,
 		History:   d.History,
 	}
+}
+
+// WindowLossRate 回傳最近 WindowSize 筆已結算探測的丟包率（百分比）；
+// 尚無探測時為 0。資料取自 History，因此 HistSize 必須不小於 WindowSize。
+func (s Snapshot) WindowLossRate() float64 {
+	n := min(s.HistCount, WindowSize)
+	if n == 0 {
+		return 0
+	}
+	lost := 0
+	for j := 1; j <= n; j++ {
+		if !s.Recent(j).Success {
+			lost++
+		}
+	}
+	return float64(lost) * 100 / float64(n)
 }
 
 // Recent 回傳倒數第 j 筆歷史（j=1 為最新）

@@ -32,6 +32,7 @@ type model struct {
 	height   int
 	offset   int // 第一個可見資料列的索引
 	cols     colMode
+	loss     lossMode
 	hostname string
 	version  string
 }
@@ -71,6 +72,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		case "tab":
 			m.cols = (m.cols + 1) % colModes
+		case "l":
+			m.loss = (m.loss + 1) % lossModes
 		case "up", "k":
 			m.offset = m.clampOffset(m.offset - 1)
 		case "down", "j":
@@ -114,10 +117,10 @@ func (m model) clampOffset(off int) int {
 // ---------------------------------------------------------
 
 const (
-	indW     = 2 // 列首指示符號
-	lossW    = 5
-	numW     = 8
-	sntW     = 6 // 數字 + native 標記
+	indW     = 2  // 列首指示符號
+	lossW    = 5  // formatLoss 的最長輸出
+	lossCntW = 11 // 次數模式："99999/99999"
+	numW     = 6  // fmtMs 的最長輸出
 	colMin   = 8
 	colMid   = 20
 	colMax   = 30
@@ -143,18 +146,90 @@ func (c colMode) label() string {
 	return "HOSTNAME"
 }
 
+// lossMode 決定 LOSS 欄的內容，以 l 循環切換
+type lossMode int
+
+const (
+	lossWindow lossMode = iota // 最近 WindowSize 筆的丟包率（預設）
+	lossTotal                  // 啟動以來的累計丟包率
+	lossCount                  // 丟包數 / 已結算探測數（SNT）
+	lossModes
+)
+
+func (lm lossMode) label() string {
+	switch lm {
+	case lossTotal:
+		return "LOSS"
+	case lossCount:
+		return "LOST/SNT"
+	default:
+		return fmt.Sprintf("LOSS%d", monitor.WindowSize)
+	}
+}
+
+// width 是 LOSS 欄在此模式下的寬度（容納表頭與最長的值）
+func (lm lossMode) width() int {
+	if lm == lossCount {
+		return lossCntW
+	}
+	return max(lossW, lipgloss.Width(lm.label()))
+}
+
+// rate 是用來上色的丟包率；次數模式以累計丟包率為準
+func (lm lossMode) rate(ds monitor.Snapshot) float64 {
+	if lm == lossWindow {
+		return ds.WindowLossRate()
+	}
+	return ds.LossRate
+}
+
+func (lm lossMode) cell(ds monitor.Snapshot) string {
+	switch {
+	case ds.Snt == 0:
+		return "-"
+	case lm == lossCount:
+		return compactCount(ds.Loss) + "/" + compactCount(ds.Snt)
+	default:
+		return formatLoss(lm.rate(ds))
+	}
+}
+
+// compactCount 讓次數在長時間執行後仍放得進 lossCntW：每個數字最多 5 字元
+func compactCount(n int) string {
+	switch {
+	case n < 100_000:
+		return fmt.Sprint(n)
+	case n < 10_000_000:
+		return fmt.Sprintf("%dk", n/1000)
+	default:
+		return fmt.Sprintf("%dM", n/1_000_000)
+	}
+}
+
+// lossStyle 依丟包率上色：0 不上色、<5% 黃、其餘紅
+func lossStyle(rate float64) *lipgloss.Style {
+	switch {
+	case rate <= 0:
+		return nil
+	case rate < 5:
+		return &warnStyle
+	default:
+		return &downStyle
+	}
+}
+
 // layout 描述各欄位寬度；0 / false 表示隱藏
 type layout struct {
-	name, addr          int
-	loss, avg, jit, snt bool
-	hist                int
+	name, addr, loss int
+	avg, jit         bool
+	hist             int
 }
 
 // computeLayout 依優先順序配置欄位：第一欄與 RTT 一定保留，
-// 接著依序是 LOSS、ADDRESS（僅 colsBoth）、AVG、JIT、SNT，剩餘空間給 HISTORY，
+// 接著依序是 LOSS（寬度 lossW）、ADDRESS（僅 colsBoth）、AVG、JIT，剩餘空間給 HISTORY，
 // 名稱欄則在空間充裕時加寬。整列寬度不會超過 width。
 // colsName／colsAddr 只有一欄，第一欄放名稱或位址，ADDRESS 欄不配置。
-func computeLayout(width int, cols colMode) layout {
+func computeLayout(width int, cols colMode, lossW int) layout {
 	var l layout
 	free := width - indW - (1 + numW)
 	l.name = max(min(free, colMin), 1)
@@ -177,13 +252,14 @@ func computeLayout(width int, cols colMode) layout {
 		}
 	}
 
-	l.loss = take(1 + lossW)
+	if take(1 + lossW) {
+		l.loss = lossW
+	}
 	if cols == colsBoth && take(1+colMin) {
 		l.addr = colMin
 	}
 	l.avg = take(1 + numW)
 	l.jit = take(1 + numW)
-	l.snt = take(1 + sntW)
 
 	grow(&l.name, colMid)
 	grow(&l.addr, colMid)
@@ -197,7 +273,16 @@ func computeLayout(width int, cols colMode) layout {
 }
 
 type rowCells struct {
-	name, addr, loss, rtt, avg, jit, snt string
+	name, addr, loss, rtt, avg, jit string
+	lossStyle, rttStyle             *lipgloss.Style // nil 表示不上色
+}
+
+// styled 在補齊寬度之後才上色，避免 ANSI 碼影響截斷與對齊
+func styled(s string, st *lipgloss.Style) string {
+	if st == nil {
+		return s
+	}
+	return st.Render(s)
 }
 
 // render 組出不含指示符號與 HISTORY 的欄位部分
@@ -207,18 +292,15 @@ func (l layout) render(c rowCells) string {
 	if l.addr > 0 {
 		b.WriteString(" " + fitWidth(c.addr, l.addr))
 	}
-	if l.loss {
-		b.WriteString(" " + padLeft(c.loss, lossW))
+	if l.loss > 0 {
+		b.WriteString(" " + styled(padLeft(c.loss, l.loss), c.lossStyle))
 	}
-	b.WriteString(" " + padLeft(c.rtt, numW))
+	b.WriteString(" " + styled(padLeft(c.rtt, numW), c.rttStyle))
 	if l.avg {
 		b.WriteString(" " + padLeft(c.avg, numW))
 	}
 	if l.jit {
 		b.WriteString(" " + padLeft(c.jit, numW))
-	}
-	if l.snt {
-		b.WriteString(" " + padLeft(c.snt, sntW))
 	}
 	return b.String()
 }
@@ -321,14 +403,20 @@ func renderHistory(ds monitor.Snapshot, width int) string {
 	return b.String()
 }
 
+// fmtMs 依數值大小調整小數位數，最多 numW 字元（99999 ms 以上才會被截斷）：
+// <1ms 3 位、<10ms 2 位、<100ms 1 位，其餘取整數
 func fmtMs(v float64, ok bool) string {
 	switch {
 	case !ok:
 		return "-"
-	case v >= 1000:
-		return fmt.Sprintf("%.1f", v) // 保持在 numW 欄寬內
-	default:
+	case v < 1:
 		return fmt.Sprintf("%.3f", v)
+	case v < 10:
+		return fmt.Sprintf("%.2f", v)
+	case v < 100:
+		return fmt.Sprintf("%.1f", v)
+	default:
+		return fmt.Sprintf("%.0f", v)
 	}
 }
 
@@ -340,16 +428,16 @@ func (m model) View() string {
 	if m.height == 0 || m.width == 0 {
 		return " Loading..."
 	}
-	l := computeLayout(m.width, m.cols)
+	l := computeLayout(m.width, m.cols, m.loss.width())
 	var s strings.Builder
 
 	s.WriteString(lipgloss.PlaceHorizontal(m.width, lipgloss.Center, titleStyle.Render("go-deadman")) + "\n")
-	subTitle := fmt.Sprintf("From: %s | Version: %s | loss+rtt+avg+jitter+history", m.hostname, m.version)
+	subTitle := fmt.Sprintf("From: %s | Version: %s | Probe: %s", m.hostname, m.version, probeMode(m.cfg.Devices))
 	s.WriteString(lipgloss.PlaceHorizontal(m.width, lipgloss.Center, dimStyle.Render(truncWidth(subTitle, m.width))) + "\n\n")
 
 	header := strings.Repeat(" ", indW) + l.render(rowCells{
-		name: m.cols.label(), addr: "ADDRESS", loss: "LOSS",
-		rtt: "RTT(ms)", avg: "AVG(ms)", jit: "JIT(ms)", snt: "SNT ",
+		name: m.cols.label(), addr: "ADDRESS", loss: m.loss.label(),
+		rtt: "RTT", avg: "AVG", jit: "JIT",
 	})
 	if l.hist > 0 {
 		header += strings.Repeat(" ", histGapW) + "HISTORY"
@@ -365,10 +453,10 @@ func (m model) View() string {
 			s.WriteString(dimStyle.Render(strings.Repeat(" ", indW)+strings.Repeat("-", max(m.width-indW, 0))) + "\n")
 			continue
 		}
-		s.WriteString(renderRow(l, d.Snapshot(), m.cols) + "\n")
+		s.WriteString(renderRow(l, d.Snapshot(), m.cols, m.loss) + "\n")
 	}
 
-	footer := fmt.Sprintf(" Interval: %s | App Jitter: %.f%% | *: Native | Window: %d | FAIL: latest probe failed | Tab: name/addr",
+	footer := fmt.Sprintf(" Interval: %s | App Jitter: %.f%% | Window: %d | Unit: ms | Tab: name/addr | l: loss | q: quit",
 		m.cfg.Interval, m.cfg.Jitter*100, monitor.WindowSize)
 	if off > 0 || end < len(devices) {
 		footer = fmt.Sprintf(" Rows %d-%d/%d (↑↓ PgUp PgDn) |", off+1, end, len(devices)) + footer
@@ -377,7 +465,35 @@ func (m model) View() string {
 	return s.String()
 }
 
-func renderRow(l layout, ds monitor.Snapshot, cols colMode) string {
+// probeMode 摘要所有目標走的探測路徑：native、fallback，或兩者混用時的 native 數量
+func probeMode(devices []*monitor.Device) string {
+	native, settled := 0, 0
+	for _, d := range devices {
+		if d.IsSeparator() {
+			continue
+		}
+		ds := d.Snapshot()
+		if ds.Snt == 0 {
+			continue
+		}
+		settled++
+		if ds.Native {
+			native++
+		}
+	}
+	switch {
+	case settled == 0:
+		return "-"
+	case native == settled:
+		return "native"
+	case native == 0:
+		return "fallback"
+	default:
+		return fmt.Sprintf("mixed (%d/%d native)", native, settled)
+	}
+}
+
+func renderRow(l layout, ds monitor.Snapshot, cols colMode, lm lossMode) string {
 	indicator := strings.Repeat(" ", indW)
 	if ds.Loading {
 		indicator = arrowStyle.Render("> ")
@@ -394,28 +510,28 @@ func renderRow(l layout, ds monitor.Snapshot, cols colMode) string {
 		name = ip
 	}
 
-	rtt := fmtMs(ds.LastRTT, ds.HasRTT)
-	if ds.Snt > 0 && !ds.LastOK {
-		rtt = "FAIL"
-	}
-	tag := " "
-	if ds.Native {
-		tag = "*"
-	}
-	snt := "-" + tag
-	if ds.Snt > 0 {
-		snt = fmt.Sprintf("%d%s", ds.Snt, tag)
-	}
-
-	line := l.render(rowCells{
+	failed := ds.DNSFail || (ds.Snt > 0 && !ds.LastOK)
+	cells := rowCells{
 		name: name,
 		addr: ip,
-		loss: formatLoss(ds.LossRate),
-		rtt:  rtt,
+		loss: lm.cell(ds),
+		rtt:  fmtMs(ds.LastRTT, ds.HasRTT),
 		avg:  fmtMs(ds.AvgRTT, ds.HasRTT),
 		jit:  fmtMs(ds.Jit, ds.HasRTT),
-		snt:  snt,
-	})
+	}
+	if failed {
+		if ds.Snt > 0 && !ds.LastOK {
+			cells.rtt = "FAIL"
+		}
+	} else {
+		// 失敗列整列套用 failRowStyle，個別欄位不再上色，以免內層 ANSI reset 截斷外層樣式
+		cells.lossStyle = lossStyle(lm.rate(ds))
+		if ds.HasRTT {
+			st := latencyStyle(ds.LastRTT)
+			cells.rttStyle = &st
+		}
+	}
+	line := l.render(cells)
 
 	var hist strings.Builder
 	if l.hist > 0 {
@@ -427,7 +543,7 @@ func renderRow(l layout, ds monitor.Snapshot, cols colMode) string {
 		}
 	}
 
-	if ds.DNSFail || (ds.Snt > 0 && !ds.LastOK) {
+	if failed {
 		line = failRowStyle.Render(line)
 	}
 	return indicator + line + hist.String()
