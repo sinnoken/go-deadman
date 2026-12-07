@@ -102,8 +102,16 @@ path is `go-deadman`, so `go install ...@vX` does not work.
     no line exceeds the terminal width. Columns drop in the order HISTORY, JIT,
     AVG, ADDRESS, LOSS; the first column and RTT always stay.
   - `format.go` — `lossMode` (`l`: `LOSS50` → `LOSS` → `LOST/SNT`),
-    `formatLoss`, `lossStyle`, `compactCount`, `fmtMs`.
+    `formatLoss`, `lossStyle`, `lossCellStyle` (`LOSS50` is dim until the window
+    holds `WindowSize` probes), `compactCount`, `fmtMs`.
   - `history.go` — `renderHistory`, `barLevel`, `latencyStyle`.
+  - `alert.go` — on each `dataMsg`, `trackStates` compares every target's
+    up/down state with the last one: a change (or a first result that is a
+    failure) reverses the row for `flashDur` (red going down, green on
+    recovery), and the terminal tab title shows `go-deadman — N down`. Ticks
+    (`flashEndMsg`) are scheduled only while a flash is active, so the
+    dashboard stays redraw-on-change otherwise. Tests inject a clock via
+    `model.now`.
 
 ## Conventions
 

@@ -33,7 +33,7 @@ go test ./internal/monitor -run '^TestName$' -count=1
 - 兩條 ping 路徑的結果都只能經 `Device.UpdateStats` 寫入。native 路徑以 `probeTracker` 讓每個序號只結算一次；`OnSend` 與 `OnRecv` 共用同一個 channel，以保證處理順序。
 - worker 的生命週期由 `main` 控制：`cfg.Start(ctx)` 啟動，結束時 cancel 並等待（最多 2 秒）。新增任何會等待或阻塞的程式碼，都要能被 ctx 中斷（用 `sleepCtx`、`CommandContext`、`DefaultResolver` 的 ctx 版本）。
 - 測試替換點：`newEchoSession`、`runPing`、`lookupIP`、`lookupAddr`、`dnsRetryMin/Max`。替換後必須在 cleanup 時先停掉 worker 再還原（`worker_test.go` 的 `goWorker`），否則 CI 的 `-race` 會抓到。`internal/monitor` 覆蓋率要維持 ≥ 80%（CI 有門檻）。
-- 重繪是按需觸發：`signalUpdate()` → `monitor.Updates()` → tui 的 `dataMsg`，再以 `renderFPS` 節流。新增會改變畫面的狀態時，記得呼叫 `signalUpdate()`。
+- 重繪是按需觸發：`signalUpdate()` → `monitor.Updates()` → tui 的 `dataMsg`，再以 `renderFPS` 節流。新增會改變畫面的狀態時，記得呼叫 `signalUpdate()`。動畫（`alert.go` 的閃爍）只在進行中排 tick，不可常駐計時重繪。
 - 列數超過 `height - chromeRows` 時以 `offset` 捲動；欄寬由 `computeLayout(width, colMode, lossW)` 分配，變窄時依序捨棄 HISTORY、JIT、AVG、ADDRESS、LOSS，第一欄與 RTT 永遠保留。`Tab` 切換名稱欄（`colMode`）、`l` 切換 LOSS 欄（`lossMode`），新增欄位或模式時要讓 `TestViewFitsWidthAllModes` 涵蓋。文字寬度一律用 `lipgloss.Width`／`truncWidth`／`fitWidth` 計算（CJK 佔 2 格）。
 
 ## Preset 規則

@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -375,5 +376,99 @@ func TestLatencyStyle(t *testing.T) {
 		latencyStyle(80).GetForeground() != warnStyle.GetForeground() ||
 		latencyStyle(150).GetForeground() != downStyle.GetForeground() {
 		t.Error("latency color thresholds wrong")
+	}
+}
+
+func TestFlashAndTitleOnStateChange(t *testing.T) {
+	m := testModel(t, 120)
+	now := time.Unix(1_000_000, 0)
+	m.now = func() time.Time { return now }
+	d := m.cfg.Devices
+	update := func(msg tea.Msg) {
+		t.Helper()
+		next, _ := m.Update(msg)
+		m = next.(model)
+	}
+
+	// 第一次結果：d[1] 最近一次失敗、d[3] DNS 失敗 → 閃爍；d[0] 成功 → 不閃
+	update(dataMsg{})
+	if m.flashFor(d[1], now) != flashDown || m.flashFor(d[3], now) != flashDown || m.flashFor(d[0], now) != flashNone {
+		t.Fatalf("first results: flashes = %+v", m.flashes)
+	}
+	if m.title != "go-deadman — 2 down" {
+		t.Fatalf("title = %q", m.title)
+	}
+
+	// 沒有狀態變化時不重新閃爍
+	now = now.Add(2 * flashDur)
+	update(flashEndMsg{})
+	if len(m.flashes) != 0 {
+		t.Fatalf("expired flashes not cleared: %+v", m.flashes)
+	}
+	update(dataMsg{})
+	if len(m.flashes) != 0 {
+		t.Fatalf("unchanged states should not flash: %+v", m.flashes)
+	}
+
+	// d[1] 恢復 → 綠色閃爍，標題改為 1 down
+	d[1].UpdateStats(5, true, false)
+	update(dataMsg{})
+	if m.flashFor(d[1], now) != flashUp || m.title != "go-deadman — 1 down" {
+		t.Fatalf("recovery: flash=%v title=%q", m.flashFor(d[1], now), m.title)
+	}
+	if m.flashFor(d[1], now.Add(flashDur)) != flashNone {
+		t.Error("flash should end after flashDur")
+	}
+
+	// 閃爍中的畫面仍不超出寬度
+	for i, line := range strings.Split(m.View(), "\n") {
+		if w := lipgloss.Width(line); w > m.width {
+			t.Fatalf("line %d is %d cells", i, w)
+		}
+	}
+
+	// 全部恢復 → 標題回到程式名稱
+	d[3].IsDNSFail = false
+	d[3].UpdateStats(5, true, false)
+	update(dataMsg{})
+	if m.title != "go-deadman" {
+		t.Fatalf("all up: title = %q", m.title)
+	}
+}
+
+func TestExpireFlashesSchedulesNext(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	a, b := &monitor.Device{}, &monitor.Device{}
+	m := model{flashes: map[*monitor.Device]flash{
+		a: {kind: flashDown, until: now.Add(-time.Millisecond)},
+		b: {kind: flashUp, until: now.Add(300 * time.Millisecond)},
+	}}
+	if cmd := m.expireFlashes(now); cmd == nil {
+		t.Error("a pending flash should schedule another tick")
+	}
+	if _, ok := m.flashes[a]; ok || len(m.flashes) != 1 {
+		t.Errorf("only the expired flash should be removed: %+v", m.flashes)
+	}
+	if cmd := m.expireFlashes(now.Add(time.Second)); cmd != nil || len(m.flashes) != 0 {
+		t.Error("no flashes left: no tick")
+	}
+}
+
+func TestLossWindowDimUntilFull(t *testing.T) {
+	d := &monitor.Device{}
+	d.UpdateStats(0, false, true)
+	d.UpdateStats(5, true, true)
+	ds := d.Snapshot()
+	if lossCellStyle(lossWindow, ds) != &dimStyle {
+		t.Error("LOSS50 with fewer than WindowSize probes should be dim")
+	}
+	if lossCellStyle(lossTotal, ds) != &downStyle {
+		t.Error("total loss keeps its severity color")
+	}
+	for i := 0; i < monitor.WindowSize; i++ {
+		d.UpdateStats(5, true, true)
+	}
+	if lossCellStyle(lossWindow, d.Snapshot()) != nil {
+		t.Error("full window with no loss should be uncolored")
 	}
 }

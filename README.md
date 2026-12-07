@@ -47,7 +47,8 @@ xattr -d com.apple.quarantine ./go-deadman
 Each release ships `SHA256SUMS.txt`, and every binary has a GitHub build-provenance attestation, so you can prove it was built by this repository's CI from a specific commit:
 
 ```bash
-gh attestation verify go-deadman.exe --repo sinnoken/go-deadman
+gh attestation verify go-deadman.exe --repo sinnoken/go-deadman   # Windows
+gh attestation verify ./go-deadman --repo sinnoken/go-deadman     # macOS / Linux
 ```
 
 ---
@@ -73,7 +74,7 @@ Without `-preset`, a binary renamed to `go-deadman-<preset>` (e.g. `go-deadman-t
 | `l` | Cycle the loss column: `LOSS50` (last 50 probes) → `LOSS` (since start) → `LOST/SNT` (counts) |
 | `q` / `Ctrl+C` | Quit (stops all probes and `ping` child processes) |
 
-The list scrolls when it is taller than the terminal; the footer then shows `Rows a-b/n`. Targets whose hostname fails to resolve show `DNS RESOLVE FAILED, retrying` and are retried with backoff (5 s doubling to 60 s), so they start pinging on their own once DNS works.
+The list scrolls when it is taller than the terminal; the footer then shows `Rows a-b/n`. When a target goes down its row flashes red for a second (green when it recovers), and the terminal tab title shows `go-deadman — N down`, so a background tab still tells you something is wrong. Targets whose hostname fails to resolve show `DNS RESOLVE FAILED, retrying` and are retried with backoff (5 s doubling to 60 s), so they start pinging on their own once DNS works.
 
 ### Native ICMP vs fallback
 
@@ -165,7 +166,7 @@ The file is validated at startup (interval, jitter range, each device has a name
 
 | Column | Meaning |
 |---|---|
-| **LOSS50** / **LOSS** / **LOST/SNT** | One column, cycled with `l`. `LOSS50` (default): loss over the last 50 settled probes. `LOSS`: lost ÷ SNT since start. `LOST/SNT`: the raw counts (shortened to `k`/`M` past 100 000). Non-zero loss is never shown as `0%` (`<0.1%`, one decimal below 10%), and is never rounded up to `100%`. Yellow below 5%, red from 5% (the counts view is colored by total loss) |
+| **LOSS50** / **LOSS** / **LOST/SNT** | One column, cycled with `l`. `LOSS50` (default): loss over the last 50 settled probes. `LOSS`: lost ÷ SNT since start. `LOST/SNT`: the raw counts (shortened to `k`/`M` past 100 000). Non-zero loss is never shown as `0%` (`<0.1%`, one decimal below 10%), and is never rounded up to `100%`. Yellow below 5%, red from 5% (the counts view is colored by total loss); `LOSS50` stays dim until 50 probes have settled, since early percentages rest on few samples |
 | **RTT** | Most recent successful RTT, colored like HISTORY (green < 50 ms, yellow < 150 ms, red ≥ 150 ms); **`FAIL`** (row in red) when the latest probe failed |
 | **AVG** | Mean of the last 50 successful RTTs |
 | **JIT** | Mean absolute difference between RTTs of *adjacent successful* probes (last 50 pairs); a lost probe breaks the pair. Same rule in native and fallback mode |

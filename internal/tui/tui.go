@@ -34,6 +34,12 @@ type model struct {
 	loss     lossMode
 	hostname string
 	version  string
+
+	// 狀態變化提示（見 alert.go）；只在 Update 中修改
+	state   map[*monitor.Device]bool // 每個已有結果的目標是否失敗
+	flashes map[*monitor.Device]flash
+	title   string           // 最近一次設定的分頁標題
+	now     func() time.Time // 測試用時鐘；nil 時用 time.Now
 }
 
 // New 建立儀表板 model；worker 由呼叫端以 cfg.Start 啟動
@@ -56,7 +62,7 @@ func waitForUpdate() tea.Cmd {
 }
 
 func (m model) Init() tea.Cmd {
-	return waitForUpdate()
+	return tea.Batch(waitForUpdate(), tea.SetWindowTitle(appTitle))
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -88,7 +94,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case dataMsg:
 		// 本次已重繪；等一個 frame 再接收下一批更新
-		return m, tea.Tick(time.Second/renderFPS, func(time.Time) tea.Msg { return frameMsg{} })
+		alert := m.trackStates(m.clock())
+		return m, tea.Batch(tea.Tick(time.Second/renderFPS, func(time.Time) tea.Msg { return frameMsg{} }), alert)
+	case flashEndMsg:
+		return m, m.expireFlashes(m.clock())
 	case frameMsg:
 		return m, waitForUpdate()
 	}
@@ -137,6 +146,7 @@ func (m model) View() string {
 	s.WriteString(dimStyle.Render(strings.Repeat("─", m.width)) + "\n")
 
 	devices := m.cfg.Devices
+	now := m.clock()
 	off := m.clampOffset(m.offset)
 	end := min(off+m.visibleRows(), len(devices))
 	for _, d := range devices[off:end] {
@@ -144,7 +154,7 @@ func (m model) View() string {
 			s.WriteString(dimStyle.Render(strings.Repeat(" ", indW)+strings.Repeat("-", max(m.width-indW, 0))) + "\n")
 			continue
 		}
-		s.WriteString(renderRow(l, d.Snapshot(), m.cols, m.loss) + "\n")
+		s.WriteString(renderRow(l, d.Snapshot(), m.cols, m.loss, m.flashFor(d, now)) + "\n")
 	}
 
 	footer := fmt.Sprintf(" Interval: %s | App Jitter: %.f%% | Window: %d | Unit: ms | Tab: name/addr | l: loss | q: quit",
@@ -184,7 +194,13 @@ func probeMode(devices []*monitor.Device) string {
 	}
 }
 
-func renderRow(l layout, ds monitor.Snapshot, cols colMode, lm lossMode) string {
+// 閃爍時整列反白：轉為失敗用紅底、恢復用綠底
+var (
+	flashDownStyle = failRowStyle.Reverse(true)
+	flashUpStyle   = upStyle.Bold(true).Reverse(true)
+)
+
+func renderRow(l layout, ds monitor.Snapshot, cols colMode, lm lossMode, fl flashKind) string {
 	indicator := strings.Repeat(" ", indW)
 	if ds.Loading {
 		indicator = arrowStyle.Render("> ")
@@ -201,7 +217,9 @@ func renderRow(l layout, ds monitor.Snapshot, cols colMode, lm lossMode) string 
 		name = ip
 	}
 
-	failed := ds.DNSFail || (ds.Snt > 0 && !ds.LastOK)
+	failed := isDown(ds)
+	// 整列套用樣式時（失敗或閃爍），個別欄位不再上色，以免內層 ANSI reset 截斷外層樣式
+	wholeRow := failed || fl != flashNone
 	cells := rowCells{
 		name: name,
 		addr: ip,
@@ -210,13 +228,11 @@ func renderRow(l layout, ds monitor.Snapshot, cols colMode, lm lossMode) string 
 		avg:  fmtMs(ds.AvgRTT, ds.HasRTT),
 		jit:  fmtMs(ds.Jit, ds.HasRTT),
 	}
-	if failed {
-		if ds.Snt > 0 && !ds.LastOK {
-			cells.rtt = "FAIL"
-		}
-	} else {
-		// 失敗列整列套用 failRowStyle，個別欄位不再上色，以免內層 ANSI reset 截斷外層樣式
-		cells.lossStyle = lossStyle(lm.rate(ds))
+	if ds.Snt > 0 && !ds.LastOK {
+		cells.rtt = "FAIL"
+	}
+	if !wholeRow {
+		cells.lossStyle = lossCellStyle(lm, ds)
 		if ds.HasRTT {
 			st := latencyStyle(ds.LastRTT)
 			cells.rttStyle = &st
@@ -234,7 +250,12 @@ func renderRow(l layout, ds monitor.Snapshot, cols colMode, lm lossMode) string 
 		}
 	}
 
-	if failed {
+	switch {
+	case fl == flashDown:
+		line = flashDownStyle.Render(line)
+	case fl == flashUp:
+		line = flashUpStyle.Render(line)
+	case failed:
 		line = failRowStyle.Render(line)
 	}
 	return indicator + line + hist.String()
