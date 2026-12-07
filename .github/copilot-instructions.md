@@ -18,7 +18,7 @@ Validation (mirrors CI in `.github/workflows/build.yml`):
 go mod tidy -diff
 gofmt -l .
 go vet ./... && GOOS=windows go vet ./... && GOOS=darwin go vet ./...
-go test -race -count=1 -cover ./...   # CI gate: internal/monitor >= 80%
+go test -race -shuffle=on -count=1 -cover ./...   # CI gates: internal/monitor >= 80%, internal/tui >= 90%
 golangci-lint run --timeout=5m
 govulncheck ./...
 gosec ./...
@@ -138,7 +138,17 @@ path is `go-deadman`, so `go install ...@vX` does not work.
   "Presets" table when adding or removing one.
 - To monitor IPv6, write the IPv6 address in `ip`; hostnames resolve to IPv4
   first.
-- CI pins actions to commit SHAs and tools to versions; keep `internal/monitor`
-  coverage ≥ 80% (CI gate).
-- `parseRTT` must keep supporting English (`time=`/`time<`) and Chinese
-  (`時間=`/`時間<`) ping output.
+- CI pins actions to commit SHAs and tools to versions; keep coverage at
+  `internal/monitor` ≥ 80% and `internal/tui` ≥ 90% (CI gates). Tests run with
+  `-shuffle=on`, so they must not depend on order. The release build job
+  smoke-tests the linux-amd64 binary (`-version` matches the tag,
+  `-list-presets` lists every embedded preset).
+- `presets/rules_test.go` enforces preset conventions: lowercase names, no
+  unknown YAML keys, a Chinese header and a `# 驗證：YYYY-MM-DD，` line (except
+  `internet` and `tasks`), no duplicate targets after normalising, IPv6
+  literals in `ipv6`, and a README Presets table that matches the YAML.
+- `parseRTT` matches `rttPattern`: English `time=`/`time<` plus the Windows
+  locale keywords (時間, 时间, 시간, Zeit, temps, tiempo, tempo), with optional
+  spaces around `=`/`<` and before `ms`. Replies without an RTT ("Destination
+  host unreachable") count as failures. Add a case to `parse_test.go` for any
+  new locale.

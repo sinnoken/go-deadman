@@ -47,15 +47,20 @@ jobs:
           GOOS=windows go vet ./...
           GOOS=darwin go vet ./...
 
-      # race 與覆蓋率一次跑完，不重複執行測試
-      - name: go test (race) + coverage gate (internal/monitor >= 80%)
+      # race 與覆蓋率一次跑完，不重複執行測試；-shuffle=on 打亂測試順序以抓出相依於順序的測試（失敗時 log 會印出 seed）
+      - name: go test (race, shuffled) + coverage gates (monitor >= 80%, tui >= 90%)
         run: |
           set -o pipefail
-          go test -race -count=1 -cover ./... | tee test.out
-          pct=$(grep -E '[[:space:]]go-deadman/internal/monitor[[:space:]]' test.out | grep -oE '[0-9.]+% of statements' | cut -d% -f1)
-          if [ -z "$pct" ]; then echo "::error::internal/monitor coverage not found"; exit 1; fi
-          echo "internal/monitor coverage: ${pct}%" | tee -a "$GITHUB_STEP_SUMMARY"
-          awk -v p="$pct" 'BEGIN { exit !(p >= 80) }' || { echo "::error::internal/monitor coverage ${pct}% < 80%"; exit 1; }
+          go test -race -shuffle=on -count=1 -cover ./... | tee test.out
+          fail=0
+          for gate in internal/monitor:80 internal/tui:90; do
+            pkg=${gate%%:*}; min=${gate##*:}
+            pct=$(grep -E "[[:space:]]go-deadman/${pkg}[[:space:]]" test.out | grep -oE '[0-9.]+% of statements' | cut -d% -f1)
+            if [ -z "$pct" ]; then echo "::error::${pkg} coverage not found"; fail=1; continue; fi
+            echo "${pkg} coverage: ${pct}% (min ${min}%)" | tee -a "$GITHUB_STEP_SUMMARY"
+            awk -v p="$pct" -v m="$min" 'BEGIN { exit !(p >= m) }' || { echo "::error::${pkg} coverage ${pct}% < ${min}%"; fail=1; }
+          done
+          exit $fail
 
   lint:
     name: Lint and security scan
@@ -201,6 +206,19 @@ jobs:
           cp LICENSE README.md "stage/$pkg/"
           (cd stage && zip -qr "../dist/$pkg.zip" "$pkg")
           echo "exe=stage/$pkg/$exe" >> "$GITHUB_OUTPUT"
+
+      # 實際執行產出的執行檔：確認 -X main.version 有生效、內嵌的 preset 都在（只有 runner 本機架構能執行）
+      - name: Smoke test
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        env:
+          EXE: ${{ steps.build.outputs.exe }}
+          WANT: go-deadman ${{ steps.ver.outputs.version }}
+        run: |
+          got=$("$EXE" -version)
+          [ "$got" = "$WANT" ] || { echo "::error::-version printed '$got', want '$WANT'"; exit 1; }
+          listed=$("$EXE" -list-presets | wc -l)
+          embedded=$(ls presets/*.yaml | wc -l)
+          [ "$listed" -eq "$embedded" ] || { echo "::error::-list-presets shows $listed presets, $embedded embedded"; exit 1; }
 
       - name: Attest build provenance
         if: github.event_name != 'pull_request'

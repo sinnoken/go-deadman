@@ -215,7 +215,7 @@ go test ./...                     # add -race where cgo is available
 go test ./internal/monitor -run '^TestProbeTracker$' -count=1
 ```
 
-CI (`.github/workflows/build.yml`) runs a tidy check, gofmt, vet, race tests, a coverage gate (`internal/monitor` ≥ 80%), golangci-lint, govulncheck and gosec on every push and PR, plus `go test` on a Windows runner (and on macOS for pushes to `main`, tags and manual runs; PRs skip it because macOS runners queue for a long time). All actions are pinned to commit SHAs and tools to fixed versions (Dependabot proposes updates). Pushing a `v*` tag builds every platform, attests the binaries and publishes a release; the tag becomes the app version and the Windows file version.
+CI (`.github/workflows/build.yml`) runs a tidy check, gofmt, vet, race tests in shuffled order, coverage gates (`internal/monitor` ≥ 80%, `internal/tui` ≥ 90%), golangci-lint, govulncheck and gosec on every push and PR, plus `go test` on a Windows runner (and on macOS for pushes to `main`, tags and manual runs; PRs skip it because macOS runners queue for a long time). All actions are pinned to commit SHAs and tools to fixed versions (Dependabot proposes updates). Pushing a `v*` tag builds every platform, attests the binaries and publishes a release; the tag becomes the app version and the Windows file version.
 
 The ping workers are unit-tested without network access: `newEchoSession`, `runPing` and the DNS lookups are package variables that tests replace with fakes.
 

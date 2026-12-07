@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"net"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -315,27 +316,19 @@ func fallbackWorker(ctx context.Context, d *Device, ip string, interval time.Dur
 	}
 }
 
-// parseRTT 從系統 ping 輸出取出 RTT，支援英文（time= / time<）與中文（時間= / 時間<）
+// rttPattern 比對系統 ping 輸出中的 RTT：英文 time=／time<，以及 Windows 各語系的關鍵字
+// （繁中 時間、簡中 时间、日文 時間 =、韓文 시간、德文 Zeit、法文 temps、西文 tiempo、
+// 葡文 tempo）。關鍵字與 =／< 之間、數字與 ms 之間可有空白（日文、法文）。
+// 「目的地無法連線」等回覆沒有 RTT，會被當成失敗。
+var rttPattern = regexp.MustCompile(`(?i)(?:time|時間|时间|시간|zeit|temps|tiempo|tempo)\s*[=<]\s*([0-9]+(?:[.,][0-9]+)?)\s*ms`)
+
+// parseRTT 從系統 ping 輸出取出 RTT（毫秒）；「<1ms」視為 1
 func parseRTT(out string) (float64, bool) {
-	keys := []string{"time=", "time<", "時間=", "時間<"}
-	start := -1
-	var matchKey string
-	for _, k := range keys {
-		start = strings.Index(out, k)
-		if start != -1 {
-			matchKey = k
-			break
-		}
-	}
-	if start == -1 {
+	m := rttPattern.FindStringSubmatch(out)
+	if m == nil {
 		return 0, false
 	}
-	sub := out[start+len(matchKey):]
-	end := strings.Index(sub, "ms")
-	if end == -1 {
-		return 0, false
-	}
-	res, err := strconv.ParseFloat(strings.TrimSpace(sub[:end]), 64)
+	res, err := strconv.ParseFloat(strings.Replace(m[1], ",", ".", 1), 64)
 	if err != nil {
 		return 0, false
 	}
