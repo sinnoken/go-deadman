@@ -44,13 +44,13 @@ type Device struct {
 	prevRTT   float64
 	prevOK    bool
 
-	History    [HistSize]Heartbeat
-	HistoryIdx int
-	HistCount  int
+	History   [HistSize]Heartbeat
+	HistIdx   int
+	HistCount int
 
-	Loading   bool
-	IsNative  bool
-	IsDNSFail bool
+	Loading bool
+	Native  bool
+	DNSFail bool
 }
 
 // IsSeparator 不需加鎖：isSep 只在 worker 啟動前寫入
@@ -67,7 +67,7 @@ func (d *Device) UpdateStats(rtt float64, success bool, isNative bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	d.IsNative = isNative
+	d.Native = isNative
 	d.Loading = false
 
 	d.Snt++
@@ -100,8 +100,8 @@ func (d *Device) UpdateStats(rtt float64, success bool, isNative bool) {
 	}
 	d.LossRate = float64(d.Loss) * 100.0 / float64(d.Snt)
 
-	d.History[d.HistoryIdx] = Heartbeat{RTT: rtt, Success: success}
-	d.HistoryIdx = (d.HistoryIdx + 1) % HistSize
+	d.History[d.HistIdx] = Heartbeat{RTT: rtt, Success: success}
+	d.HistIdx = (d.HistIdx + 1) % HistSize
 	if d.HistCount < HistSize {
 		d.HistCount++
 	}
@@ -111,12 +111,12 @@ func (d *Device) UpdateStats(rtt float64, success bool, isNative bool) {
 
 // Snapshot 是 Device 在某一刻的唯讀複本，供畫面渲染使用
 type Snapshot struct {
-	Name, IP                         string
-	Loading, Native, DNSFail, LastOK bool
-	HasRTT                           bool
-	LossRate, LastRTT, AvgRTT, Jit   float64
-	Snt, Loss, HistCount, HistIdx    int
-	History                          [HistSize]Heartbeat
+	Name, IP                          string
+	Loading, Native, DNSFail, LastOK  bool
+	HasRTT, HasJitter                 bool // 有成功 RTT／有相鄰成功配對
+	LossRate, LastRTT, AvgRTT, Jitter float64
+	Snt, Loss, HistCount, HistIdx     int
+	History                           [HistSize]Heartbeat
 }
 
 func (d *Device) Snapshot() Snapshot {
@@ -126,18 +126,19 @@ func (d *Device) Snapshot() Snapshot {
 		Name:      d.Name,
 		IP:        d.IP,
 		Loading:   d.Loading,
-		Native:    d.IsNative,
-		DNSFail:   d.IsDNSFail,
+		Native:    d.Native,
+		DNSFail:   d.DNSFail,
 		LastOK:    d.LastOK,
 		HasRTT:    len(d.Window) > 0,
+		HasJitter: len(d.JitWindow) > 0,
 		LossRate:  d.LossRate,
 		LastRTT:   d.LastRTT,
 		AvgRTT:    d.AvgRTT,
-		Jit:       d.Jitter,
+		Jitter:    d.Jitter,
 		Snt:       d.Snt,
 		Loss:      d.Loss,
 		HistCount: d.HistCount,
-		HistIdx:   d.HistoryIdx,
+		HistIdx:   d.HistIdx,
 		History:   d.History,
 	}
 }

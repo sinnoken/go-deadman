@@ -91,8 +91,8 @@ func waitFor(t *testing.T, d *Device, timeout time.Duration, cond func(*Device) 
 	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	t.Fatalf("condition not met: Snt=%d Loss=%d LastOK=%v IsNative=%v IsDNSFail=%v Name=%q IP=%q",
-		d.Snt, d.Loss, d.LastOK, d.IsNative, d.IsDNSFail, d.Name, d.IP)
+	t.Fatalf("condition not met: Snt=%d Loss=%d LastOK=%v Native=%v DNSFail=%v Name=%q IP=%q",
+		d.Snt, d.Loss, d.LastOK, d.Native, d.DNSFail, d.Name, d.IP)
 }
 
 func TestNativeSettlesEachSequenceOnce(t *testing.T) {
@@ -113,8 +113,8 @@ func TestNativeSettlesEachSequenceOnce(t *testing.T) {
 
 	waitFor(t, d, 3*time.Second, func(d *Device) bool { return d.Snt == 3 })
 	d.mu.RLock()
-	if d.Loss != 1 || !d.IsNative || d.AvgRTT != 20 {
-		t.Errorf("Loss=%d IsNative=%v AvgRTT=%v", d.Loss, d.IsNative, d.AvgRTT)
+	if d.Loss != 1 || !d.Native || d.AvgRTT != 20 {
+		t.Errorf("Loss=%d Native=%v AvgRTT=%v", d.Loss, d.Native, d.AvgRTT)
 	}
 	d.mu.RUnlock()
 
@@ -153,8 +153,8 @@ func TestNativeFailureFallsBackToSystemPing(t *testing.T) {
 	waitFor(t, d, 2*time.Second, func(d *Device) bool { return d.Snt >= 2 })
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	if d.IsNative || d.LastRTT != 7 || d.Loss != 0 {
-		t.Errorf("IsNative=%v LastRTT=%v Loss=%d", d.IsNative, d.LastRTT, d.Loss)
+	if d.Native || d.LastRTT != 7 || d.Loss != 0 {
+		t.Errorf("Native=%v LastRTT=%v Loss=%d", d.Native, d.LastRTT, d.Loss)
 	}
 }
 
@@ -169,7 +169,7 @@ func TestSessionCreateErrorFallsBack(t *testing.T) {
 	d := &Device{}
 	goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", testInterval, 0.1) })
 
-	waitFor(t, d, 2*time.Second, func(d *Device) bool { return d.Snt >= 1 && d.Loss == d.Snt && !d.IsNative })
+	waitFor(t, d, 2*time.Second, func(d *Device) bool { return d.Snt >= 1 && d.Loss == d.Snt && !d.Native })
 }
 
 func TestFallbackInvalidIPCountsAsLoss(t *testing.T) {
@@ -203,8 +203,8 @@ func TestDNSRetryUntilResolved(t *testing.T) {
 	d := &Device{Name: "nas.lan"}
 	goWorker(t, func(ctx context.Context) { runDevice(ctx, d, testInterval, 0.1) })
 
-	waitFor(t, d, 2*time.Second, func(d *Device) bool { return d.IsDNSFail && d.IP == "DNS_FAIL" })
-	waitFor(t, d, 2*time.Second, func(d *Device) bool { return !d.IsDNSFail && d.IP == "192.0.2.9" && d.Snt == 1 })
+	waitFor(t, d, 2*time.Second, func(d *Device) bool { return d.DNSFail && d.IP == "" })
+	waitFor(t, d, 2*time.Second, func(d *Device) bool { return !d.DNSFail && d.IP == "192.0.2.9" && d.Snt == 1 })
 }
 
 func TestReverseLookupFillsName(t *testing.T) {

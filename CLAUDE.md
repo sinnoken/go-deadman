@@ -49,10 +49,10 @@ go test ./internal/monitor -run '^TestName$' -count=1
 - LOSS 欄以 `l` 循環三種模式：`LOSS50`（預設，最近 `WindowSize`=50 筆已結算探測，`Snapshot.WindowLossRate` 由 History 計算，因此 `stats.go` 以編譯期檢查保證 `HistSize >= WindowSize`）→ `LOSS`（lost ÷ SNT）→ `LOST/SNT`（次數，超過 100000 以 k/M 縮寫）。
 - 非零丟包不會顯示成 `0%`，未滿 100% 也不會進位成 `100%`；非零丟包 <5% 黃、≥5% 紅。
 - 最近一次探測失敗時，RTT 欄顯示 `FAIL`；RTT 依延遲上色，門檻與 HISTORY 相同。RTT／AVG／JIT 的小數位數隨數值縮減（`fmtMs`，最寬 `numW`=6），單位 ms 寫在頁尾。
-- jitter 只配對相鄰兩次都成功的探測。
+- jitter 只配對相鄰兩次都成功的探測；還沒有任何配對時 JIT 顯示 `-`（`Snapshot.HasJitter`）。
 - SNT 是已結算（回覆或逾時）的探測數，只出現在 `LOST/SNT` 模式。
 - 探測逾時為 `max(interval, 1s)`，native 與 fallback 共用。
-- HISTORY：柱高為對數刻度（底數 2.4），最高只到 `▇`；顏色依絕對延遲（<50ms 綠、<150ms 黃、其餘紅）；`█` 專門代表掉包（紅色）。`Heartbeat` 只存 RTT 與成功與否，字元與顏色由 `tui.renderHistory`（`history.go`）決定。
+- HISTORY：柱高為對數刻度（底數 2.4），最高只到 `▇`；顏色依絕對延遲（<50ms 綠、<150ms 黃、其餘紅）；`█` 專門代表丟包（紅色）。`Heartbeat` 只存 RTT 與成功與否，字元與顏色由 `tui.renderHistory`（`history.go`）決定。
 
 修改指標時要同步更新 README 的「Columns」一節與測試。
 

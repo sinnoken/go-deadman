@@ -132,7 +132,8 @@ func (m model) View() string {
 	var s strings.Builder
 
 	s.WriteString(lipgloss.PlaceHorizontal(m.width, lipgloss.Center, titleStyle.Render("go-deadman")) + "\n")
-	subTitle := fmt.Sprintf("From: %s | Version: %s | Probe: %s", m.hostname, m.version, probeMode(m.cfg.Devices))
+	probe := probeMode(m.cfg.Devices)
+	subTitle := fmt.Sprintf("From: %s | Version: %s | Probe: %s", m.hostname, m.version, probe)
 	s.WriteString(lipgloss.PlaceHorizontal(m.width, lipgloss.Center, dimStyle.Render(truncWidth(subTitle, m.width))) + "\n\n")
 
 	header := strings.Repeat(" ", indW) + l.render(rowCells{
@@ -157,10 +158,15 @@ func (m model) View() string {
 		s.WriteString(renderRow(l, d.Snapshot(), m.cols, m.loss, m.flashFor(d, now)) + "\n")
 	}
 
-	footer := fmt.Sprintf(" Interval: %s | App Jitter: %.f%% | Window: %d | Unit: ms | Tab: name/addr | l: loss | q: quit",
-		m.cfg.Interval, m.cfg.Jitter*100, monitor.WindowSize)
+	// 設定的 jitter 只套用在 fallback 的送出間隔，native 時不顯示，避免與 JIT 欄混淆
+	interval := m.cfg.Interval
+	if probe != "native" && probe != "-" {
+		interval += fmt.Sprintf(" ±%.f%%", m.cfg.Jitter*100)
+	}
+	footer := fmt.Sprintf(" Interval: %s | Window: %d | Unit: ms | Tab: name/addr | l: loss | q: quit",
+		interval, monitor.WindowSize)
 	if off > 0 || end < len(devices) {
-		footer = fmt.Sprintf(" Rows %d-%d/%d (↑↓ PgUp PgDn) |", off+1, end, len(devices)) + footer
+		footer = fmt.Sprintf(" Rows %d-%d/%d | ↑↓ PgUp PgDn: scroll |", off+1, end, len(devices)) + footer
 	}
 	s.WriteString("\n" + dimStyle.Render(truncWidth(footer, m.width)))
 	return s.String()
@@ -210,7 +216,10 @@ func renderRow(l layout, ds monitor.Snapshot, cols colMode, lm lossMode, fl flas
 	if name == "" {
 		name = "resolving..."
 	}
-	if ip == "" {
+	switch {
+	case ds.DNSFail && ip == "":
+		ip = "unresolved"
+	case ip == "":
 		ip = "resolving..."
 	}
 	if cols == colsAddr {
@@ -226,7 +235,7 @@ func renderRow(l layout, ds monitor.Snapshot, cols colMode, lm lossMode, fl flas
 		loss: lm.cell(ds),
 		rtt:  fmtMs(ds.LastRTT, ds.HasRTT),
 		avg:  fmtMs(ds.AvgRTT, ds.HasRTT),
-		jit:  fmtMs(ds.Jit, ds.HasRTT),
+		jit:  fmtMs(ds.Jitter, ds.HasJitter),
 	}
 	if ds.Snt > 0 && !ds.LastOK {
 		cells.rtt = "FAIL"

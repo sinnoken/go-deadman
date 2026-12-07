@@ -29,10 +29,10 @@ func TestUpdateStats(t *testing.T) {
 	}
 
 	d.UpdateStats(0, false, false)
-	if d.LastOK || d.LastRTT != 40 || d.IsNative {
-		t.Errorf("after failure LastOK/LastRTT/IsNative = %v/%v/%v", d.LastOK, d.LastRTT, d.IsNative)
+	if d.LastOK || d.LastRTT != 40 || d.Native {
+		t.Errorf("after failure LastOK/LastRTT/Native = %v/%v/%v", d.LastOK, d.LastRTT, d.Native)
 	}
-	if d.HistCount != 6 || d.History[(d.HistoryIdx-1+HistSize)%HistSize].Success {
+	if d.HistCount != 6 || d.History[(d.HistIdx-1+HistSize)%HistSize].Success {
 		t.Errorf("history not updated: count=%d", d.HistCount)
 	}
 }

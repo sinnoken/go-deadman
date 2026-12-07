@@ -72,5 +72,5 @@ func TestWindowsSessionIPv6UsesProBing(t *testing.T) {
 func TestWindowsNativeWorkerEndToEnd(t *testing.T) {
 	d := &Device{}
 	goWorker(t, func(ctx context.Context) { runNative(ctx, d, "127.0.0.1", 100*time.Millisecond) })
-	waitFor(t, d, 3*time.Second, func(d *Device) bool { return d.Snt >= 3 && d.IsNative && d.Loss == 0 })
+	waitFor(t, d, 3*time.Second, func(d *Device) bool { return d.Snt >= 3 && d.Native && d.Loss == 0 })
 }

@@ -95,7 +95,7 @@ func runDevice(ctx context.Context, d *Device, interval time.Duration, jitter fl
 			break
 		}
 		d.mu.Lock()
-		d.Name, d.IP, d.IsDNSFail, d.Loading = name, "DNS_FAIL", true, false
+		d.Name, d.IP, d.DNSFail, d.Loading = name, "", true, false
 		d.mu.Unlock()
 		signalUpdate()
 
@@ -106,7 +106,7 @@ func runDevice(ctx context.Context, d *Device, interval time.Duration, jitter fl
 	}
 
 	d.mu.Lock()
-	d.Name, d.IP, d.IsDNSFail, d.Loading = name, ip, false, true
+	d.Name, d.IP, d.DNSFail, d.Loading = name, ip, false, true
 	d.mu.Unlock()
 	signalUpdate()
 

@@ -74,7 +74,7 @@ Without `-preset`, a binary renamed to `go-deadman-<preset>` (e.g. `go-deadman-t
 | `l` | Cycle the loss column: `LOSS50` (last 50 probes) → `LOSS` (since start) → `LOST/SNT` (counts) |
 | `q` / `Ctrl+C` | Quit (stops all probes and `ping` child processes) |
 
-The list scrolls when it is taller than the terminal; the footer then shows `Rows a-b/n`. When a target goes down its row flashes red for a second (green when it recovers), and the terminal tab title shows `go-deadman — N down`, so a background tab still tells you something is wrong. Targets whose hostname fails to resolve show `DNS RESOLVE FAILED, retrying` and are retried with backoff (5 s doubling to 60 s), so they start pinging on their own once DNS works.
+The list scrolls when it is taller than the terminal; the footer then shows `Rows a-b/n`. When a target goes down its row flashes red for a second (green when it recovers), and the terminal tab title shows `go-deadman — N down`, so a background tab still tells you something is wrong. Targets whose hostname fails to resolve show `unresolved` as the address and `DNS RESOLVE FAILED, retrying` in HISTORY, and are retried with backoff (5 s doubling to 60 s), so they start pinging on their own once DNS works.
 
 ### Native ICMP vs fallback
 
@@ -145,7 +145,7 @@ Presets live in [`presets/`](presets/) and share one schema:
 ```yaml
 description: "My targets"   # optional, shown by -list-presets
 interval: 1s       # probe interval, Go duration, >= 100ms (default 1s)
-jitter: 0.1        # ±10% random spacing in fallback mode, 0 < jitter < 1 (default 0.1)
+jitter: 0.1        # ±10% random spacing in fallback mode (shown as `Interval: 1s ±10%` in the footer), 0 < jitter < 1 (default 0.1)
 devices:
   - name: "Cloudflare"
     ip: "1.1.1.1"
@@ -156,9 +156,9 @@ devices:
     host: "store.steampowered.com"
 ```
 
-A device needs at least one of `name`, `ip` or `host`; `ip` and `host` are mutually exclusive. When a hostname resolves to several addresses, the first **IPv4** address is used, because Windows has a non-admin native path only for IPv4. To monitor IPv6, write the IPv6 address in `ip` (as the `ipv6` preset does).
+Each entry under `devices` needs at least one of `name`, `ip` or `host`; `ip` and `host` are mutually exclusive. When a hostname resolves to several addresses, the first **IPv4** address is used, because Windows has a non-admin native path only for IPv4. To monitor IPv6, write the IPv6 address in `ip` (as the `ipv6` preset does).
 
-The file is validated at startup (interval, jitter range, each device has a name, host or valid IP). Invalid files exit with a message; unknown keys are ignored.
+The file is validated at startup (interval, jitter range, each entry has a name, host or valid IP). Invalid files exit with a message; unknown keys are ignored.
 
 ---
 
@@ -169,7 +169,7 @@ The file is validated at startup (interval, jitter range, each device has a name
 | **LOSS50** / **LOSS** / **LOST/SNT** | One column, cycled with `l`. `LOSS50` (default): loss over the last 50 settled probes. `LOSS`: lost ÷ SNT since start. `LOST/SNT`: the raw counts (shortened to `k`/`M` past 100 000). Non-zero loss is never shown as `0%` (`<0.1%`, one decimal below 10%), and is never rounded up to `100%`. Yellow below 5%, red from 5% (the counts view is colored by total loss); `LOSS50` stays dim until 50 probes have settled, since early percentages rest on few samples |
 | **RTT** | Most recent successful RTT, colored like HISTORY (green < 50 ms, yellow < 150 ms, red ≥ 150 ms); **`FAIL`** (row in red) when the latest probe failed |
 | **AVG** | Mean of the last 50 successful RTTs |
-| **JIT** | Mean absolute difference between RTTs of *adjacent successful* probes (last 50 pairs); a lost probe breaks the pair. Same rule in native and fallback mode |
+| **JIT** | Mean absolute difference between RTTs of *adjacent successful* probes (last 50 pairs); a lost probe breaks the pair, and JIT shows `-` until there is a pair. Same rule in native and fallback mode |
 | **HISTORY** | Newest on the left. Bar height is log-scaled RTT (`▁` ≈ 1 ms … `▇` ≥ ~190 ms); color is the absolute latency: green < 50 ms, yellow < 150 ms, red ≥ 150 ms. A full red block `█` is a lost probe |
 
 **SNT** (shown in `LOST/SNT`) counts settled probes (replied or timed out); each sequence number counts once and replies arriving after the timeout are ignored. RTT, AVG and JIT are in milliseconds: three decimals below 1 ms, two below 10 ms, one below 100 ms, whole numbers above.

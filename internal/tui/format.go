@@ -74,7 +74,7 @@ func compactCount(n int) string {
 }
 
 // lossCellStyle 是正常列 LOSS 欄的顏色：LOSS50 尚未累積滿 WindowSize 筆時以灰色表示
-// 樣本不足（例如剛啟動時 1/3 掉包會顯示 33%），其餘依丟包率上色
+// 樣本不足（例如剛啟動時 1/3 丟包會顯示 33%），其餘依丟包率上色
 func lossCellStyle(lm lossMode, ds monitor.Snapshot) *lipgloss.Style {
 	if lm == lossWindow && ds.Snt > 0 && ds.HistCount < monitor.WindowSize {
 		return &dimStyle

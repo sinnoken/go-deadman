@@ -126,7 +126,7 @@ func main() {
 		// #nosec G304 -- 路徑由執行者以 -config 明確指定
 		b, err := os.ReadFile(*configPath)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "讀取設定檔 %s 失敗: %v\n", *configPath, err)
+			fmt.Fprintf(os.Stderr, "讀取設定檔 %s 失敗：%v\n", *configPath, err)
 			os.Exit(1)
 		}
 		data, source = b, *configPath
@@ -142,7 +142,7 @@ func main() {
 
 	cfg, err := monitor.LoadConfig(data)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "設定檔（%s）無效: %v\n", source, err)
+		fmt.Fprintf(os.Stderr, "設定檔（%s）無效：%v\n", source, err)
 		os.Exit(1)
 	}
 
@@ -166,7 +166,7 @@ func main() {
 	}
 
 	if runErr != nil {
-		fmt.Fprintf(os.Stderr, "Error running program: %v\n", runErr)
+		fmt.Fprintf(os.Stderr, "畫面執行失敗：%v\n", runErr)
 		os.Exit(1)
 	}
 }

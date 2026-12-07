@@ -32,7 +32,7 @@ devices:
 	}
 	d[1].UpdateStats(12345.678, true, false)
 	d[1].UpdateStats(0, false, false)
-	d[3].IsDNSFail = true
+	d[3].DNSFail = true
 	d[3].Loading = false
 	return model{cfg: cfg, width: width, height: 40, hostname: "test-host", version: "v0.0.0-test"}
 }
@@ -342,7 +342,7 @@ func TestBarLevel(t *testing.T) {
 		34:   4,   // ▅
 		80:   5,   // ▆
 		200:  top, // ▇
-		5000: top, // 再高也只到 ▇，█ 留給掉包
+		5000: top, // 再高也只到 ▇，█ 留給丟包
 	}
 	for rtt, want := range cases {
 		if got := barLevel(rtt); got != want {
@@ -359,7 +359,7 @@ func TestRenderHistory(t *testing.T) {
 	}{{2.5, true}, {300, true}, {0, false}, {35, true}} {
 		d.UpdateStats(p.rtt, p.ok, true)
 	}
-	// 最新在左：35、掉包、300、2.5
+	// 最新在左：35、丟包、300、2.5
 	if got, want := renderHistory(d.Snapshot(), 10), "▅█▇▂"; got != want {
 		t.Errorf("renderHistory = %q, want %q", got, want)
 	}
@@ -428,7 +428,7 @@ func TestFlashAndTitleOnStateChange(t *testing.T) {
 	}
 
 	// 全部恢復 → 標題回到程式名稱
-	d[3].IsDNSFail = false
+	d[3].DNSFail = false
 	d[3].UpdateStats(5, true, false)
 	update(dataMsg{})
 	if m.title != "go-deadman" {
@@ -470,5 +470,43 @@ func TestLossWindowDimUntilFull(t *testing.T) {
 	}
 	if lossCellStyle(lossWindow, d.Snapshot()) != nil {
 		t.Error("full window with no loss should be uncolored")
+	}
+}
+
+func TestJitterNeedsAPair(t *testing.T) {
+	d := &monitor.Device{}
+	d.UpdateStats(5, true, true)
+	ds := d.Snapshot()
+	if !ds.HasRTT || ds.HasJitter {
+		t.Fatalf("one success: HasRTT=%v HasJitter=%v", ds.HasRTT, ds.HasJitter)
+	}
+	l := computeLayout(120, colsBoth, lossW)
+	// 欄位：名稱、位址、LOSS50、RTT、AVG、JIT、HISTORY
+	row := renderRow(l, ds, colsBoth, lossWindow, flashNone)
+	if f := strings.Fields(row); len(f) < 6 || f[3] != "5.00" || f[5] != "-" {
+		t.Errorf("JIT should be - without a pair: %q", row)
+	}
+}
+
+func TestFooterJitterOnlyInFallback(t *testing.T) {
+	m := testModel(t, 200) // d[0] native、d[1] fallback → mixed
+	if v := m.View(); !strings.Contains(v, "Interval: 1s ±10%") || strings.Contains(v, "App Jitter") {
+		t.Fatalf("mixed mode should show the fallback jitter:\n%s", v)
+	}
+	cfg, err := monitor.LoadConfig([]byte("devices:\n  - ip: \"192.0.2.1\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Devices[0].UpdateStats(1, true, true)
+	m = model{cfg: cfg, width: 200, height: 20}
+	if v := m.View(); !strings.Contains(v, "Interval: 1s |") {
+		t.Fatalf("native-only should not show jitter:\n%s", v)
+	}
+}
+
+func TestUnresolvedAddress(t *testing.T) {
+	m := testModel(t, 120) // d[3] DNS 失敗、尚無 IP
+	if v := m.View(); !strings.Contains(v, "unresolved") {
+		t.Fatalf("DNS failure should show unresolved:\n%s", v)
 	}
 }
