@@ -19,7 +19,7 @@ go mod tidy -diff
 gofmt -l .
 go vet ./... && GOOS=windows go vet ./... && GOOS=darwin go vet ./...
 go test -race -shuffle=on -count=1 -cover ./...   # CI gates: internal/monitor >= 80%, internal/tui >= 90%
-golangci-lint run --timeout=5m
+golangci-lint run --timeout=5m   # linters configured in .golangci.yml
 govulncheck ./...
 gosec ./...
 ```
@@ -117,6 +117,15 @@ path is `go-deadman`, so `go install ...@vX` does not work.
     (`flashEndMsg`) are scheduled only while a flash is active, so the
     dashboard stays redraw-on-change otherwise. Tests inject a clock via
     `model.now`.
+  - `sort.go` — `s` cycles config order → LOSS (current loss mode, worst
+    first) → RTT (no-RTT rows first, then slowest); sorting works on
+    Snapshots in `View`, never reorders `cfg.Devices`, and hides separators.
+  - `help.go` — `?` replaces the rows with the key list; `?`/Esc close it and
+    other keys except quit are ignored while it is open.
+  - `spinner.go` — targets resolving or awaiting their first result animate
+    `|/-\` at 10 fps; the tick runs only while such a target exists.
+  - `r` calls `monitor.(*Device).ResetStats` on every target; the mouse wheel
+    scrolls 3 rows (enabled by `tea.WithMouseCellMotion` in `realUI`).
 
 ## Conventions
 

@@ -39,7 +39,7 @@ func TestUpdateStats(t *testing.T) {
 
 func TestUpdateStatsWindowSlides(t *testing.T) {
 	d := &Device{}
-	for i := 0; i < WindowSize+10; i++ {
+	for i := range WindowSize + 10 {
 		d.UpdateStats(float64(i%2)*10+5, true, true) // 5,15,5,15...
 	}
 	if len(d.Window) != WindowSize || len(d.JitWindow) != WindowSize {
@@ -69,10 +69,10 @@ func TestWindowLossRate(t *testing.T) {
 		t.Fatalf("empty device: %v", r)
 	}
 	// 前 50 筆全掉、後 50 筆全成功：累計 50%，最近 WindowSize 筆為 0%
-	for i := 0; i < WindowSize; i++ {
+	for range WindowSize {
 		d.UpdateStats(0, false, true)
 	}
-	for i := 0; i < WindowSize; i++ {
+	for range WindowSize {
 		d.UpdateStats(10, true, true)
 	}
 	s := d.Snapshot()
@@ -141,7 +141,7 @@ func TestUpdatesSignalsAfterUpdateStats(t *testing.T) {
 
 func TestResetStats(t *testing.T) {
 	d := &Device{Name: "a", IP: "192.0.2.1"}
-	for i := 0; i < 60; i++ {
+	for i := range 60 {
 		d.UpdateStats(float64(i+1), i%3 != 0, true)
 	}
 	d.DNSFail = false

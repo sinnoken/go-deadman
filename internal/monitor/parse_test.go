@@ -74,7 +74,7 @@ func TestParseRTTCodePages(t *testing.T) {
 		// 回覆自 192.168.1.5: 目的地主機無法連線。
 		{"cp950 unreachable", "\xa6^\xc2\xd0\xa6\xdb 192.168.1.5: \xa5\xd8\xaa\xba\xa6a\xa5D\xbe\xf7\xb5L\xaak\xb3s\xbdu\xa1C", 0, false},
 		// 要求等候逾時。
-		{"cp950 timeout", "\xadn\xa8D\xb5\xa5\xad\xd4\xb9O\xae\xc9\xa1C", 0, false},
+		{"cp950 timeout", "\xadn\xa8D\xb5\xa5\xad\xd4\xb9O\xae\xc9\xa1C", 0, false}, //nolint:misspell // CP950 位元組跳脫，不是英文
 		// 最小值 = 0ms，最大值 = 0ms，平均 = 0ms
 		{"cp950 stats", "    \xb3\xcc\xa4p\xad\xc8 = 0ms\xa1A\xb3\xcc\xa4j\xad\xc8 = 0ms\xa1A\xa5\xad\xa7\xa1 = 0ms", 0, false},
 		// 来自 8.8.8.8 的回复: 字节=32 时间=15ms TTL=117

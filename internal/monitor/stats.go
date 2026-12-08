@@ -5,6 +5,7 @@ import (
 	"sync"
 )
 
+// 歷史與統計視窗的大小
 const (
 	HistSize   = 100 // sparkline 歷史筆數
 	WindowSize = 50  // AvgRTT、Jitter 與 WindowLossRate 的滑動視窗大小
@@ -19,6 +20,8 @@ type Heartbeat struct {
 	Success bool
 }
 
+// Device 是一個監控目標（或分隔列）：YAML 設定欄位加上 worker 寫入的統計，
+// 統計欄位一律經 mu 存取，畫面透過 Snapshot 讀取
 type Device struct {
 	mu   sync.RWMutex // 讀寫鎖，分離「資料更新」與「畫面渲染」
 	Name string       `yaml:"name"`
@@ -135,6 +138,7 @@ type Snapshot struct {
 	History                           [HistSize]Heartbeat
 }
 
+// Snapshot 在讀鎖下複製目前的統計，供畫面渲染使用
 func (d *Device) Snapshot() Snapshot {
 	d.mu.RLock()
 	defer d.mu.RUnlock()

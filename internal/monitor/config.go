@@ -21,6 +21,7 @@ const (
 	separatorName   = "---"
 )
 
+// Config 是一份 preset 或 -config 檔的內容；由 LoadConfig 解析並驗證
 type Config struct {
 	Description string    `yaml:"description"` // 選填；-list-presets 顯示用
 	Interval    string    `yaml:"interval"`

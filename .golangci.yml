@@ -1,0 +1,24 @@
+# golangci-lint v2 設定：在預設 linter（errcheck、govet、ineffassign、staticcheck、unused）之外
+# 加開低雜訊的檢查。prealloc 對測試太吵、未啟用。
+version: "2"
+
+linters:
+  enable:
+    - copyloopvar
+    - errorlint
+    - gocritic
+    - intrange
+    - misspell
+    - nolintlint
+    - perfsprint
+    - revive
+    - thelper
+    - unconvert
+    - usestdlibvars
+  settings:
+    revive:
+      enable-default-rules: true
+      rules:
+        # dnsRetryMin/Max 的 Min 是「最小值」不是「分鐘」，time-naming 會誤判
+        - name: time-naming
+          disabled: true
