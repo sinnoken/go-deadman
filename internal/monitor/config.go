@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,15 +20,22 @@ const (
 	defaultJitter   = 0.1
 	minInterval     = 100 * time.Millisecond
 	separatorName   = "---"
+
+	// DefaultPalette 是未指定 palette 時的延遲配色
+	DefaultPalette = "relative"
 )
+
+// Palettes 是可用的延遲配色，依畫面上 c 鍵循環的順序排列
+var Palettes = []string{"relative", "classic", "colorblind"}
 
 // Config 是一份 preset 或 -config 檔的內容；由 LoadConfig 解析並驗證
 type Config struct {
 	Description string    `yaml:"description"` // 選填；-list-presets 顯示用
 	Interval    string    `yaml:"interval"`
 	Jitter      float64   `yaml:"jitter"`
-	Size        int       `yaml:"size"` // ICMP payload 位元組數；0 表示 DefaultSize
-	DF          bool      `yaml:"df"`   // 不可分段
+	Palette     string    `yaml:"palette"` // 延遲配色：relative（預設）、classic、colorblind
+	Size        int       `yaml:"size"`    // ICMP payload 位元組數；0 表示 DefaultSize
+	DF          bool      `yaml:"df"`      // 不可分段
 	Devices     []*Device `yaml:"devices"`
 
 	interval time.Duration // 由 Interval 解析而來，經 LoadConfig 驗證
@@ -61,6 +69,13 @@ func LoadConfig(data []byte) (Config, error) {
 		return cfg, fmt.Errorf("jitter %v 必須介於 0 與 1 之間", cfg.Jitter)
 	}
 
+	if cfg.Palette == "" {
+		cfg.Palette = DefaultPalette
+	}
+	if !slices.Contains(Palettes, cfg.Palette) {
+		return cfg, fmt.Errorf("palette %q 必須是 %s 之一", cfg.Palette, strings.Join(Palettes, "、"))
+	}
+
 	if cfg.Size == 0 {
 		cfg.Size = DefaultSize
 	}
@@ -80,11 +95,13 @@ func LoadConfig(data []byte) (Config, error) {
 		d.Name = strings.TrimSpace(d.Name)
 		d.IP = strings.TrimSpace(d.IP)
 		d.Host = strings.TrimSpace(d.Host)
-		if d.Name == separatorName || d.Host == separatorName {
+		if strings.HasPrefix(d.Name, separatorName) || d.Host == separatorName {
 			if d.IP != "" || d.Host != "" {
 				return cfg, fmt.Errorf("第 %d 個 device 是分隔列（%q），不可再帶 ip 或 host", i+1, separatorName)
 			}
 			d.isSep = true
+			// "--- Tier-1 backbone" 的群組名稱是 "Tier-1 backbone"；只寫 "---" 則沒有名稱
+			d.sepLabel = strings.TrimSpace(strings.TrimLeft(d.Name, "-"))
 			continue
 		}
 		if d.Name == "" && d.IP == "" && d.Host == "" {

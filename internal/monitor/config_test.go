@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -126,5 +127,47 @@ devices:
 		if _, err := LoadConfig([]byte(bad)); err == nil {
 			t.Errorf("expected error for %s", bad)
 		}
+	}
+}
+
+func TestSeparatorLabelsAndPalette(t *testing.T) {
+	cfg, err := LoadConfig([]byte(`
+palette: colorblind
+devices:
+  - name: "--- Tier-1 backbone"
+  - name: a
+    ip: 192.0.2.1
+  - name: "---"
+  - name: "------ Cloud edge  "
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := cfg.Devices
+	if !d[0].IsSeparator() || d[0].SeparatorLabel() != "Tier-1 backbone" {
+		t.Errorf("labelled separator: sep=%v label=%q", d[0].IsSeparator(), d[0].SeparatorLabel())
+	}
+	if d[1].IsSeparator() || d[1].SeparatorLabel() != "" {
+		t.Error("a target is not a separator")
+	}
+	if !d[2].IsSeparator() || d[2].SeparatorLabel() != "" {
+		t.Error("a plain --- separator has no label")
+	}
+	if d[3].SeparatorLabel() != "Cloud edge" {
+		t.Errorf("label is trimmed: %q", d[3].SeparatorLabel())
+	}
+	if cfg.Palette != "colorblind" {
+		t.Errorf("palette = %q", cfg.Palette)
+	}
+
+	cfg, err = LoadConfig([]byte("devices:\n  - name: a\n    ip: 192.0.2.1\n"))
+	if err != nil || cfg.Palette != DefaultPalette {
+		t.Fatalf("default palette: %q, %v", cfg.Palette, err)
+	}
+	if _, err := LoadConfig([]byte("palette: neon\ndevices:\n  - name: a\n    ip: 192.0.2.1\n")); err == nil || !strings.Contains(err.Error(), "palette") {
+		t.Errorf("unknown palette must fail, got %v", err)
+	}
+	if _, err := LoadConfig([]byte("devices:\n  - name: \"--- x\"\n    ip: 192.0.2.1\n")); err == nil {
+		t.Error("a labelled separator still cannot carry an ip")
 	}
 }

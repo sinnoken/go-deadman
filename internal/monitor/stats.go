@@ -28,7 +28,8 @@ type Device struct {
 	IP   string       `yaml:"ip"`
 	Host string       `yaml:"host"` // 要解析的主機名稱；有它時 Name 只當顯示名稱，與 IP 擇一
 
-	isSep bool // 分隔列；由 LoadConfig 在 worker 啟動前設定，之後不再變動
+	isSep    bool   // 分隔列；由 LoadConfig 在 worker 啟動前設定，之後不再變動
+	sepLabel string // 分隔列的群組名稱（可為空）；同 isSep 只在啟動前寫入
 
 	Loss     int
 	Snt      int // 已結算（成功或逾時）的探測數，也是 LossRate 的分母
@@ -61,6 +62,12 @@ type Device struct {
 	// 結算時經 record 比對：不同代表這筆結果屬於變更前的設定，直接丟棄。
 	// 畫面的 ResetStats 不遞增，維持該處說明的取捨。
 	probeEpoch uint64
+}
+
+// SeparatorLabel 回傳分隔列的群組名稱（"--- Cloud edge" 為 "Cloud edge"）；
+// 一般目標或未命名的分隔列為空字串。與 IsSeparator 一樣不需加鎖。
+func (d *Device) SeparatorLabel() string {
+	return d.sepLabel
 }
 
 // IsSeparator 不需加鎖：isSep 只在 worker 啟動前寫入

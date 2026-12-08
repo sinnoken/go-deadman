@@ -27,6 +27,7 @@ type presetFile struct {
 	Description string  `yaml:"description"`
 	Interval    string  `yaml:"interval"`
 	Jitter      float64 `yaml:"jitter"`
+	Palette     string  `yaml:"palette"`
 	Size        int     `yaml:"size"`
 	DF          bool    `yaml:"df"`
 	Devices     []struct {
@@ -87,7 +88,7 @@ func TestPresetFilesFollowRules(t *testing.T) {
 			if key == "" {
 				key = "name:" + strings.ToLower(strings.TrimSpace(d.Name))
 			}
-			if key == "name:---" {
+			if strings.HasPrefix(key, "name:---") {
 				continue
 			}
 			if seen[key] {
@@ -99,7 +100,7 @@ func TestPresetFilesFollowRules(t *testing.T) {
 		// ipv6 preset 的每個目標都要直接寫 IPv6 位址（名稱解析會優先取 IPv4）
 		if n == "ipv6" {
 			for _, d := range pf.Devices {
-				if strings.TrimSpace(d.Name) == "---" {
+				if strings.HasPrefix(strings.TrimSpace(d.Name), "---") {
 					continue
 				}
 				if a, err := netip.ParseAddr(d.IP); err != nil || !a.Is6() || a.Is4In6() {
