@@ -128,19 +128,19 @@ func assertWholeRow(t *testing.T, row string, want ...string) {
 func TestFlashRowStyles(t *testing.T) {
 	withANSI(t)
 	ds := snapshotOf(5, -1) // 最近一次失敗
-	down := renderRow(wideLayout, ds, colsBoth, lossWindow, flashDown, 0)
+	down := renderRow(wideLayout, ds, colsBoth, lossWindow, palClassic, flashDown, 0)
 	assertWholeRow(t, down, sgrReverse, sgrBrightRed)
 	if !strings.Contains(down, "FAIL") {
 		t.Errorf("flashDown row should still show FAIL: %q", down)
 	}
 
-	up := renderRow(wideLayout, snapshotOf(-1, 5), colsBoth, lossWindow, flashUp, 0)
+	up := renderRow(wideLayout, snapshotOf(-1, 5), colsBoth, lossWindow, palClassic, flashUp, 0)
 	assertWholeRow(t, up, sgrReverse, sgrBrightGrn)
 }
 
 func TestFailedRowSuppressesCellColours(t *testing.T) {
 	withANSI(t)
-	row := renderRow(wideLayout, snapshotOf(300, -1), colsBoth, lossWindow, flashNone, 0)
+	row := renderRow(wideLayout, snapshotOf(300, -1), colsBoth, lossWindow, palClassic, flashNone, 0)
 	assertWholeRow(t, row, sgrBrightRed, "1")
 	if hasParams(sgrsOf(row)[0].params, sgrReverse) {
 		t.Error("a failed row that is not flashing must not be reversed")
@@ -165,7 +165,7 @@ func TestLatencyColourBoundaries(t *testing.T) {
 		{150, "150", sgrBrightRed},
 	}
 	for _, c := range cases {
-		row := renderRow(wideLayout, snapshotOf(c.rtt), colsBoth, lossWindow, flashNone, 0)
+		row := renderRow(wideLayout, snapshotOf(c.rtt), colsBoth, lossWindow, palClassic, flashNone, 0)
 		// RTT 欄在 AVG 欄之前，第一次出現的數值就是 RTT
 		p := styleAt(t, row, c.cell)
 		if !hasParams(p, c.want) || len(p) != 1 {
@@ -180,9 +180,9 @@ func TestLatencyColourBoundaries(t *testing.T) {
 func TestLossCellColours(t *testing.T) {
 	withANSI(t)
 	// LOSS50 樣本未滿 WindowSize：即使 50% 丟包也以灰色表示
-	row := renderRow(wideLayout, snapshotOf(-1, 5), colsBoth, lossWindow, flashNone, 0)
-	if p := styleAt(t, row, "50%"); !has256(p, "240") {
-		t.Errorf("LOSS50 with few samples: style %v, want 38;5;240", p)
+	row := renderRow(wideLayout, snapshotOf(-1, 5), colsBoth, lossWindow, palClassic, flashNone, 0)
+	if p := styleAt(t, row, "50%"); !has256(p, "245") {
+		t.Errorf("LOSS50 with few samples: style %v, want 38;5;245", p)
 	}
 
 	// 累計丟包率：1% 黃、5% 紅、0 不上色
@@ -205,7 +205,7 @@ func TestLossCellColours(t *testing.T) {
 		{5, "5.0%", sgrBrightRed},
 		{0, "0%", ""},
 	} {
-		row := renderRow(wideLayout, snapshotOf(results(c.lost)...), colsBoth, lossTotal, flashNone, 0)
+		row := renderRow(wideLayout, snapshotOf(results(c.lost)...), colsBoth, lossTotal, palClassic, flashNone, 0)
 		p := styleAt(t, row, " "+c.cell)
 		switch {
 		case c.want == "" && p != nil:
@@ -221,8 +221,8 @@ func TestLossCellColours(t *testing.T) {
 		full[i] = 5
 	}
 	full[0] = -1
-	row = renderRow(wideLayout, snapshotOf(full...), colsBoth, lossWindow, flashNone, 0)
-	if p := styleAt(t, row, "2.0%"); !hasParams(p, sgrBrightYel) || has256(p, "240") {
+	row = renderRow(wideLayout, snapshotOf(full...), colsBoth, lossWindow, palClassic, flashNone, 0)
+	if p := styleAt(t, row, "2.0%"); !hasParams(p, sgrBrightYel) || has256(p, "245") {
 		t.Errorf("full LOSS50 at 2%%: style %v, want yellow", p)
 	}
 }

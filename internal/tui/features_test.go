@@ -342,34 +342,68 @@ func TestHelpLinesFit(t *testing.T) {
 }
 
 func TestFooterKeyHintsFirst(t *testing.T) {
-	for width := 30; width <= 200; width += 10 {
+	const keys = " ?: help  q: quit  s: sort  p: size  d: DF  c: colors"
+	for width := 20; width <= 200; width++ {
 		m := presetModel(t, width, 20) // 需要捲動，頁尾最長
 		m.sort = sortLoss
-		v := m.View()
-		footer := v[strings.LastIndex(v, "\n")+1:]
-		if !strings.Contains(footer, "?: help") {
+		footer := footerOf(m.View())
+		if w := lipgloss.Width(footer); w > width {
+			t.Fatalf("width %d: footer is %d cells: %q", width, w, footer)
+		}
+		// 按鍵提示在左區開頭，窄畫面時最後才被截斷
+		if !strings.HasPrefix(footer, " ?: help") {
 			t.Errorf("width %d: footer lost the help hint: %q", width, footer)
 		}
-		if width >= 100 && !strings.Contains(footer, "Unit: ms") {
-			t.Errorf("width %d: footer should fit entirely: %q", width, footer)
+		if width >= lipgloss.Width(keys) && !strings.HasPrefix(footer, keys) {
+			t.Errorf("width %d: footer should start with all key hints: %q", width, footer)
 		}
-		// 封包設定緊接在按鍵提示之後
-		if want := " ?: help | q: quit | Size: 56B | "; width >= 40 && !strings.HasPrefix(footer, want) {
-			t.Errorf("width %d: footer should start with %q: %q", width, want, footer)
+		// 右區靠右對齊：有設定項時頁尾剛好填滿寬度並以一個空白結尾
+		if strings.Contains(footer, "Rows ") && (lipgloss.Width(footer) != width || !strings.HasSuffix(footer, " ")) {
+			t.Errorf("width %d: settings should be right-aligned: %q", width, footer)
 		}
 	}
-	// DF 與最大的 SizeSteps：比預設多 8 格，110 欄仍完整顯示
-	for width := 30; width <= 200; width += 10 {
-		m := presetModel(t, width, 20)
-		m.sort = sortLoss
-		m = press(press(m, "P"), "d") // 56 往小繞回 1472，再開 DF
-		v := m.View()
-		footer := v[strings.LastIndex(v, "\n")+1:]
-		if want := " ?: help | q: quit | Size: 1472B DF | "; width >= 40 && !strings.HasPrefix(footer, want) {
-			t.Errorf("width %d: footer should start with %q: %q", width, want, footer)
+	m := presetModel(t, 140, 20)
+	m.sort = sortLoss
+	n := m.rowCount()
+	full := fmt.Sprintf("Rows 1-%d/%d · Sort: LOSS50 · 1s · 56B · window 50 · ms · relative ", m.visibleRows(), n)
+	if f := footerOf(m.View()); !strings.HasSuffix(f, full) || !strings.HasPrefix(f, keys+"  ") {
+		t.Errorf("wide footer = %q, want keys and %q", f, full)
+	}
+	// 80 欄：按鍵提示完整，右區依重要性保留捲動位置與封包大小，其餘依序捨棄
+	m.width = 80
+	if f, want := footerOf(m.View()), fmt.Sprintf("Rows 1-%d/%d · 56B ", m.visibleRows(), n); !strings.HasPrefix(f, keys) || !strings.HasSuffix(f, want) {
+		t.Errorf("80-column footer = %q, want suffix %q", f, want)
+	}
+	// 說明畫面：只有關閉提示，不顯示 Rows
+	m.help = true
+	if f := footerOf(m.View()); !strings.HasPrefix(f, " ?/Esc: close help  ") || strings.Contains(f, "Rows") || !strings.HasSuffix(f, "relative ") {
+		t.Errorf("help footer = %q", f)
+	}
+}
+
+func TestFooterDropsLeastImportantFirst(t *testing.T) {
+	m := testModel(t, 200) // 不需捲動：沒有 Rows
+	m.sort = sortRTT
+	m.pal = palColorblind
+	want := []string{
+		"Sort: RTT · 1s ±10% · 56B · window 50 · ms · colorblind",
+		"Sort: RTT · 1s ±10% · 56B · ms · colorblind",
+		"Sort: RTT · 1s ±10% · 56B · colorblind",
+		"Sort: RTT · 56B · colorblind",
+		"Sort: RTT · 56B",
+		"56B",
+	}
+	seen := map[string]bool{}
+	for width := 200; width >= 20; width-- {
+		m.width = width
+		f := strings.TrimSpace(footerOf(m.View()))
+		if i := strings.LastIndex(f, "  "); i >= 0 {
+			seen[strings.TrimSpace(f[i:])] = true
 		}
-		if width >= 110 && !strings.Contains(footer, "Unit: ms") {
-			t.Errorf("width %d: footer should fit entirely: %q", width, footer)
+	}
+	for _, w := range want {
+		if !seen[w] {
+			t.Errorf("never showed %q; saw %v", w, seen)
 		}
 	}
 }
@@ -526,7 +560,14 @@ func FuzzFormatLoss(f *testing.F) {
 }
 
 func FuzzCompactCount(f *testing.F) {
-	for _, n := range []int{0, 99_999, 100_000, 9_999_999, 10_000_000, 9_999_999_999, 10_000_000_000, math.MaxInt32, math.MaxInt} {
+	seeds := []int{0, 99_999, 100_000, 9_999_999, 10_000_000, math.MaxInt32, math.MaxInt}
+	if strconv.IntSize == 64 {
+		// 超過 32 位元 int 的種子只在 64 位元平台加入；寫成常數會讓 windows/386 編譯失敗
+		for _, big := range []int64{9_999_999_999, 10_000_000_000} {
+			seeds = append(seeds, int(big))
+		}
+	}
+	for _, n := range seeds {
 		f.Add(n)
 	}
 	f.Fuzz(func(t *testing.T, n int) {

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -126,6 +127,7 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	sizeFlag := fs.Int("size", 0, fmt.Sprintf("ICMP payload size in bytes, %d-%d; 0 keeps the config's size (default %d)", monitor.MinSize, monitor.MaxSize, monitor.DefaultSize))
 	dfFlag := fs.Bool("df", false, "set Don't Fragment on IPv4 probes (oversized probes show FRAG); -df=false overrides df: true in the config")
+	paletteFlag := fs.String("palette", "", "latency colors ("+strings.Join(monitor.Palettes, ", ")+"); overrides palette: in the config (default "+monitor.DefaultPalette+")")
 	if err := fs.Parse(args); err != nil {
 		// 與 flag.ExitOnError 相同：-h 結束代碼 0，其餘參數錯誤為 2（說明已由 fs 印出）
 		if errors.Is(err, flag.ErrHelp) {
@@ -177,6 +179,10 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
+	if err := applyPaletteFlag(&cfg, fs, *paletteFlag); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	wait := cfg.Start(ctx)
@@ -213,6 +219,23 @@ func applyProbeFlags(cfg monitor.Config, fs *flag.FlagSet, size int, df bool) er
 	if err := cfg.SetProbe(o); err != nil {
 		return fmt.Errorf("無法套用 -size／-df：%w", err)
 	}
+	return nil
+}
+
+// applyPaletteFlag 以 -palette 覆寫設定檔的 palette:。與 -df 相同，只有在命令列明確給出時才覆寫，
+// 所以明確給出的空字串也會被當成無效值，而不是悄悄沿用設定檔
+func applyPaletteFlag(cfg *monitor.Config, fs *flag.FlagSet, palette string) error {
+	set := false
+	fs.Visit(func(f *flag.Flag) {
+		set = set || f.Name == "palette"
+	})
+	if !set {
+		return nil
+	}
+	if !slices.Contains(monitor.Palettes, palette) {
+		return fmt.Errorf("-palette %q 無效：必須是 %s 之一", palette, strings.Join(monitor.Palettes, "、"))
+	}
+	cfg.Palette = palette
 	return nil
 }
 

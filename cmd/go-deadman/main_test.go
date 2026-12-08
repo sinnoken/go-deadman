@@ -236,6 +236,47 @@ func TestWaitTimeout(t *testing.T) {
 	}
 }
 
+func TestRunPaletteFlag(t *testing.T) {
+	plain := writeConfig(t, testConfig)
+	withPalette := writeConfig(t, "palette: classic\n"+testConfig)
+	cases := []struct {
+		name string
+		args []string
+		want string // 頁尾結尾的配色名稱
+	}{
+		{"default", []string{"-config", plain}, monitor.DefaultPalette},
+		{"flag", []string{"-config", plain, "-palette", "colorblind"}, "colorblind"},
+		{"config", []string{"-config", withPalette}, "classic"},
+		{"flag overrides config", []string{"-config", withPalette, "-palette=relative"}, "relative"},
+	}
+	for _, c := range cases {
+		r := runWith(t, nil, c.args...)
+		if r.code != 0 || r.stderr != "" || len(r.views) != 1 {
+			t.Errorf("%s: %+v", c.name, r)
+			continue
+		}
+		if f := footerOf(r.views[0]); !strings.HasSuffix(f, " · "+c.want+" ") {
+			t.Errorf("%s: footer %q should end with %q", c.name, f, c.want)
+		}
+	}
+}
+
+func TestRunPaletteInvalid(t *testing.T) {
+	p := writeConfig(t, "palette: classic\n"+testConfig)
+	for _, v := range []string{"rainbow", "", "Classic"} {
+		r := runWith(t, nil, "-config", p, "-palette", v)
+		want := fmt.Sprintf("-palette %q 無效：必須是 %s 之一\n", v, strings.Join(monitor.Palettes, "、"))
+		if r.code != 1 || r.stderr != want || r.views != nil {
+			t.Errorf("-palette %q: %+v, want stderr %q", v, r, want)
+		}
+	}
+	// -h 列出可用的配色
+	r := runWith(t, nil, "-h")
+	if !strings.Contains(r.stderr, "-palette") || !strings.Contains(r.stderr, strings.Join(monitor.Palettes, ", ")) {
+		t.Errorf("help should list palettes: %q", r.stderr)
+	}
+}
+
 // footerOf 回傳畫面最後一行（頁尾）
 func footerOf(view string) string {
 	return view[strings.LastIndex(view, "\n")+1:]
@@ -249,12 +290,12 @@ func TestRunProbeFlags(t *testing.T) {
 		args []string
 		want string // 頁尾中的封包設定
 	}{
-		{"default", []string{"-config", plain}, "| Size: 56B |"},
-		{"flags", []string{"-config", plain, "-size", "1472", "-df"}, "| Size: 1472B DF |"},
-		{"config", []string{"-config", withProbe}, "| Size: 300B DF |"},
-		{"size 0 keeps config", []string{"-config", withProbe, "-size", "0"}, "| Size: 300B DF |"},
-		{"flags override config", []string{"-config", withProbe, "-size", "128", "-df=false"}, "| Size: 128B |"},
-		{"bounds", []string{"-config", plain, "-size", strconv.Itoa(monitor.MaxSize)}, "| Size: 65500B |"},
+		{"default", []string{"-config", plain}, " · 56B · "},
+		{"flags", []string{"-config", plain, "-size", "1472", "-df"}, " · 1472B DF · "},
+		{"config", []string{"-config", withProbe}, " · 300B DF · "},
+		{"size 0 keeps config", []string{"-config", withProbe, "-size", "0"}, " · 300B DF · "},
+		{"flags override config", []string{"-config", withProbe, "-size", "128", "-df=false"}, " · 128B · "},
+		{"bounds", []string{"-config", plain, "-size", strconv.Itoa(monitor.MaxSize)}, " · 65500B · "},
 	}
 	for _, c := range cases {
 		r := runWith(t, nil, c.args...)

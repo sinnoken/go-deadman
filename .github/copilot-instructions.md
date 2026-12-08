@@ -65,8 +65,11 @@ path is `go-deadman`, so `go install ...@vX` does not work.
 - `presets` — embeds `*.yaml` (22 presets: `internet` overview, `tasks` LAN
   template, 20 themed lists); `Names()`, `Get(name)`, `Default`.
 - `internal/monitor`
-  - `config.go` — `LoadConfig` parses, defaults and validates, marks `"---"`
-    entries as separators. Optional top-level `description`; a device needs
+  - `config.go` — `LoadConfig` parses, defaults and validates, marks entries
+    whose name starts with `---` as separators (`"--- Cloud edge"` carries the
+    group name returned by `SeparatorLabel`; `presets/rules_test.go` requires
+    labels to be short printable ASCII, unique, and all-or-none per preset).
+    `palette:` is `relative` (default), `classic` or `colorblind`. Optional top-level `description`; a device needs
     `name`, `ip` or `host` (`host` = hostname to resolve, `name` then is only
     the label; `ip` and `host` are mutually exclusive). `Config.Start(ctx)` launches one worker per target
     and returns a `wait` func. `main` cancels the context on quit, which stops
@@ -105,8 +108,12 @@ path is `go-deadman`, so `go install ...@vX` does not work.
     stats. Workers rebuild their native session (or cancel an in-flight
     system ping) on the change; results go through `Device.record(epoch, …)`
     so anything measured under the old options is dropped. DF applies to IPv4
-    only. pro-bing sets DF on Linux only; elsewhere an IPv4 DF target uses the
-    system ping (`-D` on macOS, `-f` on Windows, `-M do` on Linux; busybox has
+    only. pro-bing sets DF on Linux only. Windows uses its own `IcmpSendEcho`
+    session and macOS its own unprivileged ICMP datagram session
+    (`icmp_darwin.go`, `IP_DONTFRAG`, 256 KiB socket buffers so EMSGSIZE means
+    DF, random ID + 64-bit token to tell its replies apart, packet code in the
+    untagged `icmp_echo.go`); other OSes fall back to the system ping for an
+    IPv4 DF target (`-D` on macOS, `-f` on Windows, `-M do` on Linux; busybox has
     no `-M`). Windows native passes `IP_OPTION_INFORMATION{Flags: IP_FLAG_DF}`
     and reads status 11009 as frag-needed; pro-bing's EMSGSIZE send error and
     the system ping's ASCII "frag needed / message too long / needs to be
@@ -116,9 +123,14 @@ path is `go-deadman`, so `go install ...@vX` does not work.
 - `internal/tui`
   - `tui.go` — Bubble Tea model, keys, `View`, `renderRow`. Redraws on
     `monitor.Updates()`, throttled to `renderFPS`; rows beyond
-    `height - chromeRows` scroll via `offset`. The subtitle shows
-    `Probe: native|fallback|mixed (n/m native)` (`probeMode`); the footer
-    carries `Unit: ms`.
+    `height - chromeRows` (5) scroll via `offset`. `c` cycles the palette
+    (no reset); `-palette` / `palette:` set the start value.
+  - `chrome.go` — the top status line (` go-deadman <ver> · <host> · <probe
+    mode>` on the left, `N targets · L with loss · D down` on the right,
+    dropped item by item when narrow), group headers for labelled separators
+    (`── Name ───`, plain `---` stays a dashed line), and the two-zone footer
+    (key hints left; `Rows · Sort · interval · size[ DF] · window · ms ·
+    palette` right-aligned, dropped by importance before keys are cut).
   - `layout.go` — `colMode` (`Tab`: HOSTNAME+ADDRESS → HOSTNAME → ADDRESS) and
     `computeLayout(width, colMode, lossW)`, which assigns widths by priority so
     no line exceeds the terminal width. Columns drop in the order HISTORY, JIT,
@@ -126,7 +138,13 @@ path is `go-deadman`, so `go install ...@vX` does not work.
   - `format.go` — `lossMode` (`l`: `LOSS50` → `LOSS` → `LOST/SNT`),
     `formatLoss`, `lossStyle`, `lossCellStyle` (`LOSS50` is dim until the window
     holds `WindowSize` probes), `compactCount`, `fmtMs`.
-  - `history.go` — `renderHistory`, `barLevel`, `latencyStyle`.
+  - `history.go` — `renderHistory`, `barLevel`, palettes. `relative`
+    (default) and `colorblind` compare each sample with the target's own
+    baseline (median successful RTT in History): slow = > 1.5× baseline and
+    > max(3×jitter, 10 ms) above it; normal/slow are green/yellow or
+    teal (73)/violet (177). `classic` keeps absolute <50/<150 ms
+    green/yellow/red. Loss, FAIL and FRAG are red in every palette. The
+    baseline is computed once per row per frame (`paintFor`).
   - `alert.go` — on each `dataMsg`, `trackStates` compares every target's
     up/down state with the last one: a change (or a first result that is a
     failure) reverses the row for `flashDur` (red going down, green on

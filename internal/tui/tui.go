@@ -16,11 +16,12 @@ const renderFPS = 20 // 重繪頻率上限
 
 var (
 	titleStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("205"))
-	headerStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("208")).Bold(true)
+	headerStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("252")).Bold(true)
 	upStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
 	warnStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
 	downStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
-	dimStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
+	dimStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
+	labelStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("250")) // 分隔列的群組名稱
 	arrowStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("6")).Bold(true)
 	failRowStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Bold(true)
 )
@@ -34,6 +35,7 @@ type model struct {
 	loss     lossMode
 	sort     sortMode // s 切換的排序；非設定順序時隱藏分隔列
 	help     bool     // ? 切換的說明畫面，取代資料列
+	pal      palette  // c 切換的延遲配色；不影響統計
 	hostname string
 	version  string
 
@@ -52,7 +54,7 @@ type model struct {
 func New(cfg monitor.Config, hostname, version string) tea.Model {
 	// Init 已設定分頁標題，這裡同步記下，避免第一個 dataMsg 重送相同標題
 	// spinning 與 Init 是否排程 spinMsg 一致，之後由 Update 維護
-	return model{cfg: cfg, hostname: hostname, version: version, title: appTitle, spinning: anyPending(cfg.Devices)}
+	return model{cfg: cfg, hostname: hostname, version: version, pal: paletteNamed(cfg.Palette), title: appTitle, spinning: anyPending(cfg.Devices)}
 }
 
 // ---------------------------------------------------------
@@ -144,6 +146,9 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.offset = 0
 	case "r":
 		m.resetStats()
+	case "c":
+		// 只改變上色方式，不重設統計
+		m.pal = (m.pal + 1) % palettes
 	case "p", "P":
 		// p 往大、P 往小；SetProbe 會重設統計
 		o := m.cfg.Probe()
@@ -194,8 +199,8 @@ func (m *model) endFlashes() {
 // 垂直捲動
 // ---------------------------------------------------------
 
-// 資料列以外的固定行數：標題、副標、空行、表頭、橫線（上方 5 行）＋ 空行、footer（下方 2 行）
-const chromeRows = 7
+// 資料列以外的固定行數：狀態列、表頭、橫線（上方 3 行）＋ 空行、footer（下方 2 行）
+const chromeRows = 5
 
 // visibleRows 是一頁可顯示的資料列數（含分隔列），至少 1
 func (m model) visibleRows() int {
@@ -217,10 +222,9 @@ func (m model) View() string {
 	l := computeLayout(m.width, m.cols, m.loss.width())
 	var s strings.Builder
 
-	s.WriteString(lipgloss.PlaceHorizontal(m.width, lipgloss.Center, titleStyle.Render("go-deadman")) + "\n")
+	rows := m.rows()
 	probe := probeMode(m.cfg.Devices)
-	subTitle := fmt.Sprintf("From: %s | Version: %s | Probe: %s", m.hostname, m.version, probe)
-	s.WriteString(lipgloss.PlaceHorizontal(m.width, lipgloss.Center, dimStyle.Render(truncWidth(subTitle, m.width))) + "\n\n")
+	s.WriteString(m.statusLine(rows, probe) + "\n")
 
 	lossLabel, rttLabel := m.loss.label(), "RTT"
 	switch m.sort {
@@ -242,7 +246,6 @@ func (m model) View() string {
 	s.WriteString(headerStyle.Render(truncWidth(header, m.width)) + "\n")
 	s.WriteString(dimStyle.Render(strings.Repeat("─", m.width)) + "\n")
 
-	rows := m.rows()
 	now := m.clock()
 	off := m.clampOffset(m.offset)
 	end := min(off+m.visibleRows(), len(rows))
@@ -253,34 +256,18 @@ func (m model) View() string {
 	} else {
 		for _, r := range rows[off:end] {
 			if r.d.IsSeparator() {
-				s.WriteString(dimStyle.Render(strings.Repeat(" ", indW)+strings.Repeat("-", max(m.width-indW, 0))) + "\n")
+				s.WriteString(separatorLine(r.d.SeparatorLabel(), m.width) + "\n")
 				continue
 			}
-			s.WriteString(renderRow(l, r.ds, m.cols, m.loss, m.flashFor(r.d, now), m.spinFrame) + "\n")
+			s.WriteString(renderRow(l, r.ds, m.cols, m.loss, m.pal, m.flashFor(r.d, now), m.spinFrame) + "\n")
 		}
 	}
 
-	// 設定的 jitter 只套用在 fallback 的送出間隔，native 時不顯示，避免與 JIT 欄混淆
-	interval := m.cfg.Interval
-	if probe != "native" && probe != "-" {
-		interval += fmt.Sprintf(" ±%.f%%", m.cfg.Jitter*100)
-	}
-	// 按鍵提示放最前面，窄畫面截斷時先犧牲後面的資訊；完整按鍵清單在說明畫面
-	parts := []string{"?: help", "q: quit"}
-	if m.help {
-		parts[0] = "?/Esc: close help"
-	}
-	// 封包設定緊接在按鍵提示後：改變它會重設統計，窄畫面也要看得到目前用的是哪個大小
-	parts = append(parts, probeLabel(m.cfg.Probe()))
+	rowsInfo := ""
 	if !m.help && (off > 0 || end < len(rows)) {
-		parts = append(parts, fmt.Sprintf("Rows %d-%d/%d", off+1, end, len(rows)))
+		rowsInfo = fmt.Sprintf("Rows %d-%d/%d", off+1, end, len(rows))
 	}
-	if m.sort != sortConfig {
-		parts = append(parts, "Sort: "+m.sort.label(m.loss))
-	}
-	parts = append(parts, "Interval: "+interval, fmt.Sprintf("Window: %d", monitor.WindowSize), "Unit: ms")
-	footer := " " + strings.Join(parts, " | ")
-	s.WriteString("\n" + dimStyle.Render(truncWidth(footer, m.width)))
+	s.WriteString("\n" + m.footer(probe, rowsInfo))
 	return s.String()
 }
 
@@ -318,7 +305,7 @@ var (
 	flashUpStyle   = upStyle.Bold(true).Reverse(true)
 )
 
-func renderRow(l layout, ds monitor.Snapshot, cols colMode, lm lossMode, fl flashKind, frame int) string {
+func renderRow(l layout, ds monitor.Snapshot, cols colMode, lm lossMode, pal palette, fl flashKind, frame int) string {
 	indicator := rowIndicator(ds, frame)
 
 	name, ip := ds.Name, ds.IP
@@ -336,6 +323,8 @@ func renderRow(l layout, ds monitor.Snapshot, cols colMode, lm lossMode, fl flas
 	}
 
 	failed := isDown(ds)
+	// 基準（中位數）每列只算一次，RTT 欄與每根 HISTORY 柱共用
+	paint := pal.paintFor(ds)
 	// 整列套用樣式時（失敗或閃爍），個別欄位不再上色，以免內層 ANSI reset 截斷外層樣式
 	wholeRow := failed || fl != flashNone
 	cells := rowCells{
@@ -356,7 +345,7 @@ func renderRow(l layout, ds monitor.Snapshot, cols colMode, lm lossMode, fl flas
 	if !wholeRow {
 		cells.lossStyle = lossCellStyle(lm, ds)
 		if ds.HasRTT {
-			st := latencyStyle(ds.LastRTT)
+			st := paint.style(ds.LastRTT)
 			cells.rttStyle = &st
 		}
 	}
@@ -368,7 +357,7 @@ func renderRow(l layout, ds monitor.Snapshot, cols colMode, lm lossMode, fl flas
 		if ds.DNSFail {
 			hist.WriteString(downStyle.Render(truncWidth("DNS RESOLVE FAILED, retrying", l.hist)))
 		} else {
-			hist.WriteString(renderHistory(ds, l.hist))
+			hist.WriteString(renderHistory(ds, l.hist, paint))
 		}
 	}
 

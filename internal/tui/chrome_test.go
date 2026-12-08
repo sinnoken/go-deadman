@@ -1,0 +1,212 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/lipgloss"
+
+	"go-deadman/internal/monitor"
+)
+
+// footerOf 回傳畫面最後一行（頁尾）
+func footerOf(view string) string {
+	return view[strings.LastIndex(view, "\n")+1:]
+}
+
+// statusOf 回傳畫面第一行（狀態列）
+func statusOf(view string) string {
+	first, _, _ := strings.Cut(view, "\n")
+	return first
+}
+
+// statusModel：正常、有丟包、最近一次失敗、DNS 失敗各一，外加一個尚無結果的目標與分隔列
+func statusModel(t *testing.T, width int) model {
+	t.Helper()
+	cfg, err := monitor.LoadConfig([]byte(`
+devices:
+  - name: "--- Group A"
+  - name: ok
+    ip: "192.0.2.1"
+  - name: lossy
+    ip: "192.0.2.2"
+  - name: "---"
+  - name: down
+    ip: "192.0.2.3"
+  - name: dns
+  - name: pending
+    ip: "192.0.2.4"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := cfg.Devices
+	d[1].UpdateStats(5, true, true)
+	d[2].UpdateStats(0, false, true)
+	d[2].UpdateStats(5, true, true)
+	d[4].UpdateStats(5, true, true)
+	d[4].UpdateStats(0, false, true)
+	d[5].DNSFail, d[5].Loading = true, false
+	return model{cfg: cfg, width: width, height: 30, hostname: "test-host", version: "v1.2.3"}
+}
+
+func TestStatusLineCounts(t *testing.T) {
+	m := statusModel(t, 120)
+	line := statusOf(m.View())
+	if !strings.HasPrefix(line, " go-deadman v1.2.3 · test-host · native ") {
+		t.Errorf("left side = %q", line)
+	}
+	// 失敗的目標不重複算進「有丟包」；分隔列不算目標
+	if !strings.HasSuffix(line, "5 targets · 1 with loss · 2 down ") || lipgloss.Width(line) != 120 {
+		t.Errorf("right side = %q", line)
+	}
+	// 排序時分隔列被隱藏，計數不變
+	m.sort = sortRTT
+	if line := statusOf(m.View()); !strings.HasSuffix(line, "5 targets · 1 with loss · 2 down ") {
+		t.Errorf("sorted = %q", line)
+	}
+	// 主機名稱與版本缺少時不留空白欄位
+	m.hostname, m.version = "", ""
+	if line := statusOf(m.View()); !strings.HasPrefix(line, " go-deadman native ") {
+		t.Errorf("without host/version = %q", line)
+	}
+}
+
+func TestStatusLineColours(t *testing.T) {
+	withANSI(t)
+	line := statusOf(statusModel(t, 120).View())
+	if p := styleAt(t, line, "go-deadman"); !has256(p, "205") {
+		t.Errorf("title style %v, want 205", p)
+	}
+	if p := styleAt(t, line, "test-host"); !has256(p, "245") {
+		t.Errorf("info style %v, want dim 245", p)
+	}
+	if p := styleAt(t, line, "1 with loss"); !hasParams(p, sgrBrightYel) {
+		t.Errorf("loss count style %v, want yellow", p)
+	}
+	if p := styleAt(t, line, "2 down"); !hasParams(p, sgrBrightRed, "1") {
+		t.Errorf("down count style %v, want bold red", p)
+	}
+
+	// 沒有丟包與失敗：with loss 灰色，down 為配色的「正常」色
+	m := testModel(t, 200)
+	m.cfg.Devices = m.cfg.Devices[:1]
+	m.cfg.Devices[0].ResetStats()
+	m.cfg.Devices[0].UpdateStats(5, true, true)
+	for _, c := range []struct {
+		pal  palette
+		want func([]string) bool
+	}{
+		{palRelative, func(p []string) bool { return hasParams(p, sgrBrightGrn) }},
+		{palClassic, func(p []string) bool { return hasParams(p, sgrBrightGrn) }},
+		{palColorblind, func(p []string) bool { return has256(p, "73") }},
+	} {
+		m.pal = c.pal
+		line := statusOf(m.View())
+		if p := styleAt(t, line, "0 with loss"); !has256(p, "245") {
+			t.Errorf("%s: zero loss style %v, want dim", c.pal.name(), p)
+		}
+		if p := styleAt(t, line, "0 down"); !c.want(p) {
+			t.Errorf("%s: zero down style %v", c.pal.name(), p)
+		}
+	}
+}
+
+func TestStatusLineTruncation(t *testing.T) {
+	for width := 1; width <= 200; width++ {
+		line := statusOf(statusModel(t, width).View())
+		if w := lipgloss.Width(line); w > width {
+			t.Fatalf("width %d: status line is %d cells: %q", width, w, line)
+		}
+		// 右側由前往後捨棄：有 targets 就一定有 with loss，有 with loss 就一定有 down
+		has := func(s string) bool { return strings.Contains(line, s) }
+		if (has("targets") && !has("with loss")) || (has("with loss") && !has("down")) {
+			t.Errorf("width %d: right side dropped out of order: %q", width, line)
+		}
+		// 標題優先：放不下右側時左側仍以程式名稱開頭
+		if width >= 13 && !strings.HasPrefix(line, " go-deadman") || width >= 5 && !strings.HasPrefix(line, " go") {
+			t.Errorf("width %d: title lost: %q", width, line)
+		}
+	}
+	m := statusModel(t, 60)
+	if line := statusOf(m.View()); !strings.HasSuffix(line, "2 down ") || strings.Contains(line, "targets") {
+		t.Errorf("60 columns should keep only part of the right side: %q", line)
+	}
+	m.width = 30
+	if line := statusOf(m.View()); line != " go-deadman v1.2.3 · test-ho.." {
+		t.Errorf("30 columns should truncate the left side: %q", line)
+	}
+}
+
+func TestStatusLineTitleStyleWhenTruncated(t *testing.T) {
+	withANSI(t)
+	m := statusModel(t, 6)
+	line := statusOf(m.View())
+	if lipgloss.Width(line) > 6 || !has256(styleAt(t, line, "go-.."), "205") {
+		t.Errorf("truncated title = %q", line)
+	}
+}
+
+func TestSeparatorLine(t *testing.T) {
+	if got, want := separatorLine("Cloud edge", 30), "  ── Cloud edge "+strings.Repeat("─", 14); got != want {
+		t.Errorf("labelled = %q, want %q", got, want)
+	}
+	if got, want := separatorLine("", 12), "  ----------"; got != want {
+		t.Errorf("plain = %q, want %q", got, want)
+	}
+	for width := range 41 {
+		for _, label := range []string{"", "X", "Cloud edge", "中華電信骨幹群組", "evil\x1b[2J"} {
+			line := separatorLine(label, width)
+			if w := lipgloss.Width(line); w > width || (width > 0 && w != width) {
+				t.Errorf("width %d label %q: %d cells: %q", width, label, w, line)
+			}
+			if strings.Contains(line, "\x1b") {
+				t.Errorf("label escapes reached the screen: %q", line)
+			}
+		}
+	}
+	// 放不下名稱時退回未命名的虛線
+	if got := separatorLine("Cloud edge", 7); got != "  -----" {
+		t.Errorf("too narrow = %q", got)
+	}
+}
+
+func TestSeparatorLineColours(t *testing.T) {
+	withANSI(t)
+	line := separatorLine("Cloud edge", 40)
+	if p := styleAt(t, line, "Cloud edge"); !has256(p, "250") {
+		t.Errorf("label style %v, want 250", p)
+	}
+	if p := styleAt(t, line, "──"); !has256(p, "245") {
+		t.Errorf("rule style %v, want dim 245", p)
+	}
+	if p := styleAt(t, line, " ─"); !has256(p, "245") {
+		t.Errorf("tail style %v, want dim 245", p)
+	}
+	if p := styleAt(t, separatorLine("", 40), "---"); !has256(p, "245") {
+		t.Errorf("plain separator style %v, want dim 245", p)
+	}
+}
+
+func TestSeparatorsInView(t *testing.T) {
+	m := statusModel(t, 80)
+	v := m.View()
+	if !strings.Contains(v, "\n  ── Group A ─") || !strings.Contains(v, "\n  ------") {
+		t.Errorf("config order should show the group header and the plain rule:\n%s", v)
+	}
+	m.sort = sortLoss
+	if v := m.View(); strings.Contains(v, "Group A") || strings.Contains(v, "------") {
+		t.Errorf("sorted view should hide separators:\n%s", v)
+	}
+}
+
+func TestHeaderNeutralColour(t *testing.T) {
+	withANSI(t)
+	lines := strings.Split(testModel(t, 120).View(), "\n")
+	if p := styleAt(t, lines[1], "HOSTNAME"); !has256(p, "252") || !hasParams(p, "1") {
+		t.Errorf("header style %v, want bold 252", p)
+	}
+	if p := styleAt(t, lines[2], "─"); !has256(p, "245") {
+		t.Errorf("rule style %v, want dim 245", p)
+	}
+}

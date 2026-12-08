@@ -69,21 +69,21 @@ func TestDFKeyToggles(t *testing.T) {
 		v := m.View()
 		return v[strings.LastIndex(v, "\n")+1:]
 	}
-	if f := footer(m); !strings.Contains(f, "| Size: 56B |") {
+	if f := footer(m); !strings.Contains(f, sepDot+"56B"+sepDot) {
 		t.Fatalf("footer should show the size without DF: %q", f)
 	}
 	m = press(m, "d")
 	if o := m.cfg.Probe(); !o.DF || o.Size != monitor.DefaultSize {
 		t.Fatalf("d should turn DF on and keep the size: %+v", o)
 	}
-	if f := footer(m); !strings.Contains(f, "| Size: 56B DF |") {
+	if f := footer(m); !strings.Contains(f, sepDot+"56B DF"+sepDot) {
 		t.Errorf("footer should show DF: %q", f)
 	}
 	m = press(m, "d")
 	if m.cfg.Probe().DF {
 		t.Fatal("second d should turn DF off")
 	}
-	if f := footer(m); strings.Contains(f, "DF") {
+	if f := footer(m); strings.Contains(f, "B DF") || !strings.Contains(f, sepDot+"56B"+sepDot) {
 		t.Errorf("footer should drop DF: %q", f)
 	}
 }
@@ -137,9 +137,9 @@ func TestProbeKeysWithoutLoadConfig(t *testing.T) {
 
 func TestProbeLabel(t *testing.T) {
 	cases := map[monitor.ProbeOptions]string{
-		{Size: 56}:                        "Size: 56B",
-		{Size: 1472, DF: true}:            "Size: 1472B DF",
-		{Size: monitor.MaxSize, DF: true}: "Size: 65500B DF",
+		{Size: 56}:                        "56B",
+		{Size: 1472, DF: true}:            "1472B DF",
+		{Size: monitor.MaxSize, DF: true}: "65500B DF",
 	}
 	for o, want := range cases {
 		if got := probeLabel(o); got != want {
@@ -156,14 +156,14 @@ func TestFragCell(t *testing.T) {
 	withANSI(t)
 	ds := snapshotOf(5, -1)
 	ds.FragNeeded = true
-	row := renderRow(wideLayout, ds, colsBoth, lossWindow, flashNone, 0)
+	row := renderRow(wideLayout, ds, colsBoth, lossWindow, palClassic, flashNone, 0)
 	if !strings.Contains(row, "FRAG") || strings.Contains(row, "FAIL") {
 		t.Errorf("DF failure should show FRAG instead of FAIL: %q", row)
 	}
 	// 與 FAIL 相同的失敗列樣式
 	assertWholeRow(t, row, sgrBrightRed, "1")
 
-	down := renderRow(wideLayout, ds, colsBoth, lossWindow, flashDown, 0)
+	down := renderRow(wideLayout, ds, colsBoth, lossWindow, palClassic, flashDown, 0)
 	assertWholeRow(t, down, sgrReverse, sgrBrightRed)
 	if !strings.Contains(down, "FRAG") {
 		t.Errorf("flashing row should still show FRAG: %q", down)
@@ -172,7 +172,7 @@ func TestFragCell(t *testing.T) {
 	// 最近一次成功時不顯示 FRAG（標記只描述失敗）
 	ok := snapshotOf(5)
 	ok.FragNeeded = true
-	if row := renderRow(wideLayout, ok, colsBoth, lossWindow, flashNone, 0); strings.Contains(row, "FRAG") {
+	if row := renderRow(wideLayout, ok, colsBoth, lossWindow, palClassic, flashNone, 0); strings.Contains(row, "FRAG") {
 		t.Errorf("successful probe must not show FRAG: %q", row)
 	}
 }

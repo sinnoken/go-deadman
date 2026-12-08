@@ -182,7 +182,7 @@ func TestViewFitsHeight(t *testing.T) {
 func TestScrolling(t *testing.T) {
 	m := presetModel(t, 120, 20)
 	first, last := "Lumen-Level3", "Google-IDC-Taiwan"
-	if v := m.View(); !strings.Contains(v, first) || strings.Contains(v, last) || !strings.Contains(v, "Rows 1-13/") {
+	if v := m.View(); !strings.Contains(v, first) || strings.Contains(v, last) || !strings.Contains(v, fmt.Sprintf("Rows 1-%d/", 20-chromeRows)) {
 		t.Fatalf("initial view wrong:\n%s", v)
 	}
 	m = press(m, "end")
@@ -248,10 +248,21 @@ func TestViewFitsWidthAllModes(t *testing.T) {
 				for width := 20; width <= 200; width++ {
 					m := testModel(t, width)
 					m.cols, m.loss, m.sort = cols, lm, sm
+					m.pal = palette(width % int(palettes))
 					m.spinFrame = width % len(spinFrames)
-					check(m, fmt.Sprintf("cols %d loss %d sort %d", cols, lm, sm))
+					check(m, fmt.Sprintf("cols %d loss %d sort %d palette %s", cols, lm, sm, m.pal.name()))
 				}
 			}
+		}
+	}
+	// 每種配色（名稱長度不同）與群組標題、狀態列
+	for p := range palettes {
+		for width := 20; width <= 200; width++ {
+			m := statusModel(t, width)
+			m.pal = p
+			check(m, "palette "+p.name())
+			m.sort = sortLoss
+			check(m, "sorted palette "+p.name())
 		}
 	}
 	// DF 開啟且封包很大時頁尾最長；最近一次失敗為 FRAG 的列
@@ -403,13 +414,13 @@ func TestRenderHistory(t *testing.T) {
 		d.UpdateStats(p.rtt, p.ok, true)
 	}
 	// 最新在左：35、丟包、300、2.5
-	if got, want := renderHistory(d.Snapshot(), 10), "▅█▇▂"; got != want {
+	if got, want := renderHistory(d.Snapshot(), 10, palClassic.paintFor(d.Snapshot())), "▅█▇▂"; got != want {
 		t.Errorf("renderHistory = %q, want %q", got, want)
 	}
-	if got := renderHistory(d.Snapshot(), 2); got != "▅█" {
+	if got := renderHistory(d.Snapshot(), 2, palClassic.paintFor(d.Snapshot())); got != "▅█" {
 		t.Errorf("width-limited history = %q", got)
 	}
-	if renderHistory((&monitor.Device{}).Snapshot(), 10) != "" {
+	if renderHistory((&monitor.Device{}).Snapshot(), 10, palClassic.paintFor((&monitor.Device{}).Snapshot())) != "" {
 		t.Error("empty history should render nothing")
 	}
 }
@@ -525,7 +536,7 @@ func TestJitterNeedsAPair(t *testing.T) {
 	}
 	l := computeLayout(120, colsBoth, lossW)
 	// 欄位：名稱、位址、LOSS50、RTT、AVG、JIT、HISTORY
-	row := renderRow(l, ds, colsBoth, lossWindow, flashNone, 0)
+	row := renderRow(l, ds, colsBoth, lossWindow, palClassic, flashNone, 0)
 	if f := strings.Fields(row); len(f) < 6 || f[3] != "5.00" || f[5] != "-" {
 		t.Errorf("JIT should be - without a pair: %q", row)
 	}
@@ -533,7 +544,7 @@ func TestJitterNeedsAPair(t *testing.T) {
 
 func TestFooterJitterOnlyInFallback(t *testing.T) {
 	m := testModel(t, 200) // d[0] native、d[1] fallback → mixed
-	if v := m.View(); !strings.Contains(v, "Interval: 1s ±10%") || strings.Contains(v, "App Jitter") {
+	if v := m.View(); !strings.Contains(v, " 1s ±10%"+sepDot) {
 		t.Fatalf("mixed mode should show the fallback jitter:\n%s", v)
 	}
 	cfg, err := monitor.LoadConfig([]byte("devices:\n  - ip: \"192.0.2.1\"\n"))
@@ -542,7 +553,7 @@ func TestFooterJitterOnlyInFallback(t *testing.T) {
 	}
 	cfg.Devices[0].UpdateStats(1, true, true)
 	m = model{cfg: cfg, width: 200, height: 20}
-	if v := m.View(); !strings.Contains(v, "Interval: 1s |") {
+	if v := m.View(); !strings.Contains(v, " 1s"+sepDot) || strings.Contains(v, "±") {
 		t.Fatalf("native-only should not show jitter:\n%s", v)
 	}
 }

@@ -29,7 +29,8 @@ go test ./internal/monitor -run '^TestName$' -count=1
 - Windows 的 IPv4 native 走 `icmp_windows.go` 的 `IcmpSendEcho`（不需系統管理員），RTT 用 `QueryPerformanceCounter` 計時，因為 Windows 上 `time.Now` 的解析度不足以量 loopback／區網。這段只有在 Windows 上才會編譯與測試（本機與 CI 的 windows-latest）。`IcmpSendEcho` 會阻塞到逾時且無法中斷，所以每次呼叫放在獨立 goroutine，`Stop` 時 `Run` 立即返回，handle 由該 goroutine 在呼叫結束後關閉。系統 `ping` 的輸出在非英文 Windows 是主控台代碼頁（非 UTF-8），`parseRTT` 只比對 ASCII（見 copilot-instructions）。
 - 設定：頂層可選 `description`（`-list-presets` 顯示「名稱、目標數、說明」）；device 可寫 `name`、`ip`、`host` 任一，`host` 是要解析的主機名稱（此時 `name` 只當顯示名稱），與 `ip` 擇一；只寫 `name` 時解析 `name`，只寫 `ip` 時以反解補名稱。
 - 名稱解析經 `ping.go` 的 `preferIPv4` 優先取 IPv4，因為 Windows 一般權限只有 IPv4 有 native 路徑；要測 IPv6 必須在 `ip` 直接寫 IPv6 位址（見 `ipv6` preset）。
-- `LoadConfig` 負責驗證與標記分隔列。`isSep` 在 worker 啟動前設定、之後唯讀，所以 `IsSeparator()` 不需加鎖；其他 Device 欄位一律經 `mu` 存取，畫面透過 `Snapshot()` 讀取。
+- macOS 的 IPv4 DF 走自己的 `icmp_darwin.go`（一般權限 ICMP datagram socket、`IP_DONTFRAG`），因為 pro-bing 在 macOS 不能設 DF；其他情況仍用 pro-bing。
+- `LoadConfig` 負責驗證與標記分隔列（名稱以 `---` 開頭；`--- Cloud edge` 的群組名稱由 `SeparatorLabel()` 取得，畫面顯示成群組標題）。`isSep` 在 worker 啟動前設定、之後唯讀，所以 `IsSeparator()` 不需加鎖；其他 Device 欄位一律經 `mu` 存取，畫面透過 `Snapshot()` 讀取。
 - 兩條 ping 路徑的結果都只能經 `Device.UpdateStats` 寫入。native 路徑以 `probeTracker` 讓每個序號只結算一次；`OnSend` 與 `OnRecv` 共用同一個 channel，以保證處理順序。
 - worker 的生命週期由 `main` 控制：`cfg.Start(ctx)` 啟動，結束時 cancel 並等待（最多 2 秒）。新增任何會等待或阻塞的程式碼，都要能被 ctx 中斷（用 `sleepCtx`、`CommandContext`、`DefaultResolver` 的 ctx 版本）。
 - 封包大小與 DF（`probe.go`）：`Config.SetProbe` 變更後 worker 會重建 session、統計重設，舊設定的結果以 probe epoch 丟棄；DF 只對 IPv4 有效，pro-bing 只在 Linux 能設 DF，其他平台的 IPv4 DF 改走系統 ping。細節見 copilot-instructions。
@@ -49,11 +50,11 @@ go test ./internal/monitor -run '^TestName$' -count=1
 
 - LOSS 欄以 `l` 循環三種模式：`LOSS50`（預設，最近 `WindowSize`=50 筆已結算探測，`Snapshot.WindowLossRate` 由 History 計算，因此 `stats.go` 以編譯期檢查保證 `HistSize >= WindowSize`）→ `LOSS`（lost ÷ SNT）→ `LOST/SNT`（次數，超過 100000 以 k/M 縮寫）。
 - 非零丟包不會顯示成 `0%`，未滿 100% 也不會進位成 `100%`；非零丟包 <5% 黃、≥5% 紅。
-- 最近一次探測失敗時，RTT 欄顯示 `FAIL`；RTT 依延遲上色，門檻與 HISTORY 相同。RTT／AVG／JIT 的小數位數隨數值縮減（`fmtMs`，最寬 `numW`=6），單位 ms 寫在頁尾。
+- 最近一次探測失敗時，RTT 欄顯示 `FAIL`；RTT 與 HISTORY 依配色上色（見 HISTORY）。RTT／AVG／JIT 的小數位數隨數值縮減（`fmtMs`，最寬 `numW`=6），單位 ms 寫在頁尾。
 - jitter 只配對相鄰兩次都成功的探測；還沒有任何配對時 JIT 顯示 `-`（`Snapshot.HasJitter`）。
 - SNT 是已結算（回覆或逾時）的探測數，只出現在 `LOST/SNT` 模式。
 - 探測逾時為 `max(interval, 1s)`，native 與 fallback 共用。
-- HISTORY：柱高為對數刻度（底數 2.4），最高只到 `▇`；顏色依絕對延遲（<50ms 綠、<150ms 黃、其餘紅）；`█` 專門代表丟包（紅色）。`Heartbeat` 只存 RTT 與成功與否，字元與顏色由 `tui.renderHistory`（`history.go`）決定。
+- HISTORY：柱高為對數刻度（底數 2.4），最高只到 `▇`；顏色依配色（`c` 循環，`palette:`／`-palette`）：預設 `relative` 跟該目標自己的平常值（History 中成功 RTT 的中位數）比，> 1.5 倍且多出 max(3×jitter, 10ms) 為慢（黃），否則綠；`colorblind` 規則相同、改用青綠／紫；`classic` 依絕對延遲（<50ms 綠、<150ms 黃、其餘紅）。`█` 專門代表丟包，所有配色都是紅色。`Heartbeat` 只存 RTT 與成功與否，字元與顏色由 `tui.renderHistory`（`history.go`）決定。
 
 修改指標時要同步更新 README 的「Columns」一節與測試。
 

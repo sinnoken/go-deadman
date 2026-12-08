@@ -22,6 +22,7 @@ var helpKeys = [][2]string{
 	{"r", "Reset statistics of all targets"},
 	{"p / P", "Next / previous probe size (resets statistics)"},
 	{"d", "Don't fragment (IPv4): oversized probes fail as FRAG"},
+	{"c", "Cycle latency colors: relative, classic, colorblind"},
 	{"↑ ↓ / k j", "Scroll one row"},
 	{"PgUp PgDn / b f Space", "Scroll one page"},
 	{"Home End / g G", "Jump to top / bottom"},

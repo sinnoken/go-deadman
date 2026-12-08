@@ -39,9 +39,9 @@ func (m *model) setProbe(o monitor.ProbeOptions) {
 	}
 }
 
-// probeLabel 是頁尾的封包設定，例如 "Size: 56B" 或 "Size: 1472B DF"
+// probeLabel 是頁尾的封包設定，例如 "56B" 或 "1472B DF"
 func probeLabel(o monitor.ProbeOptions) string {
-	s := "Size: " + strconv.Itoa(o.Size) + "B"
+	s := strconv.Itoa(o.Size) + "B"
 	if o.DF {
 		s += " DF"
 	}

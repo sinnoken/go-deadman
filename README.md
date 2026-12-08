@@ -18,6 +18,7 @@ Inspired by [upa/deadman](https://github.com/upa/deadman).
 - **Socket-reuse ping engine** (`pro-bing`, infinite-send mode) — every probe tracked by sequence number
 - **Metrics** — loss % (recent window or total, `l` to switch), last RTT, moving-average RTT, jitter, sparkline history
 - **Sort, reset and help** — sort by loss or RTT (`s`), reset all statistics (`r`), list every key (`?`); mouse-wheel scrolling
+- **Latency colors relative to each target** — a bar turns yellow when a target is slower than *its own* usual RTT, so red means loss; `c` switches to absolute (`classic`) or colorblind-friendly colors
 - **Fallback** to the OS `ping` command when raw ICMP is unavailable
 - **DNS resolution** — give a hostname, an IP, or a display name plus `host`; hostnames prefer IPv4
 - **22 embedded presets** (DNS, cloud, CDN, backbone, gaming, streaming, …) chosen at runtime (`-preset`), or an external `-config` file
@@ -62,6 +63,7 @@ go-deadman -preset tasks       # another embedded preset
 go-deadman -list-presets       # name, target count, description
 go-deadman -config my.yaml     # an external config instead
 go-deadman -size 1472 -df      # probe size in bytes and Don't Fragment (override size:/df: in the config)
+go-deadman -palette classic    # latency colors: relative (default), classic, colorblind (overrides palette:)
 go-deadman -version
 ```
 
@@ -79,10 +81,11 @@ Without `-preset`, a binary renamed to `go-deadman-<preset>` (e.g. `go-deadman-t
 | `r` | Reset the statistics of every target (loss, SNT, RTT, AVG, JIT, HISTORY); names, addresses and the probe mode stay |
 | `p` / `P` | Next / previous probe size: 56 → 128 → 256 → 512 → 1024 → 1400 → 1472 bytes, wrapping around; from a size not in this list (e.g. `-size 300`) it moves to the next larger / smaller step. Resets the statistics, since results of different sizes do not mix |
 | `d` | Toggle Don't Fragment (IPv4): oversized probes fail as `FRAG`. Resets the statistics |
+| `c` | Cycle the latency colors: `relative` → `classic` → `colorblind` (see [Columns](#-columns)). Statistics are kept |
 | `?` | Show the help screen in place of the target list; `?` or `Esc` closes it, and other keys except `q` are ignored while it is open |
 | `q` / `Ctrl+C` | Quit (stops all probes and `ping` child processes) |
 
-The footer starts with `?: help`, followed by the probe size (`Size: 56B`, or `Size: 1472B DF` with Don't Fragment on); the list scrolls when it is taller than the terminal, and the footer then shows `Rows a-b/n` (and `Sort: …` while sorted). Mouse wheel support turns on the terminal's mouse reporting, so in some terminals selecting text needs a modifier (usually `Shift`; `Option` in macOS Terminal and iTerm2). A target that is still resolving or waiting for its first reply shows a small spinner at the start of its row. When a target goes down its row flashes red for a second (green when it recovers), and the terminal tab title shows `go-deadman — N down`, so a background tab still tells you something is wrong. Targets whose hostname fails to resolve show `unresolved` as the address and `DNS RESOLVE FAILED, retrying` in HISTORY, and are retried with backoff (5 s doubling to 60 s), so they start pinging on their own once DNS works.
+The top line shows the version, hostname and probe mode on the left, and on the right how many targets there are, how many have loss in the last 50 probes (yellow when non-zero) and how many are down (red when non-zero). The footer has the main keys on the left and the current settings on the right: interval, probe size (`56B`, or `1472B DF` with Don't Fragment on), `window 50`, the unit `ms` and the color palette; the list scrolls when it is taller than the terminal, and the footer then also shows `Rows a-b/n` (and `Sort: …` while sorted). On narrow terminals the settings are dropped, least important first, before the keys are cut. Mouse wheel support turns on the terminal's mouse reporting, so in some terminals selecting text needs a modifier (usually `Shift`; `Option` in macOS Terminal and iTerm2). A target that is still resolving or waiting for its first reply shows a small spinner at the start of its row. When a target goes down its row flashes red for a second (green when it recovers), and the terminal tab title shows `go-deadman — N down`, so a background tab still tells you something is wrong. Targets whose hostname fails to resolve show `unresolved` as the address and `DNS RESOLVE FAILED, retrying` in HISTORY, and are retried with backoff (5 s doubling to 60 s), so they start pinging on their own once DNS works.
 
 ### Native ICMP vs fallback
 
@@ -92,7 +95,7 @@ The footer starts with `?: help`, followed by the probe size (`Size: 56B`, or `S
 | **Linux** | Unprivileged ICMP: your group must be in `net.ipv4.ping_group_range` (enabled on most distros; check with `sysctl net.ipv4.ping_group_range`) |
 | **macOS** | Nothing extra |
 
-Without it, each target **falls back** to the OS `ping` command automatically. The subtitle shows `Probe: native`, `fallback` or `mixed (n/m native)`.
+Without it, each target **falls back** to the OS `ping` command automatically. The top line shows `native`, `fallback` or `mixed (n/m native)`.
 
 ### Probe size and Don't Fragment
 
@@ -157,13 +160,15 @@ Presets live in [`presets/`](presets/) and share one schema:
 ```yaml
 description: "My targets"   # optional, shown by -list-presets
 interval: 1s       # probe interval, Go duration, >= 100ms (default 1s)
-jitter: 0.1        # ±10% random spacing in fallback mode (shown as `Interval: 1s ±10%` in the footer), 0 < jitter < 1 (default 0.1)
+jitter: 0.1        # ±10% random spacing in fallback mode (shown as `1s ±10%` in the footer), 0 < jitter < 1 (default 0.1)
 size: 56           # ICMP payload in bytes, 24-65500 (default 56); -size overrides it
 df: false          # Don't Fragment on IPv4 probes (default false); -df overrides it
+palette: relative  # latency colors: relative, classic or colorblind (default relative); -palette overrides it
 devices:
+  - name: "--- Public DNS"  # group header "── Public DNS ───"
   - name: "Cloudflare"
     ip: "1.1.1.1"
-  - name: "---"          # separator row
+  - name: "---"          # plain separator row
   - name: "nas.lan"      # name only → IP resolved via DNS
   - ip: "192.168.1.1"    # IP only → name via reverse DNS
   - name: "Steam store"  # display name + hostname to resolve
@@ -181,10 +186,18 @@ The file is validated at startup (interval, jitter range, size range, each entry
 | Column | Meaning |
 |---|---|
 | **LOSS50** / **LOSS** / **LOST/SNT** | One column, cycled with `l`. `LOSS50` (default): loss over the last 50 settled probes. `LOSS`: lost ÷ SNT since start. `LOST/SNT`: the raw counts (shortened to `k`/`M`/`G`… past 100 000). Non-zero loss is never shown as `0%` (`<0.1%`, one decimal below 10%), and is never rounded up to `100%`. Yellow below 5%, red from 5% (the counts view is colored by total loss); `LOSS50` stays dim until 50 probes have settled, since early percentages rest on few samples |
-| **RTT** | Most recent successful RTT, colored like HISTORY (green < 50 ms, yellow < 150 ms, red ≥ 150 ms); **`FAIL`** (row in red) when the latest probe failed, or **`FRAG`** (same red row) when it failed because Don't Fragment was set and the probe is larger than the path MTU |
+| **RTT** | Most recent successful RTT, colored like HISTORY (see the palettes below); **`FAIL`** (row in red) when the latest probe failed, or **`FRAG`** (same red row) when it failed because Don't Fragment was set and the probe is larger than the path MTU |
 | **AVG** | Mean of the last 50 successful RTTs |
 | **JIT** | Mean absolute difference between RTTs of *adjacent successful* probes (last 50 pairs); a lost probe breaks the pair, and JIT shows `-` until there is a pair. Same rule in native and fallback mode |
-| **HISTORY** | Newest on the left. Bar height is log-scaled RTT (`▁` ≈ 1 ms … `▇` ≥ ~190 ms); color is the absolute latency: green < 50 ms, yellow < 150 ms, red ≥ 150 ms. A full red block `█` is a lost probe |
+| **HISTORY** | Newest on the left. Bar height is log-scaled RTT (`▁` ≈ 1 ms … `▇` ≥ ~190 ms); color follows the palette below. A full red block `█` is a lost probe |
+
+RTT and HISTORY colors depend on the palette (`palette:` in the config, `-palette`, or `c` at runtime); loss, `FAIL` and `FRAG` are red in every palette:
+
+| Palette | Colors |
+|---|---|
+| `relative` (default) | Each target is compared with its own baseline, the median of the successful RTTs in its history. A probe is *slow* when it is more than 1.5 × the baseline **and** more than max(3 × JIT, 10 ms) above it; slow is yellow, anything else green. A steady 250 ms intercontinental target stays green, a 3 ms LAN host jumping to 40 ms turns yellow. Red is never used for latency, so red always means loss |
+| `classic` | Absolute latency: green < 50 ms, yellow < 150 ms, red ≥ 150 ms |
+| `colorblind` | Same rule as `relative`, with teal for normal and violet for slow instead of green and yellow |
 
 **SNT** (shown in `LOST/SNT`) counts settled probes (replied or timed out); each sequence number counts once and replies arriving after the timeout are ignored. RTT, AVG and JIT are in milliseconds: three decimals below 1 ms, two below 10 ms, one below 100 ms, whole numbers above.
 

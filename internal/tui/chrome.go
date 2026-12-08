@@ -1,0 +1,177 @@
+package tui
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+
+	"go-deadman/internal/monitor"
+)
+
+// ---------------------------------------------------------
+// 畫面外框：頂端狀態列、分隔列的群組標題、頁尾
+// ---------------------------------------------------------
+
+const (
+	appName  = "go-deadman"
+	sepDot   = " · " // 狀態列與頁尾各項之間的分隔
+	minGapW  = 2     // 左右兩區之間至少保留的空白
+	edgeW    = 1     // 右區結尾保留的空白，與左區開頭的空白對稱
+	groupBar = "── "
+)
+
+// statusLine 是頂端的一行狀態：左側為程式名稱、版本、主機名稱與探測路徑，右側為目標數、
+// 有丟包的目標數與失敗數。寬度不夠時先由前往後捨棄右側項目（失敗數最後才捨棄），
+// 都放不下時只顯示左側並截斷，標題永遠優先。
+func (m model) statusLine(rows []row, probe string) string {
+	info := []string{appName}
+	for _, v := range []string{m.version, m.hostname, probe} {
+		if v != "" {
+			info = append(info, v)
+		}
+	}
+	left := " " + info[0]
+	if len(info) > 1 {
+		left += " " + strings.Join(info[1:], sepDot)
+	}
+
+	targets, lossy, down := 0, 0, 0
+	for _, r := range rows {
+		if r.d.IsSeparator() {
+			continue
+		}
+		targets++
+		switch {
+		case isDown(r.ds):
+			down++
+		case r.ds.WindowLossRate() > 0:
+			lossy++
+		}
+	}
+	lossSt, downSt := dimStyle, m.pal.normalStyle()
+	if lossy > 0 {
+		lossSt = warnStyle
+	}
+	if down > 0 {
+		downSt = downStyle.Bold(true)
+	}
+	right := []styledText{
+		{fmt.Sprintf("%d targets", targets), dimStyle},
+		{fmt.Sprintf("%d with loss", lossy), lossSt},
+		{fmt.Sprintf("%d down", down), downSt},
+	}
+	avail := m.width - lipgloss.Width(left) - minGapW - edgeW
+	for len(right) > 0 && joinedWidth(right) > avail {
+		right = right[1:]
+	}
+
+	left = truncWidth(left, m.width)
+	// 程式名稱用標題樣式，其餘灰色；截斷落在名稱內時整段都是標題樣式
+	n := min(len(left), len(" "+appName))
+	out := titleStyle.Render(left[:n]) + dimStyle.Render(left[n:])
+	if len(right) == 0 {
+		return out
+	}
+	gap := m.width - lipgloss.Width(left) - joinedWidth(right) - edgeW
+	return out + strings.Repeat(" ", gap) + joinStyled(right) + " "
+}
+
+// styledText 是一段純文字與它的樣式；先以純文字量寬，排定後才上色
+type styledText struct {
+	text  string
+	style lipgloss.Style
+}
+
+func joinedWidth(items []styledText) int {
+	w := 0
+	for i, it := range items {
+		if i > 0 {
+			w += lipgloss.Width(sepDot)
+		}
+		w += lipgloss.Width(it.text)
+	}
+	return w
+}
+
+func joinStyled(items []styledText) string {
+	parts := make([]string, len(items))
+	for i, it := range items {
+		parts[i] = it.style.Render(it.text)
+	}
+	return strings.Join(parts, dimStyle.Render(sepDot))
+}
+
+// separatorLine 畫出分隔列："--- Name" 是群組標題「── Name ───…」，未命名的 "---" 維持灰色虛線
+func separatorLine(label string, width int) string {
+	head := strings.Repeat(" ", indW) + groupBar
+	headW := lipgloss.Width(head)
+	// 名稱後至少留一個空白與一段橫線
+	if label = truncWidth(label, width-headW-2); label == "" {
+		return dimStyle.Render(truncWidth(strings.Repeat(" ", indW)+strings.Repeat("-", max(width-indW, 0)), width))
+	}
+	tail := " " + strings.Repeat("─", width-headW-lipgloss.Width(label)-1)
+	return dimStyle.Render(head) + labelStyle.Render(label) + dimStyle.Render(tail)
+}
+
+// footerItem 是頁尾右區的一項；prio 越小越重要，寬度不夠時從 prio 最大的開始捨棄，顯示順序不變
+type footerItem struct {
+	text string
+	prio int
+}
+
+// footer 分成左右兩區：左側是按鍵提示，右側（靠右對齊）是目前的設定與捲動、排序狀態。
+// 寬度不夠時先捨棄右側較不重要的項目，按鍵提示保留到最後才截斷；完整按鍵清單在說明畫面。
+func (m model) footer(probe, rowsInfo string) string {
+	left := " ?: help  q: quit  s: sort  p: size  d: DF  c: colors"
+	if m.help {
+		left = " ?/Esc: close help"
+	}
+
+	// 設定的 jitter 只套用在 fallback 的送出間隔，native 時不顯示，避免與 JIT 欄混淆
+	interval := m.cfg.Interval
+	if probe != "native" && probe != "-" {
+		interval += fmt.Sprintf(" ±%.f%%", m.cfg.Jitter*100)
+	}
+	// 捲動位置與封包設定最重要：後者改變會重設統計，窄畫面也要看得到目前用的是哪個大小
+	items := []footerItem{
+		{rowsInfo, 0},
+		{"", 2},
+		{interval, 4},
+		{probeLabel(m.cfg.Probe()), 1},
+		{fmt.Sprintf("window %d", monitor.WindowSize), 6},
+		{"ms", 5},
+		{m.pal.name(), 3},
+	}
+	if m.sort != sortConfig {
+		items[1].text = "Sort: " + m.sort.label(m.loss)
+	}
+	items = slices.DeleteFunc(items, func(it footerItem) bool { return it.text == "" })
+
+	avail := m.width - lipgloss.Width(left) - minGapW - edgeW
+	right := footerText(items)
+	for len(items) > 0 && lipgloss.Width(right) > avail {
+		worst := 0
+		for i, it := range items {
+			if it.prio > items[worst].prio {
+				worst = i
+			}
+		}
+		items = slices.Delete(items, worst, worst+1)
+		right = footerText(items)
+	}
+	if right == "" {
+		return dimStyle.Render(truncWidth(left, m.width))
+	}
+	gap := m.width - lipgloss.Width(left) - lipgloss.Width(right) - edgeW
+	return dimStyle.Render(left + strings.Repeat(" ", gap) + right + " ")
+}
+
+func footerText(items []footerItem) string {
+	parts := make([]string, len(items))
+	for i, it := range items {
+		parts[i] = it.text
+	}
+	return strings.Join(parts, sepDot)
+}
