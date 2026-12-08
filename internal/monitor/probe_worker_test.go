@@ -284,7 +284,7 @@ func TestFallbackFragNeeded(t *testing.T) {
 	}
 }
 
-// pro-bing 無法設定 DF 的平台（macOS 等）：設了 DF 的 IPv4 目標不建立 native session，
+// pro-bing 無法設定 DF、也沒有自有 session 的平台（FreeBSD 等）：設了 DF 的 IPv4 目標不建立 native session，
 // 改用支援 DF 的系統 ping，而不是送出可被分段的封包。建立 session 前就回傳錯誤，不會開 socket。
 func TestDFUnsupportedUsesSystemPing(t *testing.T) {
 	origDF := proBingDF

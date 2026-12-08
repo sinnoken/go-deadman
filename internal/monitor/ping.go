@@ -118,7 +118,7 @@ func runDevice(ctx context.Context, d *Device, interval time.Duration, jitter fl
 
 // deviceWorker 先試 native，不可用時改走系統 ping。探測設定（SetProbe）變更時，
 // 兩條路徑都會結束目前的 session，回到這裡以新設定重新開始；fallback 也會先重試 native，
-// 因為新設定可能讓 native 又能使用（例如 macOS 關掉 DF）。
+// 因為新設定可能讓 native 又能使用（例如 FreeBSD 等 pro-bing 不支援 DF 的系統關掉 DF）。
 func deviceWorker(ctx context.Context, d *Device, ip string, interval time.Duration, jitter float64, probe *probeState) {
 	if !sleepCtx(ctx, randOffset(interval)) {
 		return
@@ -177,11 +177,13 @@ type echoHandlers struct {
 	onFragNeeded func(seq int) // 設了 DF 而封包需要分段（本機 MTU 或路由器回報）
 }
 
-// newEchoSession 可於測試替換
+// newEchoSession 可於測試替換。Windows（icmp_windows.go）與 macOS（icmp_darwin.go）
+// 會在 init 換成各自的實作，必要時再轉回 pro-bing。
 var newEchoSession = newProBingSession
 
 // proBingDF 表示 pro-bing 能否設定 DF：v0.9.1 只在 Linux 實作，其他系統的 Run 會回傳
-// ErrDFNotSupported。可於測試替換。
+// ErrDFNotSupported。Windows 與 macOS 的 IPv4 DF 不經 pro-bing（各自的 session 自己設定），
+// 所以實際會走到 errDFUnsupported 的只剩其他系統（例如 FreeBSD）。可於測試替換。
 var proBingDF = runtime.GOOS == "linux"
 
 // errDFUnsupported 表示 native 路徑無法設定 DF；worker 會改用支援 DF 的系統 ping，
