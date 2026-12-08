@@ -34,7 +34,8 @@ two; it and "Test on windows-latest" are the required checks in the `main`
 ruleset, so change the ruleset before renaming either. The macOS test is a
 separate job that skips pull requests (macOS runners queue for a long time and
 there is no macOS-specific code); it runs on pushes to main, tags and manual
-dispatch, and release builds wait for it. OS tests are separate named jobs, not
+dispatch, and release builds do not wait for it (darwin binaries are
+cross-compiled on ubuntu; waiting once held a release for hours). OS tests are separate named jobs, not
 a matrix: a matrix job skipped by `if` reports an unexpanded name that never
 matches a required check.
 Pull requests have no `paths-ignore` (a skipped required check would block

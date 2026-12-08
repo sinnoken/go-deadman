@@ -123,7 +123,8 @@ jobs:
 
   # macOS 沒有專屬程式碼（與 Linux 同走 pro-bing，darwin 已在 test job 中 vet），
   # 而 macOS runner 常大排長龍，所以 PR 不跑、也不列為必要檢查；push 到 main、tag 與手動觸發才跑，
-  # 發版的 build 仍須等它通過
+  # 發版的 build 不等它：darwin 執行檔本來就在 ubuntu 交叉編譯（Go linker 會自動 ad-hoc 簽章），
+  # 等 macOS runner 曾讓 v1.17.0 的 Release 卡住數小時
   test-macos:
     name: Test on macos-latest
     if: github.event_name != 'pull_request'
@@ -140,7 +141,7 @@ jobs:
 
   build:
     name: Build ${{ matrix.goos }}-${{ matrix.goarch }}
-    needs: [test, lint, test-windows, test-macos]
+    needs: [test, lint, test-windows]
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
