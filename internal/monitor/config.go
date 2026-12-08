@@ -84,6 +84,7 @@ func LoadConfig(data []byte) (Config, error) {
 		return cfg, err
 	}
 	cfg.probe = newProbeState(opts)
+	cfg.probe.interval = cfg.interval
 
 	if len(cfg.Devices) == 0 {
 		return cfg, errors.New("devices 不可為空")

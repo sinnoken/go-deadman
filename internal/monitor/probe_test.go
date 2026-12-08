@@ -3,6 +3,7 @@ package monitor
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadConfigProbeOptions(t *testing.T) {
@@ -97,5 +98,59 @@ func TestSizeStepsAreValid(t *testing.T) {
 	}
 	if SizeSteps[0] != DefaultSize {
 		t.Error("the cycle should start at the default size")
+	}
+}
+
+func TestSetIntervalKeepsStatsAndSignals(t *testing.T) {
+	cfg, err := LoadConfig([]byte("interval: 2s\ndevices:\n  - name: a\n    ip: 192.0.2.1\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CurrentInterval() != 2*time.Second {
+		t.Fatalf("initial interval = %s", cfg.CurrentInterval())
+	}
+	d := cfg.Devices[0]
+	d.UpdateStats(5, true, true)
+	_, changed, gen := cfg.probe.get()
+
+	if err := cfg.SetInterval(2 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+		t.Fatal("unchanged interval must not notify workers")
+	default:
+	}
+
+	if err := cfg.SetInterval(500 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CurrentInterval() != 500*time.Millisecond {
+		t.Fatalf("interval = %s", cfg.CurrentInterval())
+	}
+	select {
+	case <-changed:
+	default:
+		t.Fatal("workers must be notified of the new interval")
+	}
+	if _, _, g := cfg.probe.get(); g != gen {
+		t.Error("an interval change must not bump the probe generation")
+	}
+	if d.Snapshot().Snt != 1 {
+		t.Error("an interval change must not reset statistics")
+	}
+	if err := cfg.SetInterval(50 * time.Millisecond); err == nil {
+		t.Error("an interval below the minimum must be rejected")
+	}
+	if (Config{}).SetInterval(time.Second) == nil {
+		t.Error("a Config not built by LoadConfig cannot change the interval")
+	}
+}
+
+func TestIntervalStepsAreValid(t *testing.T) {
+	for i, s := range IntervalSteps {
+		if s < minInterval || (i > 0 && s <= IntervalSteps[i-1]) {
+			t.Fatalf("IntervalSteps must be >= %s and ascending: %v", minInterval, IntervalSteps)
+		}
 	}
 }

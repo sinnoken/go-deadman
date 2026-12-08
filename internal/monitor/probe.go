@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 )
 
 // ProbeOptions 是所有探測路徑（pro-bing、Windows IcmpSendEcho、系統 ping）共用的封包設定
@@ -38,6 +39,58 @@ type probeState struct {
 	opts    ProbeOptions
 	changed chan struct{} // 每次變更時關閉並換新，worker 以此得知要重建 session
 	gen     uint64        // 每次變更遞增；與 opts 一起讀取，作為該設定下結果的 epoch
+
+	interval time.Duration // 執行中可變更的探測間隔；變更時通知 worker 重建，但不遞增 gen、不重設統計
+}
+
+// IntervalSteps 是畫面上 i／I 循環的探測間隔
+var IntervalSteps = []time.Duration{
+	200 * time.Millisecond, 500 * time.Millisecond, time.Second,
+	2 * time.Second, 5 * time.Second, 10 * time.Second,
+}
+
+// currentInterval 回傳目前的探測間隔；p 為 nil 時回傳 fallback
+func (p *probeState) currentInterval(fallback time.Duration) time.Duration {
+	if p == nil {
+		return fallback
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.interval
+}
+
+// setInterval 變更間隔並通知 worker；與目前相同時回傳 false。
+// 間隔不影響已量到的 RTT 與丟包，所以不遞增 gen：舊 session 晚到的結果仍然有效。
+func (p *probeState) setInterval(d time.Duration) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if d == p.interval {
+		return false
+	}
+	p.interval = d
+	close(p.changed)
+	p.changed = make(chan struct{})
+	return true
+}
+
+// CurrentInterval 回傳目前的探測間隔（執行中可能已被 SetInterval 改變）
+func (c Config) CurrentInterval() time.Duration {
+	return c.probe.currentInterval(c.interval)
+}
+
+// SetInterval 在執行中變更探測間隔：worker 以新間隔重建探測 session（逾時隨之變為
+// max(interval, 1s)），統計不重設。間隔不得小於下限。設定未改變時不做事。
+func (c Config) SetInterval(d time.Duration) error {
+	if d < minInterval {
+		return fmt.Errorf("interval %s 小於下限 %s", d, minInterval)
+	}
+	if c.probe == nil {
+		return errors.New("Config 未經 LoadConfig 建立，無法變更探測間隔")
+	}
+	if c.probe.setInterval(d) {
+		signalUpdate()
+	}
+	return nil
 }
 
 func newProbeState(o ProbeOptions) *probeState {
