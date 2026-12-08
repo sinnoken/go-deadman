@@ -140,7 +140,7 @@ func TestNativeRebuildsOnIntervalChange(t *testing.T) {
 	}
 }
 
-// 重建後的逾時為 probeTimeout(新間隔) = max(interval, 1s)
+// 重建後的逾時為 probeTimeout(新間隔) = clamp(interval, 1s, 5s)
 func TestNativeIntervalChangeUpdatesTimeout(t *testing.T) {
 	useCadenceSessions(t, func(i int, s *cadenceSession) {
 		if i == 0 {
@@ -345,4 +345,21 @@ func TestSnapshotNilProbeUsesFallback(t *testing.T) {
 	if s.interval != 3*time.Second || s.opts.Size != DefaultSize || s.changed != nil || s.gen != 0 {
 		t.Errorf("nil snapshot = %+v", s)
 	}
+}
+
+// fallback：系統 ping 回報的 RTT 超過明確設定的逾時，與 native 一樣記為丟包
+func TestFallbackLateReplyBeyondTimeoutIsLoss(t *testing.T) {
+	useSessionFactory(t, func(string, time.Duration, ProbeOptions, echoHandlers) (echoSession, error) {
+		return nil, errors.New("no icmp")
+	})
+	useFakePing(t, "64 bytes from 192.0.2.1: icmp_seq=1 ttl=64 time=600 ms")
+	synctest.Test(t, func(t *testing.T) {
+		cfg := loadProbeConfig(t, "interval: 1s\ntimeout: 300ms\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
+		d := cfg.Devices[0]
+		goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "192.0.2.1", time.Second, 0, cfg.probe) })
+		advance(1500 * time.Millisecond)
+		if s := d.Snapshot(); s.Snt == 0 || s.Loss != s.Snt || s.HasRTT {
+			t.Fatalf("a 600 ms reply with a 300 ms timeout must count as loss: %+v", s)
+		}
+	})
 }

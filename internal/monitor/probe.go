@@ -97,7 +97,7 @@ func (c Config) CurrentInterval() time.Duration {
 }
 
 // SetInterval 在執行中變更探測間隔：worker 以新間隔重建探測 session（逾時隨之變為
-// max(interval, 1s)），統計不重設。間隔不得小於下限。設定未改變時不做事。
+// timeoutFor(新間隔)，預設 clamp(interval, 1s, 5s)），統計不重設。間隔不得小於下限。設定未改變時不做事。
 func (c Config) SetInterval(d time.Duration) error {
 	if d < minInterval {
 		return fmt.Errorf("interval %s 小於下限 %s", d, minInterval)

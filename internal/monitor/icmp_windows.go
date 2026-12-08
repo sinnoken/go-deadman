@@ -147,7 +147,7 @@ func (s *icmpSession) Stop() {
 }
 
 // Run 每個 interval 送出一次。IcmpSendEcho 會阻塞到收到回覆或逾時（最長 probeTimeout，
-// 即 max(interval, 1s)），無法從外部中斷；為了讓 Stop 立即生效（main 結束時只等 2 秒，
+// 即 opts.timeoutFor(interval)：預設 clamp(interval, 1s, 5s)，明確設定時最長 60 秒），無法從外部中斷；為了讓 Stop 立即生效（main 結束時只等 2 秒，
 // interval >= 2s 時逾時就會超過），每次呼叫放在獨立的 goroutine，Run 只等待它或 Stop。
 // Stop 時若仍有呼叫在途，Run 直接返回，由該 goroutine 在呼叫結束後關閉 handle，
 // 結果也直接丟棄（不再呼叫 handler）。同一時間最多只有一個在途呼叫，逾時語意不變。

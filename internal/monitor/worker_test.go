@@ -148,7 +148,7 @@ func TestNativeSettlesEachSequenceOnce(t *testing.T) {
 	})
 }
 
-// 探測逾時為 max(interval, 1s)：interval 100ms 時 500ms 的回覆仍算成功，
+// 自動逾時為 clamp(interval, 1s, 5s)：interval 100ms 時 500ms 的回覆仍算成功，
 // 超過 1s 才到的回覆記為丟包且之後被忽略；interval 3s 時 2.5s 的回覆也算成功。
 func TestNativeTimeoutIsMaxIntervalOneSecond(t *testing.T) {
 	t.Run("short interval", func(t *testing.T) {
@@ -295,7 +295,7 @@ func TestFallbackInvalidIPCountsAsLoss(t *testing.T) {
 	})
 }
 
-// fallback 交給系統 ping 的逾時與 native 相同，都是 max(interval, 1s)
+// fallback 交給系統 ping 的逾時與 native 相同，都是 clamp(interval, 1s, 5s)
 func TestFallbackPingTimeout(t *testing.T) {
 	for _, c := range []struct {
 		interval, want time.Duration

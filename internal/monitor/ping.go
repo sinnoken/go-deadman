@@ -125,7 +125,8 @@ func runDevice(ctx context.Context, d *Device, interval time.Duration, jitter fl
 // interval 只是 probe 為 nil（未經 LoadConfig 建立的 Config）時的間隔；否則一律以
 // probe 目前的間隔為準，在每次建立 session 或 fallback 每一輪重新讀取。
 func deviceWorker(ctx context.Context, d *Device, ip string, interval time.Duration, jitter float64, probe *probeState) {
-	if !sleepCtx(ctx, randOffset(probe.currentInterval(interval))) {
+	// 起始錯開最多 1 秒：錯開 interval 全長的話，5 分鐘間隔下新目標要等到 5 分鐘才有第一筆結果
+	if !sleepCtx(ctx, randOffset(min(probe.currentInterval(interval), time.Second))) {
 		return
 	}
 	for {
@@ -476,6 +477,10 @@ func fallbackWorker(ctx context.Context, d *Device, ip string, interval time.Dur
 				return true
 			}
 			res, rtt := parsePing(out, df)
+			// 系統 ping 的 -W／-w 只有秒或毫秒的粗略單位，超過逾時才到的回覆與 native 一樣記為丟包
+			if res == resultOK && rtt > float64(timeout)/float64(time.Millisecond) {
+				res, rtt = resultLoss, 0
+			}
 			d.record(epoch, res, rtt, false)
 		} else {
 			d.record(epoch, resultLoss, 0, false)
