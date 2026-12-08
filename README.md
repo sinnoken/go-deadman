@@ -199,6 +199,12 @@ RTT and HISTORY colors depend on the palette (`palette:` in the config, `-palett
 | `classic` | Absolute latency: green < 50 ms, yellow < 150 ms, red ≥ 150 ms |
 | `colorblind` | Same rule as `relative`, with teal for normal and violet for slow instead of green and yellow |
 
+The same 90 seconds of data in each palette (captured over a phone hotspot, so latency is higher and noisier than a wired line). In `classic` the intercontinental rows are solid red even though nothing is wrong; in `relative` and `colorblind` red appears only where a probe was actually lost.
+
+| `relative` (default) | `classic` | `colorblind` |
+|---|---|---|
+| ![relative palette](docs/screenshot.png) | ![classic palette](docs/screenshot-classic.png) | ![colorblind palette](docs/screenshot-colorblind.png) |
+
 **SNT** (shown in `LOST/SNT`) counts settled probes (replied or timed out); each sequence number counts once and replies arriving after the timeout are ignored. RTT, AVG and JIT are in milliseconds: three decimals below 1 ms, two below 10 ms, one below 100 ms, whole numbers above.
 
 Probe timeout is `max(interval, 1s)` in both modes. On narrow terminals columns drop in this order: HISTORY, JIT, AVG, ADDRESS, LOSS — the first column (HOSTNAME, or ADDRESS in address-only mode) and RTT always stay.
