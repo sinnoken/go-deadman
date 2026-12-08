@@ -86,9 +86,7 @@ jobs:
 
       - name: gosec
         run: |
-          # v2.29.0 讀不了 Go 1.27 的 export data（version 5），暫時鎖定 master 上的 commit；
-          # 正式版支援 Go 1.27 後改成鎖定版本號
-          go install github.com/securego/gosec/v2/cmd/gosec@1cbfd7e6488c2464f18603623354de1be9565b39
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
           gosec ./...
 
   # main 的 ruleset 以這個名稱作為必要檢查；拆成平行 job 後由它彙總結果，改名前要先改 ruleset
