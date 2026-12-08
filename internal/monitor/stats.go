@@ -54,11 +54,23 @@ type Device struct {
 	Loading bool
 	Native  bool
 	DNSFail bool
+
+	FragNeeded bool // 最近一次探測因 DF 且封包過大而失敗（需要分段）
 }
 
 // IsSeparator 不需加鎖：isSep 只在 worker 啟動前寫入
 func (d *Device) IsSeparator() bool {
 	return d.isSep
+}
+
+// RecordFragNeeded 記錄一次「需要分段但設了 DF」的失敗：計為丟包，並標記 FragNeeded，
+// 讓畫面顯示 FRAG 而不是 FAIL。下一次 UpdateStats 會清除標記。
+func (d *Device) RecordFragNeeded(isNative bool) {
+	d.UpdateStats(0, false, isNative)
+	d.mu.Lock()
+	d.FragNeeded = true
+	d.mu.Unlock()
+	signalUpdate()
 }
 
 // ResetStats 清除統計與歷史（丟包、SNT、RTT、平均、jitter、HISTORY），
@@ -68,7 +80,7 @@ func (d *Device) IsSeparator() bool {
 func (d *Device) ResetStats() {
 	d.mu.Lock()
 	d.Loss, d.Snt, d.LossRate = 0, 0, 0
-	d.LastRTT, d.LastOK = 0, false
+	d.LastRTT, d.LastOK, d.FragNeeded = 0, false, false
 	d.Window, d.WindowSum, d.AvgRTT = nil, 0, 0
 	d.JitWindow, d.JitSum, d.Jitter = nil, 0, 0
 	d.prevRTT, d.prevOK = 0, false
@@ -88,6 +100,7 @@ func (d *Device) UpdateStats(rtt float64, success bool, isNative bool) {
 
 	d.Native = isNative
 	d.Loading = false
+	d.FragNeeded = false
 
 	d.Snt++
 	d.LastOK = success
@@ -132,6 +145,7 @@ func (d *Device) UpdateStats(rtt float64, success bool, isNative bool) {
 type Snapshot struct {
 	Name, IP                          string
 	Loading, Native, DNSFail, LastOK  bool
+	FragNeeded                        bool // 最近一次失敗是「需要分段但設了 DF」
 	HasRTT, HasJitter                 bool // 有成功 RTT／有相鄰成功配對
 	LossRate, LastRTT, AvgRTT, Jitter float64
 	Snt, Loss, HistCount, HistIdx     int
@@ -143,23 +157,24 @@ func (d *Device) Snapshot() Snapshot {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return Snapshot{
-		Name:      d.Name,
-		IP:        d.IP,
-		Loading:   d.Loading,
-		Native:    d.Native,
-		DNSFail:   d.DNSFail,
-		LastOK:    d.LastOK,
-		HasRTT:    len(d.Window) > 0,
-		HasJitter: len(d.JitWindow) > 0,
-		LossRate:  d.LossRate,
-		LastRTT:   d.LastRTT,
-		AvgRTT:    d.AvgRTT,
-		Jitter:    d.Jitter,
-		Snt:       d.Snt,
-		Loss:      d.Loss,
-		HistCount: d.HistCount,
-		HistIdx:   d.HistIdx,
-		History:   d.History,
+		Name:       d.Name,
+		IP:         d.IP,
+		Loading:    d.Loading,
+		Native:     d.Native,
+		DNSFail:    d.DNSFail,
+		LastOK:     d.LastOK,
+		FragNeeded: d.FragNeeded,
+		HasRTT:     len(d.Window) > 0,
+		HasJitter:  len(d.JitWindow) > 0,
+		LossRate:   d.LossRate,
+		LastRTT:    d.LastRTT,
+		AvgRTT:     d.AvgRTT,
+		Jitter:     d.Jitter,
+		Snt:        d.Snt,
+		Loss:       d.Loss,
+		HistCount:  d.HistCount,
+		HistIdx:    d.HistIdx,
+		History:    d.History,
 	}
 }
 

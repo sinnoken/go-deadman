@@ -26,9 +26,12 @@ type Config struct {
 	Description string    `yaml:"description"` // 選填；-list-presets 顯示用
 	Interval    string    `yaml:"interval"`
 	Jitter      float64   `yaml:"jitter"`
+	Size        int       `yaml:"size"` // ICMP payload 位元組數；0 表示 DefaultSize
+	DF          bool      `yaml:"df"`   // 不可分段
 	Devices     []*Device `yaml:"devices"`
 
 	interval time.Duration // 由 Interval 解析而來，經 LoadConfig 驗證
+	probe    *probeState   // 執行中可變更的 Size／DF；Size、DF 欄位只是初始值
 }
 
 // LoadConfig 解析 YAML、套用預設值並驗證；通過後每個 Device 都已可交給 worker。
@@ -57,6 +60,15 @@ func LoadConfig(data []byte) (Config, error) {
 	if cfg.Jitter < 0 || cfg.Jitter >= 1 {
 		return cfg, fmt.Errorf("jitter %v 必須介於 0 與 1 之間", cfg.Jitter)
 	}
+
+	if cfg.Size == 0 {
+		cfg.Size = DefaultSize
+	}
+	opts := ProbeOptions{Size: cfg.Size, DF: cfg.DF}
+	if err := opts.Validate(); err != nil {
+		return cfg, err
+	}
+	cfg.probe = newProbeState(opts)
 
 	if len(cfg.Devices) == 0 {
 		return cfg, errors.New("devices 不可為空")

@@ -27,6 +27,8 @@ type presetFile struct {
 	Description string  `yaml:"description"`
 	Interval    string  `yaml:"interval"`
 	Jitter      float64 `yaml:"jitter"`
+	Size        int     `yaml:"size"`
+	DF          bool    `yaml:"df"`
 	Devices     []struct {
 		Name string `yaml:"name"`
 		IP   string `yaml:"ip"`
