@@ -358,7 +358,8 @@ func runNative(ctx context.Context, d *Device, ip string, interval time.Duration
 	}
 
 	timeout := opts.timeoutFor(interval)
-	ticker := time.NewTicker(min(interval, timeout) / 2)
+	// 間隔或逾時異常（非正值）時仍要有合法的檢查週期，NewTicker 收到 0 會 panic
+	ticker := time.NewTicker(max(min(interval, timeout)/2, time.Millisecond))
 	defer ticker.Stop()
 
 	for {

@@ -74,7 +74,16 @@ func (p *probeState) currentInterval(fallback time.Duration) time.Duration {
 	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.interval
+	return p.intervalOr(fallback)
+}
+
+// intervalOr 回傳設定的間隔；尚未設定（例如未經 LoadConfig 直接建立的 probeState）時用 fallback。
+// 呼叫端須持有 p.mu。
+func (p *probeState) intervalOr(fallback time.Duration) time.Duration {
+	if p.interval > 0 {
+		return p.interval
+	}
+	return fallback
 }
 
 // setInterval 變更間隔並通知 worker；與目前相同時回傳 false。
@@ -132,7 +141,7 @@ func (p *probeState) snapshot(fallback time.Duration) probeSnapshot {
 	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return probeSnapshot{opts: p.opts, interval: p.interval, changed: p.changed, gen: p.gen}
+	return probeSnapshot{opts: p.opts, interval: p.intervalOr(fallback), changed: p.changed, gen: p.gen}
 }
 
 // get 在同一次加鎖內回傳目前的設定、「下次變更時會關閉」的 channel 與設定版本。

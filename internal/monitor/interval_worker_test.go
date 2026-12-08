@@ -363,3 +363,27 @@ func TestFallbackLateReplyBeyondTimeoutIsLoss(t *testing.T) {
 		}
 	})
 }
+
+// 回歸測試：未經 LoadConfig 直接建立的 probeState 沒有間隔，應退回呼叫端給的值；
+// 先前 runNative 會以 0 呼叫 NewTicker 而 panic（Windows 測試在 CI 上踩到）
+func TestProbeStateWithoutIntervalUsesFallback(t *testing.T) {
+	p := newProbeState(ProbeOptions{Size: DefaultSize})
+	if got := p.currentInterval(200 * time.Millisecond); got != 200*time.Millisecond {
+		t.Errorf("currentInterval = %s, want the fallback", got)
+	}
+	if got := p.snapshot(300 * time.Millisecond).interval; got != 300*time.Millisecond {
+		t.Errorf("snapshot interval = %s, want the fallback", got)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		useSessionFactory(t, func(_ string, _ time.Duration, _ ProbeOptions, h echoHandlers) (echoSession, error) {
+			return &scriptedSession{h: h, start: func(h echoHandlers) { h.onSend(0); h.onRecv(0, time.Millisecond) }, stop: make(chan struct{})}, nil
+		})
+		d := &Device{Name: "a"}
+		probe := newProbeState(ProbeOptions{Size: DefaultSize})
+		goWorker(t, func(ctx context.Context) { runNative(ctx, d, "192.0.2.1", 100*time.Millisecond, probe) })
+		advance(500 * time.Millisecond)
+		if d.Snapshot().Snt == 0 {
+			t.Fatal("runNative with an unset probe interval must still probe")
+		}
+	})
+}
