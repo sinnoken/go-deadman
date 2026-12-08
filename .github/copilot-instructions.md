@@ -89,7 +89,9 @@ path is `go-deadman`, so `go install ...@vX` does not work.
     `QueryPerformanceCounter`; `icmp_windows.go`). If the
     session can't start or stops on its own, `fallbackWorker` shells out to
     `ping` (`pingArgs` per OS) and parses output with `parseRTT`.
-  - Seams for tests: `newEchoSession`, `runPing`, `lookupIP`, `lookupAddr`,
+  - Seams for tests: `newEchoSession`, `runPing` (defaults to `systemPing`,
+    which `ping_system_test.go` runs for real against 127.0.0.1 and a
+    blackhole on every CI OS), `lookupIP`, `lookupAddr`,
     `dnsRetryMin/Max` are package variables. Timed worker tests run inside
     `testing/synctest` (fake time, no sleeps): replace seams on the outer `t`
     so they are restored only after `synctest.Test` returns and every bubble
@@ -150,8 +152,12 @@ path is `go-deadman`, so `go install ...@vX` does not work.
   unknown YAML keys, a Chinese header and a `# 驗證：YYYY-MM-DD，` line (except
   `internet` and `tasks`), no duplicate targets after normalising, IPv6
   literals in `ipv6`, and a README Presets table that matches the YAML.
-- `parseRTT` matches `rttPattern`: English `time=`/`time<` plus the Windows
-  locale keywords (時間, 时间, 시간, Zeit, temps, tiempo, tempo), with optional
-  spaces around `=`/`<` and before `ms`. Replies without an RTT ("Destination
-  host unreachable") count as failures. Add a case to `parse_test.go` for any
-  new locale.
+- `parseRTT` is locale- and encoding-independent: non-English Windows `ping`
+  writes in the console code page (CP950, CP936, CP932, CP949…), not UTF-8,
+  so it matches only ASCII. `rttPattern` finds `=N ms` / `<N ms`; the first
+  line with exactly one match wins if it contains `TTL=` (any case) or has no
+  space between `=`/`<` and the number. That accepts IPv6 replies without TTL
+  (`Reply from ::1: time<1ms`, macOS `hlim=64 time=… ms`) and rejects
+  statistics lines (`Minimum = 0ms, …`, `rtt min/avg/max/mdev = …`) and
+  unreachable/timeout output. Add raw code-page byte cases to `parse_test.go`
+  for any new format.

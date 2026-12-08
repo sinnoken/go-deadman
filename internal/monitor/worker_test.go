@@ -281,7 +281,7 @@ func TestSessionCreateErrorFallsBack(t *testing.T) {
 }
 
 func TestFallbackInvalidIPCountsAsLoss(t *testing.T) {
-	useFakePing(t, "time=1ms")
+	useFakePing(t, "Reply from 192.0.2.1: bytes=32 time=1ms TTL=64")
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{}
@@ -311,7 +311,7 @@ func TestFallbackPingTimeout(t *testing.T) {
 				mu.Lock()
 				got = append(got, timeout)
 				mu.Unlock()
-				return "time=1ms"
+				return "Reply from 192.0.2.1: bytes=32 time=1ms TTL=64"
 			}
 
 			synctest.Test(t, func(t *testing.T) {

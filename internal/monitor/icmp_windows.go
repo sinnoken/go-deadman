@@ -94,9 +94,12 @@ func (s *icmpSession) Stop() {
 	s.once.Do(func() { close(s.stop) })
 }
 
+// Run 每個 interval 送出一次。IcmpSendEcho 會阻塞到收到回覆或逾時（最長 probeTimeout，
+// 即 max(interval, 1s)），無法從外部中斷；為了讓 Stop 立即生效（main 結束時只等 2 秒，
+// interval >= 2s 時逾時就會超過），每次呼叫放在獨立的 goroutine，Run 只等待它或 Stop。
+// Stop 時若仍有呼叫在途，Run 直接返回，由該 goroutine 在呼叫結束後關閉 handle，
+// 結果也直接丟棄（不再呼叫 handler）。同一時間最多只有一個在途呼叫，逾時語意不變。
 func (s *icmpSession) Run() error {
-	defer func() { _, _, _ = procIcmpCloseHandle.Call(s.handle) }()
-
 	payload := make([]byte, icmpPayloadSize)
 	reply := make([]byte, icmpReplySize)
 	timeoutMs := uintptr(min(s.timeout.Milliseconds(), 60_000)) // #nosec G115 -- 已限制在 60 秒內
@@ -104,33 +107,60 @@ func (s *icmpSession) Run() error {
 	for seq := 0; ; seq = (seq + 1) & 0xffff {
 		select {
 		case <-s.stop:
+			s.closeHandle()
 			return nil
 		default:
 		}
 
 		start := time.Now()
 		s.h.onSend(seq)
-		qpcStart := qpcNow()
-		n, _, _ := procIcmpSendEcho.Call(
-			s.handle,
-			uintptr(s.dst),
-			uintptr(unsafe.Pointer(&payload[0])), // #nosec G103 -- 固定大小 buffer，呼叫期間存活
-			uintptr(len(payload)),
-			0,                                  // RequestOptions
-			uintptr(unsafe.Pointer(&reply[0])), // #nosec G103 -- 固定大小 buffer，呼叫期間存活
-			uintptr(len(reply)),
-			timeoutMs,
-		)
-		// 以 QPC 實測 RTT：API 的 RoundTripTime 只有毫秒精度，區網會全變成 0 或 1
-		rtt := qpcSince(qpcStart)
-		if n > 0 && binary.LittleEndian.Uint32(reply[4:8]) == ipSuccess {
+		done := make(chan struct{})
+		var ok bool
+		var rtt time.Duration
+		go func() {
+			defer close(done)
+			ok, rtt = s.echo(payload, reply, timeoutMs)
+		}()
+		select {
+		case <-s.stop:
+			go func() { // 呼叫還在使用 handle 與 buffer，等它結束才能關閉
+				<-done
+				s.closeHandle()
+			}()
+			return nil
+		case <-done:
+		}
+		if ok {
 			s.h.onRecv(seq, rtt)
 		}
 
 		if wait := s.interval - time.Since(start); wait > 0 && !s.sleep(wait) {
+			s.closeHandle()
 			return nil
 		}
 	}
+}
+
+// echo 同步送出一次 echo request，回傳是否成功與以 QPC 實測的 RTT
+func (s *icmpSession) echo(payload, reply []byte, timeoutMs uintptr) (bool, time.Duration) {
+	qpcStart := qpcNow()
+	n, _, _ := procIcmpSendEcho.Call(
+		s.handle,
+		uintptr(s.dst),
+		uintptr(unsafe.Pointer(&payload[0])), // #nosec G103 -- 固定大小 buffer，呼叫期間存活
+		uintptr(len(payload)),
+		0,                                  // RequestOptions
+		uintptr(unsafe.Pointer(&reply[0])), // #nosec G103 -- 固定大小 buffer，呼叫期間存活
+		uintptr(len(reply)),
+		timeoutMs,
+	)
+	// 以 QPC 實測 RTT：API 的 RoundTripTime 只有毫秒精度，區網會全變成 0 或 1
+	rtt := qpcSince(qpcStart)
+	return n > 0 && binary.LittleEndian.Uint32(reply[4:8]) == ipSuccess, rtt
+}
+
+func (s *icmpSession) closeHandle() {
+	_, _, _ = procIcmpCloseHandle.Call(s.handle)
 }
 
 func (s *icmpSession) sleep(d time.Duration) bool {

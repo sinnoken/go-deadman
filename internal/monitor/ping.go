@@ -274,7 +274,11 @@ func pingArgs(goos, ip string, timeout time.Duration) []string {
 }
 
 // runPing 執行一次系統 ping 並回傳 stdout；可於測試替換
-var runPing = func(ctx context.Context, ip string, timeout time.Duration) string {
+var runPing = systemPing
+
+// systemPing 是 runPing 的實際實作。輸出為系統語系的編碼（Windows 是主控台字碼頁，
+// 例如 CP950、CP936），原樣交給 parseRTT，不做解碼。
+func systemPing(ctx context.Context, ip string, timeout time.Duration) string {
 	cctx, cancel := context.WithTimeout(ctx, timeout+500*time.Millisecond)
 	defer cancel()
 	// #nosec G204 -- ip 已通過 net.ParseIP 驗證
@@ -316,21 +320,52 @@ func fallbackWorker(ctx context.Context, d *Device, ip string, interval time.Dur
 	}
 }
 
-// rttPattern 比對系統 ping 輸出中的 RTT：英文 time=／time<，以及 Windows 各語系的關鍵字
-// （繁中 時間、簡中 时间、日文 時間 =、韓文 시간、德文 Zeit、法文 temps、西文 tiempo、
-// 葡文 tempo）。關鍵字與 =／< 之間、數字與 ms 之間可有空白（日文、法文）。
-// 「目的地無法連線」等回覆沒有 RTT，會被當成失敗。
-var rttPattern = regexp.MustCompile(`(?i)(?:time|時間|时间|시간|zeit|temps|tiempo|tempo)\s*[=<]\s*([0-9]+(?:[.,][0-9]+)?)\s*ms`)
+// rttPattern 比對系統 ping 輸出中的「=N ms」或「<N ms」，第 1 組是 =／< 之後的空白，第 2 組是數值。
+//
+// 不比對各語系的關鍵字（time、時間、时间……），因為 Windows 的 ping.exe 以主控台字碼頁
+// （CP950、CP936、CP932、CP949、CP437……）輸出，不是 UTF-8，非英文關鍵字永遠比對不到。
+// 這些字碼頁都相容 ASCII，且雙位元組字元的第二個位元組都 >= 0x40，不會是 =、<、數字、
+// 空白或換行；而 ms 緊接在數字或空白之後，也不可能是雙位元組字元的一部分。所以只用 ASCII
+// 比對就與語系、編碼無關。小數點可為逗號（部分語系）；ms 不分大小寫。
+var rttPattern = regexp.MustCompile(`(?i)[=<](\s*)([0-9]+(?:[.,][0-9]+)?)\s*ms`)
 
-// parseRTT 從系統 ping 輸出取出 RTT（毫秒）；「<1ms」視為 1
+// parseRTT 從系統 ping 輸出取出 RTT（毫秒）；「<1ms」視為 1。
+//
+// 逐行尋找第一個「恰好含一個 rttPattern」且符合下列其一的行：
+//   - 含 TTL=（不分大小寫）：各語系、各系統的 IPv4 回覆行都有，=N 之前的 bytes=32、TTL=117
+//     不帶 ms，所以 RTT 是該行唯一的 =N ms；
+//   - =／< 與數字之間沒有空白：Windows 的 IPv6 回覆行（Reply from ::1: time<1ms）與 macOS
+//     的 IPv6 回覆（hlim=64 time=0.067 ms）沒有 TTL，靠這條。
+//
+// 因此下列各行永遠不會被當成 RTT：Windows 統計列「Minimum = 0ms, Maximum = 0ms, ...」
+// （一行三個值，且 = 後有空白；「目的地無法連線」的輸出也會印這段）、Linux 的
+// 「time 0ms」（沒有 =）、「rtt min/avg/max/mdev = a/b/c/d ms」與 macOS 的「round-trip ...」
+// （數字後接 / 而不是 ms）。沒有 RTT 的回覆（Destination host unreachable、TTL expired、
+// 逾時）都算失敗。
 func parseRTT(out string) (float64, bool) {
-	m := rttPattern.FindStringSubmatch(out)
-	if m == nil {
-		return 0, false
+	for line := range strings.Lines(out) {
+		m := rttPattern.FindAllStringSubmatch(line, 2)
+		if len(m) != 1 {
+			continue
+		}
+		if m[0][1] != "" && !hasTTL(line) {
+			continue
+		}
+		res, err := strconv.ParseFloat(strings.Replace(m[0][2], ",", ".", 1), 64)
+		if err != nil {
+			return 0, false
+		}
+		return res, true
 	}
-	res, err := strconv.ParseFloat(strings.Replace(m[1], ",", ".", 1), 64)
-	if err != nil {
-		return 0, false
+	return 0, false
+}
+
+// hasTTL 判斷該行是否含 TTL=（不分大小寫）；只看 ASCII，不受字碼頁影響
+func hasTTL(line string) bool {
+	for i := 0; i+4 <= len(line); i++ {
+		if strings.EqualFold(line[i:i+4], "ttl=") {
+			return true
+		}
 	}
-	return res, true
+	return false
 }
