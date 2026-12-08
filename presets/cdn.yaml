@@ -4,7 +4,7 @@ description: "CDN providers (nearest edge as resolved from your network)"
 interval: 1s
 jitter: 0.1
 devices:
-  # --- CDN providers ---
+  - name: "--- Commercial CDNs"
   - name: "Cloudflare"
     host: "www.cloudflare.com"
   - name: "Fastly"
@@ -23,8 +23,7 @@ devices:
     host: "gcore.com"
   - name: "CDNetworks"
     host: "www.cdnetworks.com"
-  - name: "---"
-  # --- Open-source CDNs ---
+  - name: "--- Open-source CDNs"
   - name: "jsDelivr"
     host: "cdn.jsdelivr.net"
   - name: "cdnjs"

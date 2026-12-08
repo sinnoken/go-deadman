@@ -4,7 +4,7 @@ description: "Public NTP time servers"
 interval: 1s
 jitter: 0.1
 devices:
-  # --- Providers ---
+  - name: "--- Tech companies"
   - name: "Google"
     host: "time.google.com"
   - name: "Cloudflare"
@@ -13,16 +13,14 @@ devices:
     host: "time.windows.com"
   - name: "Meta"
     host: "time.facebook.com"
-  - name: "---"
-  # --- National time labs ---
+  - name: "--- National time labs"
   - name: "TW NSTL"
     host: "tick.stdtime.gov.tw"
   - name: "JP NICT"
     host: "ntp.nict.jp"
   - name: "US NIST"
     host: "time.nist.gov"
-  - name: "---"
-  # --- NTP pool ---
+  - name: "--- NTP pool"
   - name: "pool.ntp.org"
     host: "pool.ntp.org"
   - name: "tw.pool.ntp.org"

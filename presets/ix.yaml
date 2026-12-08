@@ -4,15 +4,14 @@ description: "Internet exchange operators (their web front-ends, not peering LAN
 interval: 1s
 jitter: 0.1
 devices:
-  # --- Europe ---
+  - name: "--- Europe"
   - name: "AMS-IX"
     host: "www.ams-ix.net"
   - name: "DE-CIX"
     host: "www.de-cix.net"
   - name: "LINX"
     host: "www.linx.net"
-  - name: "---"
-  # --- Asia-Pacific ---
+  - name: "--- Asia-Pacific"
   - name: "TPIX Taipei"
     host: "www.tpix.net.tw"
   - name: "HKIX (CUHK)"
@@ -23,8 +22,7 @@ devices:
     host: "www.bbix.net"
   - name: "SGIX"
     host: "www.sgix.sg"
-  - name: "---"
-  # --- Global ---
+  - name: "--- Global"
   - name: "Equinix"
     host: "www.equinix.com"
   - name: "PCH"

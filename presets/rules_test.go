@@ -172,3 +172,84 @@ func TestUnknownKeyIsRejected(t *testing.T) {
 		t.Fatalf("a misspelled key should fail, got %v", err)
 	}
 }
+
+// 群組名稱（"--- Tier-1 backbone"）的上限；畫面上當群組標題顯示，太長會被截斷
+const maxSeparatorLabel = 24
+
+// separatorLabelProblems 檢查分隔列的群組名稱：有分隔列的 preset 每一列都要有名稱
+// （不可混用有名稱與純 "---"），名稱為可列印 ASCII、不超過 maxSeparatorLabel 字元、
+// 同一份 preset 內不可重複
+func separatorLabelProblems(devices []*monitor.Device) []string {
+	var problems []string
+	seps, labelled := 0, 0
+	seen := map[string]bool{}
+	for _, d := range devices {
+		if !d.IsSeparator() {
+			continue
+		}
+		seps++
+		label := d.SeparatorLabel()
+		if label == "" {
+			continue
+		}
+		labelled++
+		if len(label) > maxSeparatorLabel {
+			problems = append(problems, "label "+strconv.Quote(label)+" is longer than "+strconv.Itoa(maxSeparatorLabel))
+		}
+		for _, r := range label {
+			if r < 0x20 || r > 0x7e {
+				problems = append(problems, "label "+strconv.Quote(label)+" must be printable ASCII")
+				break
+			}
+		}
+		key := strings.ToLower(label)
+		if seen[key] {
+			problems = append(problems, "duplicate label "+strconv.Quote(label))
+		}
+		seen[key] = true
+	}
+	if labelled != 0 && labelled != seps {
+		problems = append(problems, strconv.Itoa(seps-labelled)+" of "+strconv.Itoa(seps)+" separators have no label")
+	}
+	return problems
+}
+
+func TestPresetSeparatorLabels(t *testing.T) {
+	for _, n := range Names() {
+		data, _ := Get(n)
+		cfg, err := monitor.LoadConfig(data)
+		if err != nil {
+			t.Fatalf("%s: %v", n, err)
+		}
+		for _, p := range separatorLabelProblems(cfg.Devices) {
+			t.Errorf("%s: %s", n, p)
+		}
+	}
+}
+
+func TestSeparatorLabelRules(t *testing.T) {
+	cases := map[string]struct {
+		yaml string
+		ok   bool
+	}{
+		"no separators":   {"devices: [{ip: 192.0.2.1}]", true},
+		"plain only":      {"devices: [{ip: 192.0.2.1}, {name: '---'}, {ip: 192.0.2.2}]", true},
+		"all labelled":    {"devices: [{name: '--- A'}, {ip: 192.0.2.1}, {name: '--- B'}, {ip: 192.0.2.2}]", true},
+		"mixed":           {"devices: [{name: '--- A'}, {ip: 192.0.2.1}, {name: '---'}, {ip: 192.0.2.2}]", false},
+		"too long":        {"devices: [{name: '--- " + strings.Repeat("x", maxSeparatorLabel+1) + "'}, {ip: 192.0.2.1}]", false},
+		"max length":      {"devices: [{name: '--- " + strings.Repeat("x", maxSeparatorLabel) + "'}, {ip: 192.0.2.1}]", true},
+		"duplicate":       {"devices: [{name: '--- A'}, {ip: 192.0.2.1}, {name: '--- a'}, {ip: 192.0.2.2}]", false},
+		"non-ASCII":       {"devices: [{name: '--- 台灣'}, {ip: 192.0.2.1}]", false},
+		"control char":    {"devices: [{name: \"--- A\\tB\"}, {ip: 192.0.2.1}]", false},
+		"dashes in label": {"devices: [{name: '--- Tier-1 backbone'}, {ip: 192.0.2.1}]", true},
+	}
+	for name, c := range cases {
+		cfg, err := monitor.LoadConfig([]byte(c.yaml))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if p := separatorLabelProblems(cfg.Devices); (len(p) == 0) != c.ok {
+			t.Errorf("%s: problems = %q, want ok=%v", name, p, c.ok)
+		}
+	}
+}

@@ -3,6 +3,7 @@ interval: 1s
 jitter: 0.1
 devices:
   # --- 世界前 5 大 ISP 業者 ---
+  - name: "--- Global backbone"
   - name: "Lumen-Level3"
     ip: "4.2.2.1"
   - name: "NTT-Communications"
@@ -15,7 +16,7 @@ devices:
     ip: "139.130.4.4"
 
   # --- 三大公有雲 Anycast 入口 ---
-  - name: "---"
+  - name: "--- Cloud edge"
   - name: "GCP-Anycast-DNS"
     ip: "8.8.8.8"
   - name: "AWS-Global-Accel"
@@ -24,7 +25,7 @@ devices:
     ip: "204.79.197.200"
 
   # --- 世界前 5 大 IX 業者與亞太骨幹 ---
-  - name: "---"
+  - name: "--- IX & Asia backbone"
   - name: "IIJ-Japan"         # [更新] 替換 PCCW，改用日本 IIJ 頂級骨幹
     ip: "202.232.2.2"
   - name: "AMS-IX-Amsterdam"
@@ -37,7 +38,7 @@ devices:
     ip: "137.189.6.21"
 
   # --- 全球 Anycast DNS & CDN 標竿 ---
-  - name: "---"
+  - name: "--- Anycast DNS & CDN"
   - name: "Cloudflare-Anycast"
     ip: "1.1.1.1"
   - name: "Quad9-Edge-DNS"
@@ -50,7 +51,7 @@ devices:
     ip: "223.5.5.5"
 
   # --- 世界的 BGP 登記業者 ---
-  - name: "---"
+  - name: "--- Transit & root DNS"
   - name: "Hurricane-Electric"
     ip: "74.82.42.42"
   - name: "Cogent-Communications"
@@ -59,7 +60,7 @@ devices:
     ip: "198.41.0.4"
 
   # --- 台灣主要 ISP 業者 ---
-  - name: "---"
+  - name: "--- Taiwan ISPs"
   - name: "HiNet-Chunghwa"
     ip: "168.95.1.1"
   - name: "Seednet-FET"
@@ -76,7 +77,7 @@ devices:
     ip: "210.59.1.1"
 
   # --- 台灣公共基礎建設與重要節點 ---
-  - name: "---"
+  - name: "--- Taiwan infrastructure"
   - name: "TWNIC-Quad101"
     ip: "101.101.101.101"
   - name: "TANet-NTU-DNS"

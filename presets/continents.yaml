@@ -4,7 +4,7 @@ description: "Latency map across continents (Vultr ping endpoints)"
 interval: 1s
 jitter: 0.1
 devices:
-  # --- North America ---
+  - name: "--- North America"
   - name: "New Jersey"
     host: "nj-us-ping.vultr.com"
   - name: "Chicago"
@@ -15,14 +15,12 @@ devices:
     host: "tor-ca-ping.vultr.com"
   - name: "Mexico City"
     host: "mex-mx-ping.vultr.com"
-  - name: "---"
-  # --- South America ---
+  - name: "--- South America"
   - name: "Sao Paulo"
     host: "sao-br-ping.vultr.com"
   - name: "Santiago"
     host: "scl-cl-ping.vultr.com"
-  - name: "---"
-  # --- Europe ---
+  - name: "--- Europe"
   - name: "London"
     host: "lon-gb-ping.vultr.com"
   - name: "Frankfurt"
@@ -33,8 +31,7 @@ devices:
     host: "sto-se-ping.vultr.com"
   - name: "Madrid"
     host: "mad-es-ping.vultr.com"
-  - name: "---"
-  # --- Africa, Middle East, South Asia, Oceania ---
+  - name: "--- Africa, Asia & Oceania"
   - name: "Johannesburg"
     host: "jnb-za-ping.vultr.com"
   - name: "Tel Aviv"

@@ -4,7 +4,7 @@ description: "Authoritative name servers of major TLDs"
 interval: 1s
 jitter: 0.1
 devices:
-  # --- Generic TLDs ---
+  - name: "--- Generic TLDs"
   - name: ".com/.net a.gtld"
     ip: "192.5.6.30"
   - name: ".com/.net b.gtld"
@@ -17,8 +17,7 @@ devices:
     ip: "199.254.31.1"
   - name: ".asia a0"
     ip: "199.19.55.1"
-  - name: "---"
-  # --- Asia-Pacific ccTLDs ---
+  - name: "--- Asia-Pacific ccTLDs"
   - name: ".tw a.dns.tw"
     ip: "203.73.24.25"
   - name: ".tw b.dns.tw"
@@ -33,8 +32,7 @@ devices:
     ip: "203.119.25.1"
   - name: ".au a.au"
     ip: "58.65.254.1"
-  - name: "---"
-  # --- Other ccTLDs ---
+  - name: "--- Other ccTLDs"
   - name: ".uk dns1.nic.uk"
     ip: "213.248.216.1"
   - name: ".nl ns1.dns.nl"

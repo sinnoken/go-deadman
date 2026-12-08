@@ -4,7 +4,7 @@ description: "IPv6 reachability (on Windows these need Administrator for native 
 interval: 1s
 jitter: 0.1
 devices:
-  # --- Public DNS ---
+  - name: "--- Public DNS"
   - name: "Google DNS"
     ip: "2001:4860:4860::8888"
   - name: "Cloudflare"
@@ -17,13 +17,11 @@ devices:
     ip: "2620:119:35::35"
   - name: "AdGuard"
     ip: "2a10:50c0::ad1:ff"
-  - name: "---"
-  # --- Taiwan ---
+  - name: "--- Taiwan DNS"
   - name: "HiNet"
     ip: "2001:b000:168::1"
   - name: "TWNIC Quad101"
     ip: "2001:de4::101"
-  - name: "---"
-  # --- Root DNS ---
+  - name: "--- Root DNS"
   - name: "k.root RIPE NCC"
     ip: "2001:7fd::1"

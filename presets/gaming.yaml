@@ -4,23 +4,21 @@ description: "Game platforms and stores"
 interval: 1s
 jitter: 0.1
 devices:
-  # --- Steam ---
+  - name: "--- Steam"
   - name: "Steam store"
     host: "store.steampowered.com"
   - name: "Steam API"
     host: "api.steampowered.com"
   - name: "Steam CDN"
     host: "steamcdn-a.akamaihd.net"
-  - name: "---"
-  # --- Consoles ---
+  - name: "--- Consoles"
   - name: "PlayStation"
     host: "www.playstation.com"
   - name: "Xbox"
     host: "www.xbox.com"
   - name: "Nintendo"
     host: "www.nintendo.com"
-  - name: "---"
-  # --- Publishers ---
+  - name: "--- Publishers"
   - name: "Riot Games"
     host: "www.riotgames.com"
   - name: "Battle.net"

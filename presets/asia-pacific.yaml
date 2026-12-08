@@ -4,7 +4,7 @@ description: "Major Asia-Pacific carriers (their public DNS / core hosts)"
 interval: 1s
 jitter: 0.1
 devices:
-  # --- Japan and Korea ---
+  - name: "--- Japan & Korea"
   - name: "IIJ JP"
     ip: "202.232.2.2"
   - name: "KT KR"
@@ -13,8 +13,7 @@ devices:
     ip: "210.220.163.82"
   - name: "LG U+ KR"
     ip: "164.124.101.2"
-  - name: "---"
-  # --- Hong Kong and Southeast Asia ---
+  - name: "--- Hong Kong & SE Asia"
   - name: "HKT HK"
     ip: "205.252.144.228"
   - name: "StarHub SG"
@@ -25,8 +24,7 @@ devices:
     ip: "203.113.131.1"
   - name: "PLDT PH"
     host: "www.pldt.com"
-  - name: "---"
-  # --- Oceania ---
+  - name: "--- Oceania"
   - name: "Telstra AU"
     ip: "139.130.4.4"
   - name: "Optus AU"

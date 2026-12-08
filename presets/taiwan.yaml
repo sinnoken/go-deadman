@@ -4,13 +4,12 @@ description: "Taiwan ISPs (their public DNS servers)"
 interval: 1s
 jitter: 0.1
 devices:
-  # --- Chunghwa Telecom HiNet ---
+  - name: "--- Chunghwa HiNet"
   - name: "HiNet"
     ip: "168.95.1.1"
   - name: "HiNet-2"
     ip: "168.95.192.1"
-  - name: "---"
-  # --- Other ISPs ---
+  - name: "--- Other ISPs"
   - name: "Seednet FET"
     ip: "139.175.1.1"
   - name: "Seednet FET-2"

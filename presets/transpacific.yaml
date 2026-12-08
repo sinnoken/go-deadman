@@ -4,7 +4,7 @@ description: "Trans-Pacific path: East Asia, Pacific and US West (Vultr ping end
 interval: 1s
 jitter: 0.1
 devices:
-  # --- East Asia ---
+  - name: "--- East & Southeast Asia"
   - name: "Tokyo"
     host: "hnd-jp-ping.vultr.com"
   - name: "Osaka"
@@ -13,14 +13,12 @@ devices:
     host: "sel-kor-ping.vultr.com"
   - name: "Singapore"
     host: "sgp-ping.vultr.com"
-  - name: "---"
-  # --- Pacific ---
+  - name: "--- Pacific"
   - name: "Honolulu"
     host: "hon-hi-us-ping.vultr.com"
   - name: "Sydney"
     host: "syd-au-ping.vultr.com"
-  - name: "---"
-  # --- US West ---
+  - name: "--- US West"
   - name: "Seattle"
     host: "wa-us-ping.vultr.com"
   - name: "Silicon Valley"

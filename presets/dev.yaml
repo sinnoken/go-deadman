@@ -4,7 +4,7 @@ description: "Developer services and package registries"
 interval: 1s
 jitter: 0.1
 devices:
-  # --- Code hosting ---
+  - name: "--- Code hosting"
   - name: "GitHub"
     host: "github.com"
   - name: "GitHub API"
@@ -15,8 +15,7 @@ devices:
     host: "gitlab.com"
   - name: "Hugging Face"
     host: "huggingface.co"
-  - name: "---"
-  # --- Package registries ---
+  - name: "--- Package registries"
   - name: "npm"
     host: "registry.npmjs.org"
   - name: "PyPI"
@@ -29,8 +28,7 @@ devices:
     host: "crates.io"
   - name: "Maven Central"
     host: "repo1.maven.org"
-  - name: "---"
-  # --- Containers and OS mirrors ---
+  - name: "--- Containers & OS mirrors"
   - name: "Docker Hub"
     host: "hub.docker.com"
   - name: "Microsoft MCR"

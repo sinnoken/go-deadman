@@ -4,7 +4,7 @@ description: "Social networks and messaging"
 interval: 1s
 jitter: 0.1
 devices:
-  # --- Meta ---
+  - name: "--- Meta"
   - name: "Facebook"
     host: "www.facebook.com"
   - name: "Instagram"
@@ -15,8 +15,7 @@ devices:
     host: "web.whatsapp.com"
   - name: "Messenger"
     host: "www.messenger.com"
-  - name: "---"
-  # --- Global ---
+  - name: "--- Global platforms"
   - name: "X"
     host: "x.com"
   - name: "LINE CDN"
@@ -33,8 +32,7 @@ devices:
     host: "www.pinterest.com"
   - name: "Wikipedia"
     host: "www.wikipedia.org"
-  - name: "---"
-  # --- Taiwan ---
+  - name: "--- Taiwan forums"
   - name: "PTT"
     host: "www.ptt.cc"
   - name: "Dcard"

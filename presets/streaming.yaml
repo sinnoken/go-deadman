@@ -4,7 +4,7 @@ description: "Video and music streaming services"
 interval: 1s
 jitter: 0.1
 devices:
-  # --- Video ---
+  - name: "--- Video"
   - name: "YouTube"
     host: "www.youtube.com"
   - name: "YouTube video"
@@ -23,8 +23,7 @@ devices:
     host: "www.twitch.tv"
   - name: "Bilibili"
     host: "www.bilibili.com"
-  - name: "---"
-  # --- Music ---
+  - name: "--- Music"
   - name: "Spotify"
     host: "open.spotify.com"
   - name: "KKBOX"

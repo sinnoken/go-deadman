@@ -4,7 +4,7 @@ description: "Mainland China carriers, DNS and major sites"
 interval: 1s
 jitter: 0.1
 devices:
-  # --- Public DNS ---
+  - name: "--- Public DNS"
   - name: "AliDNS"
     ip: "223.5.5.5"
   - name: "AliDNS-2"
@@ -15,8 +15,7 @@ devices:
     ip: "180.76.76.76"
   - name: "CNNIC SDNS"
     ip: "1.2.4.8"
-  - name: "---"
-  # --- Carriers ---
+  - name: "--- Carrier DNS"
   - name: "China Telecom Shanghai"
     ip: "202.96.209.133"
   - name: "China Telecom Guangdong"
@@ -25,8 +24,7 @@ devices:
     ip: "123.125.81.6"
   - name: "China Mobile Guangdong"
     ip: "211.136.192.6"
-  - name: "---"
-  # --- Sites ---
+  - name: "--- Major sites"
   - name: "Baidu"
     host: "www.baidu.com"
   - name: "QQ"

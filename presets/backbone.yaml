@@ -4,7 +4,7 @@ description: "Tier-1 and major international backbone carriers"
 interval: 1s
 jitter: 0.1
 devices:
-  # --- Tier-1 ---
+  - name: "--- Tier-1 backbone"
   - name: "Lumen AS3356"
     ip: "4.2.2.1"
   - name: "NTT AS2914"
@@ -21,8 +21,7 @@ devices:
     ip: "66.198.161.16"
   - name: "Deutsche Telekom AS3320"
     ip: "194.25.0.60"
-  - name: "---"
-  # --- Other major carriers ---
+  - name: "--- Other major carriers"
   - name: "Hurricane Electric AS6939"
     ip: "74.82.42.42"
   - name: "Telstra"
