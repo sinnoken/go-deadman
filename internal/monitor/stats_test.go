@@ -138,3 +138,29 @@ func TestUpdatesSignalsAfterUpdateStats(t *testing.T) {
 	default:
 	}
 }
+
+func TestResetStats(t *testing.T) {
+	d := &Device{Name: "a", IP: "192.0.2.1"}
+	for i := 0; i < 60; i++ {
+		d.UpdateStats(float64(i+1), i%3 != 0, true)
+	}
+	d.DNSFail = false
+	for len(Updates()) > 0 {
+		<-Updates()
+	}
+	d.ResetStats()
+	select {
+	case <-Updates():
+	default:
+		t.Error("ResetStats should signal a redraw")
+	}
+	s := d.Snapshot()
+	if want := (Snapshot{Name: "a", IP: "192.0.2.1", Native: true}); s != want {
+		t.Fatalf("after reset: %+v, want %+v", s, want)
+	}
+	// 重設後的第一筆不能和重設前的探測配對 jitter
+	d.UpdateStats(10, true, true)
+	if s := d.Snapshot(); s.Snt != 1 || s.HasJitter || s.AvgRTT != 10 || s.WindowLossRate() != 0 {
+		t.Fatalf("first probe after reset: %+v", s)
+	}
+}

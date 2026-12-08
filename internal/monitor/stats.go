@@ -58,6 +58,22 @@ func (d *Device) IsSeparator() bool {
 	return d.isSep
 }
 
+// ResetStats 清除統計與歷史（丟包、SNT、RTT、平均、jitter、HISTORY），
+// 保留名稱、位址與探測路徑等狀態，供畫面的「重設」使用。
+// 重設當下仍在等待回覆的探測之後結算時會計入新的統計（最多每個目標一筆），
+// 這是刻意的取捨：不必讓兩條 ping 路徑知道重設這件事。
+func (d *Device) ResetStats() {
+	d.mu.Lock()
+	d.Loss, d.Snt, d.LossRate = 0, 0, 0
+	d.LastRTT, d.LastOK = 0, false
+	d.Window, d.WindowSum, d.AvgRTT = nil, 0, 0
+	d.JitWindow, d.JitSum, d.Jitter = nil, 0, 0
+	d.prevRTT, d.prevOK = 0, false
+	d.History, d.HistIdx, d.HistCount = [HistSize]Heartbeat{}, 0, 0
+	d.mu.Unlock()
+	signalUpdate()
+}
+
 // UpdateStats 是 native 與 fallback 兩條 ping 路徑唯一的結果寫入點，
 // 確保兩者的丟包、平均與 jitter 規則一致。
 //
