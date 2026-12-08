@@ -87,7 +87,7 @@ func (c Config) SetProbe(o ProbeOptions) error {
 	}
 	for _, d := range c.Devices {
 		if !d.isSep {
-			d.ResetStats()
+			d.resetForProbe() // 也讓舊設定的在途結果失效（見 Device.record）
 		}
 	}
 	signalUpdate()

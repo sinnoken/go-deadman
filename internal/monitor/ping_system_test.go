@@ -18,7 +18,7 @@ func TestSystemPingLoopback(t *testing.T) {
 	if _, err := exec.LookPath("ping"); err != nil {
 		t.Skip("no ping executable:", err)
 	}
-	out := systemPing(context.Background(), "127.0.0.1", time.Second)
+	out := systemPing(context.Background(), "127.0.0.1", time.Second, ProbeOptions{Size: DefaultSize})
 	rtt, ok := parseRTT(out)
 	if !ok {
 		if !replyHint.MatchString(out) {
@@ -36,12 +36,12 @@ func TestSystemPingBlackhole(t *testing.T) {
 	if _, err := exec.LookPath("ping"); err != nil {
 		t.Skip("no ping executable:", err)
 	}
-	if _, ok := parseRTT(systemPing(context.Background(), "127.0.0.1", time.Second)); !ok {
+	if _, ok := parseRTT(systemPing(context.Background(), "127.0.0.1", time.Second, ProbeOptions{Size: DefaultSize})); !ok {
 		t.Skip("loopback ping does not work here; blackhole result would prove nothing")
 	}
 	const timeout = time.Second
 	start := time.Now()
-	out := systemPing(context.Background(), "192.0.2.1", timeout)
+	out := systemPing(context.Background(), "192.0.2.1", timeout, ProbeOptions{Size: DefaultSize})
 	elapsed := time.Since(start)
 	if rtt, ok := parseRTT(out); ok {
 		t.Errorf("parseRTT = %v, true for an unreachable target, output:\n%s", rtt, out)
@@ -59,8 +59,58 @@ func TestSystemPingCancel(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_ = systemPing(ctx, "192.0.2.1", 5*time.Second)
+	_ = systemPing(ctx, "192.0.2.1", 5*time.Second, ProbeOptions{Size: DefaultSize})
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Errorf("canceled ping took %v", elapsed)
 	}
 }
+
+// 指定大小的系統 ping：1472 bytes 在 loopback 上必定成功（loopback MTU 遠大於 1500）
+func TestSystemPingLoopbackSize(t *testing.T) {
+	if _, err := exec.LookPath("ping"); err != nil {
+		t.Skip("no ping executable:", err)
+	}
+	opts := ProbeOptions{Size: 1472}
+	out := systemPing(context.Background(), "127.0.0.1", time.Second, opts)
+	res, rtt := parsePing(out, false)
+	if res != resultOK {
+		if !replyHint.MatchString(out) {
+			t.Skipf("sized loopback ping not permitted or flag unsupported here, output:\n%s", out)
+		}
+		t.Fatalf("parsePing = %v on real ping output:\n%s", res, out)
+	}
+	if rtt < 0 || rtt > 1000 {
+		t.Errorf("loopback rtt = %v ms, output:\n%s", rtt, out)
+	}
+}
+
+// DF + 9000 bytes：loopback 的 MTU 通常夠大而成功，但各系統的上限不同（例如 macOS 一般權限
+// 約 8 KB，會印 Message too long），所以只確認不當機、且解析結果與輸出一致：
+// 有回覆行就必須解析成成功，否則是丟包或需要分段。不支援 DF 參數的 ping 會略過。
+func TestSystemPingLoopbackDF(t *testing.T) {
+	if _, err := exec.LookPath("ping"); err != nil {
+		t.Skip("no ping executable:", err)
+	}
+	if _, ok := parseRTT(systemPing(context.Background(), "127.0.0.1", time.Second, ProbeOptions{Size: DefaultSize})); !ok {
+		t.Skip("loopback ping does not work here")
+	}
+	opts := ProbeOptions{Size: 9000, DF: true}
+	out := systemPing(context.Background(), "127.0.0.1", time.Second, opts)
+	if unsupportedFlag.MatchString(out) {
+		t.Skipf("this ping lacks the size/DF flags, output:\n%s", out)
+	}
+	res, rtt := parsePing(out, true)
+	t.Logf("result=%v rtt=%v output:\n%s", res, rtt, out)
+	if replyLine.MatchString(out) && res != resultOK {
+		t.Errorf("reply in output but parsePing = %v", res)
+	}
+	if res == resultOK && (rtt < 0 || rtt > 1000) {
+		t.Errorf("loopback rtt = %v ms", rtt)
+	}
+}
+
+// unsupportedFlag 比對「不認得參數」的常見訊息（例如 busybox 沒有 -M）
+var unsupportedFlag = regexp.MustCompile(`(?i)invalid option|unrecognized option|illegal option|bad option|usage:`)
+
+// replyLine 判斷輸出是否有回覆行（含 TTL= 或 hlim=），排除統計列的 ms
+var replyLine = regexp.MustCompile(`(?i)ttl=|hlim=`)

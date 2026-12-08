@@ -44,7 +44,7 @@ func (f *fakeSession) Run() error {
 func (f *fakeSession) Stop() { f.stopped.Do(func() { close(f.stop) }) }
 
 // useSessionFactory 替換 newEchoSession，並在 t 結束時還原
-func useSessionFactory(t *testing.T, f func(ip string, interval time.Duration, h echoHandlers) (echoSession, error)) {
+func useSessionFactory(t *testing.T, f func(ip string, interval time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error)) {
 	t.Helper()
 	orig := newEchoSession
 	t.Cleanup(func() { newEchoSession = orig })
@@ -53,7 +53,7 @@ func useSessionFactory(t *testing.T, f func(ip string, interval time.Duration, h
 
 func useFakeSession(t *testing.T, script func(h echoHandlers), runErr error) {
 	t.Helper()
-	useSessionFactory(t, func(_ string, _ time.Duration, h echoHandlers) (echoSession, error) {
+	useSessionFactory(t, func(_ string, _ time.Duration, _ ProbeOptions, h echoHandlers) (echoSession, error) {
 		return &fakeSession{h: h, script: script, runErr: runErr, stop: make(chan struct{})}, nil
 	})
 }
@@ -62,7 +62,7 @@ func useFakePing(t *testing.T, out string) {
 	t.Helper()
 	orig := runPing
 	t.Cleanup(func() { runPing = orig })
-	runPing = func(ctx context.Context, _ string, _ time.Duration) string {
+	runPing = func(ctx context.Context, _ string, _ time.Duration, _ ProbeOptions) string {
 		if ctx.Err() != nil {
 			return ""
 		}
@@ -111,14 +111,15 @@ func advance(d time.Duration) {
 	synctest.Wait()
 }
 
-// startNative 在 bubble 內啟動 runNative；回傳的 stop 取消 ctx 並回傳 runNative 的結果
+// startNative 在 bubble 內以預設探測設定啟動 runNative；回傳的 stop 取消 ctx，
+// 並回報 runNative 是否因取消而結束
 func startNative(d *Device, interval time.Duration) (stop func() bool) {
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan bool, 1)
-	go func() { done <- runNative(ctx, d, "192.0.2.1", interval) }()
+	done := make(chan nativeExit, 1)
+	go func() { done <- runNative(ctx, d, "192.0.2.1", interval, nil) }()
 	return func() bool {
 		cancel()
-		return <-done
+		return <-done == nativeCanceled
 	}
 }
 
@@ -226,7 +227,7 @@ func (f *floodSession) Stop() { f.once.Do(func() { close(f.stop) }) }
 
 // 取消時 runNative 必須一邊等 Run 結束一邊排空 events，否則 Run 卡在 handler 上而死結
 func TestNativeShutdownDrainsEvents(t *testing.T) {
-	useSessionFactory(t, func(_ string, _ time.Duration, h echoHandlers) (echoSession, error) {
+	useSessionFactory(t, func(_ string, _ time.Duration, _ ProbeOptions, h echoHandlers) (echoSession, error) {
 		return &floodSession{h: h, stop: make(chan struct{})}, nil
 	})
 
@@ -253,7 +254,7 @@ func TestNativeFailureFallsBackToSystemPing(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{}
-		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", testInterval, 0.1) })
+		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", testInterval, 0.1, nil) })
 
 		advance(time.Second)
 		s := d.Snapshot()
@@ -264,14 +265,14 @@ func TestNativeFailureFallsBackToSystemPing(t *testing.T) {
 }
 
 func TestSessionCreateErrorFallsBack(t *testing.T) {
-	useSessionFactory(t, func(string, time.Duration, echoHandlers) (echoSession, error) {
+	useSessionFactory(t, func(string, time.Duration, ProbeOptions, echoHandlers) (echoSession, error) {
 		return nil, errors.New("no icmp")
 	})
 	useFakePing(t, "Request timed out.")
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{}
-		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", testInterval, 0.1) })
+		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", testInterval, 0.1, nil) })
 
 		advance(time.Second)
 		if s := d.Snapshot(); s.Snt < 1 || s.Loss != s.Snt || s.Native {
@@ -285,7 +286,7 @@ func TestFallbackInvalidIPCountsAsLoss(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{}
-		goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "not-an-ip", testInterval, 0.1) })
+		goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "not-an-ip", testInterval, 0.1, nil) })
 
 		advance(time.Second)
 		if s := d.Snapshot(); s.Snt < 1 || s.Loss != s.Snt {
@@ -307,7 +308,7 @@ func TestFallbackPingTimeout(t *testing.T) {
 			var got []time.Duration
 			orig := runPing
 			t.Cleanup(func() { runPing = orig })
-			runPing = func(_ context.Context, _ string, timeout time.Duration) string {
+			runPing = func(_ context.Context, _ string, timeout time.Duration, _ ProbeOptions) string {
 				mu.Lock()
 				got = append(got, timeout)
 				mu.Unlock()
@@ -316,7 +317,7 @@ func TestFallbackPingTimeout(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				d := &Device{}
-				goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "192.0.2.1", c.interval, 0.1) })
+				goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "192.0.2.1", c.interval, 0.1, nil) })
 				advance(2 * c.interval)
 			})
 
@@ -337,7 +338,7 @@ func TestFallbackPingTimeout(t *testing.T) {
 func TestFallbackStopsOnCancel(t *testing.T) {
 	orig := runPing
 	t.Cleanup(func() { runPing = orig })
-	runPing = func(ctx context.Context, _ string, _ time.Duration) string {
+	runPing = func(ctx context.Context, _ string, _ time.Duration, _ ProbeOptions) string {
 		<-ctx.Done() // 模擬卡住的 ping 子行程，只能靠取消結束
 		return ""
 	}
@@ -347,7 +348,7 @@ func TestFallbackStopsOnCancel(t *testing.T) {
 		d := &Device{}
 		done := make(chan struct{})
 		go func() {
-			fallbackWorker(ctx, d, "192.0.2.1", testInterval, 0.1)
+			fallbackWorker(ctx, d, "192.0.2.1", testInterval, 0.1, nil)
 			close(done)
 		}()
 		synctest.Wait()
@@ -382,7 +383,7 @@ func TestDNSRetryUntilResolved(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{Name: "nas.lan"}
-		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, testInterval, 0.1) })
+		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, testInterval, 0.1, nil) })
 
 		synctest.Wait()
 		if s := d.Snapshot(); !s.DNSFail || s.IP != "" || s.Name != "nas.lan" {
@@ -415,7 +416,7 @@ func TestDNSBackoffStopsOnCancel(t *testing.T) {
 		d := &Device{Name: "nas.lan"}
 		done := make(chan struct{})
 		go func() {
-			runDevice(ctx, d, testInterval, 0.1)
+			runDevice(ctx, d, testInterval, 0.1, nil)
 			close(done)
 		}()
 		synctest.Wait()
@@ -439,7 +440,7 @@ func TestResolvePrefersIPv4(t *testing.T) {
 	})
 	var mu sync.Mutex
 	var sessIP string
-	useSessionFactory(t, func(ip string, _ time.Duration, h echoHandlers) (echoSession, error) {
+	useSessionFactory(t, func(ip string, _ time.Duration, _ ProbeOptions, h echoHandlers) (echoSession, error) {
 		mu.Lock()
 		sessIP = ip
 		mu.Unlock()
@@ -448,7 +449,7 @@ func TestResolvePrefersIPv4(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{Name: "dual.example.com"}
-		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, testInterval, 0.1) })
+		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, testInterval, 0.1, nil) })
 		advance(time.Second)
 		if s := d.Snapshot(); s.IP != "192.0.2.5" {
 			t.Errorf("IP = %q, want 192.0.2.5", s.IP)
@@ -467,7 +468,7 @@ func TestReverseLookupFillsName(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{IP: "192.0.2.1"}
-		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, testInterval, 0.1) })
+		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, testInterval, 0.1, nil) })
 		synctest.Wait()
 		if s := d.Snapshot(); s.Name != "router.lan" || !s.Loading {
 			t.Errorf("Name=%q Loading=%v", s.Name, s.Loading)
@@ -481,7 +482,7 @@ func TestReverseLookupFailureUsesIP(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{IP: "192.0.2.2"}
-		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, testInterval, 0.1) })
+		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, testInterval, 0.1, nil) })
 		synctest.Wait()
 		if s := d.Snapshot(); s.Name != "192.0.2.2" {
 			t.Errorf("Name=%q, want the IP", s.Name)
@@ -502,7 +503,7 @@ func TestHostResolvedKeepsDisplayName(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{Name: "Steam store", Host: "store.example.com"}
-		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, testInterval, 0.1) })
+		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, testInterval, 0.1, nil) })
 		synctest.Wait()
 		if s := d.Snapshot(); s.IP != "192.0.2.7" || s.Name != "Steam store" {
 			t.Errorf("IP=%q Name=%q", s.IP, s.Name)
@@ -519,7 +520,7 @@ func TestHostResolvedKeepsDisplayName(t *testing.T) {
 func TestStartSkipsSeparatorsAndStops(t *testing.T) {
 	var mu sync.Mutex
 	var started []string
-	useSessionFactory(t, func(ip string, _ time.Duration, h echoHandlers) (echoSession, error) {
+	useSessionFactory(t, func(ip string, _ time.Duration, _ ProbeOptions, h echoHandlers) (echoSession, error) {
 		mu.Lock()
 		started = append(started, ip)
 		mu.Unlock()
@@ -530,22 +531,23 @@ func TestStartSkipsSeparatorsAndStops(t *testing.T) {
 		return []net.IP{net.ParseIP("192.0.2.99")}, nil
 	})
 
-	cfg, err := LoadConfig([]byte(`
+	synctest.Test(t, func(t *testing.T) {
+		// 在 bubble 內載入：設定變更的 channel 必須屬於 bubble，worker 的 select 才算 durable 阻塞
+		cfg, err := LoadConfig([]byte(`
 interval: 100ms
 devices:
   - {name: a, ip: 192.0.2.1}
   - name: "---"
   - {name: b, ip: 192.0.2.2}
 `))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sep := cfg.Devices[1]
-	if !sep.IsSeparator() {
-		t.Fatal("second device should be a separator")
-	}
+		if err != nil {
+			t.Fatal(err)
+		}
+		sep := cfg.Devices[1]
+		if !sep.IsSeparator() {
+			t.Fatal("second device should be a separator")
+		}
 
-	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		wait := cfg.Start(ctx)
 		advance(time.Second)
@@ -592,7 +594,7 @@ func TestBackoffAndSleep(t *testing.T) {
 }
 
 func TestNewProBingSessionRejectsBadAddress(t *testing.T) {
-	if _, err := newProBingSession("not a host name!", time.Second, echoHandlers{}); err == nil {
+	if _, err := newProBingSession("not a host name!", time.Second, ProbeOptions{Size: DefaultSize}, echoHandlers{}); err == nil {
 		t.Error("expected error for unresolvable address")
 	}
 }
@@ -601,7 +603,7 @@ func TestNewProBingSessionRejectsBadAddress(t *testing.T) {
 func TestNewProBingSessionWiring(t *testing.T) {
 	var sentSeq, recvSeq = -1, -1
 	var recvRTT time.Duration
-	sess, err := newProBingSession("127.0.0.1", 250*time.Millisecond, echoHandlers{
+	sess, err := newProBingSession("127.0.0.1", 250*time.Millisecond, ProbeOptions{Size: 1472}, echoHandlers{
 		onSend: func(seq int) { sentSeq = seq },
 		onRecv: func(seq int, rtt time.Duration) { recvSeq, recvRTT = seq, rtt },
 	})
@@ -612,8 +614,8 @@ func TestNewProBingSessionWiring(t *testing.T) {
 	if !ok {
 		t.Fatalf("session is %T, want *probing.Pinger", sess)
 	}
-	if p.Count != -1 || p.Interval != 250*time.Millisecond || p.RecordRtts {
-		t.Errorf("Count=%d Interval=%v RecordRtts=%v, want -1/250ms/false", p.Count, p.Interval, p.RecordRtts)
+	if p.Count != -1 || p.Interval != 250*time.Millisecond || p.RecordRtts || p.Size != 1472 {
+		t.Errorf("Count=%d Interval=%v RecordRtts=%v Size=%d, want -1/250ms/false/1472", p.Count, p.Interval, p.RecordRtts, p.Size)
 	}
 	if p.Privileged() != (runtime.GOOS == "windows") {
 		t.Errorf("Privileged=%v on %s", p.Privileged(), runtime.GOOS)

@@ -95,7 +95,24 @@ path is `go-deadman`, so `go install ...@vX` does not work.
     `dnsRetryMin/Max` are package variables. Timed worker tests run inside
     `testing/synctest` (fake time, no sleeps): replace seams on the outer `t`
     so they are restored only after `synctest.Test` returns and every bubble
-    goroutine has exited; start workers in the bubble with `goWorker`.
+    goroutine has exited; start workers in the bubble with `goWorker`. Call
+    `LoadConfig` inside the bubble (its probe-change channel must belong to
+    the bubble) and give test devices a `name` (an IP-only device does a real
+    reverse lookup). `newEchoSession`, `runPing` and `pingArgs` take the
+    current `ProbeOptions`.
+  - Probe options (`probe.go`): `Config.SetProbe` stores `{Size, DF}`, closes
+    a change channel and bumps each device's probe epoch while resetting its
+    stats. Workers rebuild their native session (or cancel an in-flight
+    system ping) on the change; results go through `Device.record(epoch, …)`
+    so anything measured under the old options is dropped. DF applies to IPv4
+    only. pro-bing sets DF on Linux only; elsewhere an IPv4 DF target uses the
+    system ping (`-D` on macOS, `-f` on Windows, `-M do` on Linux; busybox has
+    no `-M`). Windows native passes `IP_OPTION_INFORMATION{Flags: IP_FLAG_DF}`
+    and reads status 11009 as frag-needed; pro-bing's EMSGSIZE send error and
+    the system ping's ASCII "frag needed / message too long / needs to be
+    fragmented / mtu=" (`parsePing`, only when DF is on) record FRAG via
+    `RecordFragNeeded`. pro-bing logs through `NoopLogger` so it cannot write
+    to the TUI.
 - `internal/tui`
   - `tui.go` — Bubble Tea model, keys, `View`, `renderRow`. Redraws on
     `monitor.Updates()`, throttled to `renderFPS`; rows beyond
@@ -169,4 +186,5 @@ path is `go-deadman`, so `go install ...@vX` does not work.
   (`Reply from ::1: time<1ms`, macOS `hlim=64 time=… ms`) and rejects
   statistics lines (`Minimum = 0ms, …`, `rtt min/avg/max/mdev = …`) and
   unreachable/timeout output. Add raw code-page byte cases to `parse_test.go`
-  for any new format.
+  for any new format. `parsePing(out, df)` wraps it and adds the frag-needed
+  result; localized (non-ASCII) Windows frag messages count as plain loss.

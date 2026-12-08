@@ -4,16 +4,19 @@ package monitor
 
 import (
 	"context"
+	"encoding/binary"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func TestWindowsSessionLoopback(t *testing.T) {
 	var mu sync.Mutex
 	var sent, recv []int
 	var rtts []time.Duration
-	sess, err := newWindowsSession("127.0.0.1", 100*time.Millisecond, echoHandlers{
+	sess, err := newWindowsSession("127.0.0.1", 100*time.Millisecond, ProbeOptions{Size: DefaultSize}, echoHandlers{
 		onSend: func(seq int) { mu.Lock(); sent = append(sent, seq); mu.Unlock() },
 		onRecv: func(seq int, rtt time.Duration) {
 			mu.Lock()
@@ -68,7 +71,7 @@ func TestWindowsSessionLoopback(t *testing.T) {
 }
 
 func TestWindowsSessionIPv6UsesProBing(t *testing.T) {
-	sess, err := newWindowsSession("::1", time.Second, echoHandlers{})
+	sess, err := newWindowsSession("::1", time.Second, ProbeOptions{Size: DefaultSize}, echoHandlers{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +82,7 @@ func TestWindowsSessionIPv6UsesProBing(t *testing.T) {
 
 func TestWindowsNativeWorkerEndToEnd(t *testing.T) {
 	d := &Device{}
-	goWorker(t, func(ctx context.Context) { runNative(ctx, d, "127.0.0.1", 100*time.Millisecond) })
+	goWorker(t, func(ctx context.Context) { runNative(ctx, d, "127.0.0.1", 100*time.Millisecond, nil) })
 	waitFor(t, d, 3*time.Second, func(d *Device) bool { return d.Snt >= 3 && d.Native && d.Loss == 0 })
 }
 
@@ -87,7 +90,7 @@ func TestWindowsNativeWorkerEndToEnd(t *testing.T) {
 func TestWindowsSessionBlackhole(t *testing.T) {
 	var mu sync.Mutex
 	var sent, recv int
-	sess, err := newWindowsSession("192.0.2.1", 100*time.Millisecond, echoHandlers{
+	sess, err := newWindowsSession("192.0.2.1", 100*time.Millisecond, ProbeOptions{Size: DefaultSize}, echoHandlers{
 		onSend: func(int) { mu.Lock(); sent++; mu.Unlock() },
 		onRecv: func(int, time.Duration) { mu.Lock(); recv++; mu.Unlock() },
 	})
@@ -118,7 +121,7 @@ func TestWindowsSessionBlackhole(t *testing.T) {
 
 func TestWindowsNativeWorkerBlackhole(t *testing.T) {
 	d := &Device{}
-	goWorker(t, func(ctx context.Context) { runNative(ctx, d, "192.0.2.1", 100*time.Millisecond) })
+	goWorker(t, func(ctx context.Context) { runNative(ctx, d, "192.0.2.1", 100*time.Millisecond, nil) })
 	waitFor(t, d, 5*time.Second, func(d *Device) bool {
 		return d.Snt >= 2 && d.Loss == d.Snt && !d.LastOK && d.Native
 	})
@@ -128,7 +131,7 @@ func TestWindowsNativeWorkerBlackhole(t *testing.T) {
 // Stop 必須不等在途的呼叫，立即讓 Run 返回
 func TestWindowsSessionStopDuringEcho(t *testing.T) {
 	sentCh := make(chan struct{}, 1)
-	sess, err := newWindowsSession("192.0.2.1", 3*time.Second, echoHandlers{
+	sess, err := newWindowsSession("192.0.2.1", 3*time.Second, ProbeOptions{Size: DefaultSize}, echoHandlers{
 		onSend: func(int) {
 			select {
 			case sentCh <- struct{}{}:
@@ -176,4 +179,82 @@ func waitFor(t *testing.T, d *Device, timeout time.Duration, cond func(*Device) 
 	defer d.mu.RUnlock()
 	t.Fatalf("condition not met: Snt=%d Loss=%d LastOK=%v Native=%v DNSFail=%v Name=%q IP=%q",
 		d.Snt, d.Loss, d.LastOK, d.Native, d.DNSFail, d.Name, d.IP)
+}
+
+// 指定大小與 DF 的 loopback：1472 bytes + DF 在 loopback 上必定成功（不會需要分段）
+func TestWindowsSessionSizeAndDF(t *testing.T) {
+	d := &Device{}
+	probe := newProbeState(ProbeOptions{Size: 1472, DF: true})
+	goWorker(t, func(ctx context.Context) { runNative(ctx, d, "127.0.0.1", 100*time.Millisecond, probe) })
+	waitFor(t, d, 3*time.Second, func(d *Device) bool { return d.Snt >= 3 && d.Native && d.Loss == 0 && !d.FragNeeded })
+}
+
+func TestWindowsSessionOptions(t *testing.T) {
+	sess, err := newWindowsSession("127.0.0.1", time.Second, ProbeOptions{Size: 1400, DF: true}, echoHandlers{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, ok := sess.(*icmpSession)
+	if !ok {
+		t.Fatalf("IPv4 should use IcmpSendEcho, got %T", sess)
+	}
+	defer s.closeHandle()
+	if s.size != 1400 || !s.df {
+		t.Errorf("size=%d df=%v, want 1400/true", s.size, s.df)
+	}
+}
+
+func TestIcmpReplySize(t *testing.T) {
+	for _, size := range []int{MinSize, DefaultSize, 1472, MaxSize} {
+		// ICMP_ECHO_REPLY（64 位元 40 bytes）+ payload + 8 bytes ICMP 錯誤 + IO_STATUS_BLOCK（16）
+		if got, need := icmpReplySize(size), 40+size+8+16; got < need {
+			t.Errorf("icmpReplySize(%d) = %d, need at least %d", size, got, need)
+		}
+	}
+}
+
+// IP_OPTION_INFORMATION 的記憶體排列必須與 Win32 相同：Ttl、Tos、Flags、OptionsSize 各 1 byte，
+// 之後是指標（對齊到指標大小）
+func TestIPOptionInformationLayout(t *testing.T) {
+	var o ipOptionInformation
+	ptr := unsafe.Sizeof(uintptr(0))
+	if unsafe.Sizeof(o) != 2*ptr {
+		t.Errorf("sizeof = %d, want %d", unsafe.Sizeof(o), 2*ptr)
+	}
+	if unsafe.Offsetof(o.Flags) != 2 || unsafe.Offsetof(o.OptionsData) != ptr {
+		t.Errorf("offsets: Flags=%d OptionsData=%d", unsafe.Offsetof(o.Flags), unsafe.Offsetof(o.OptionsData))
+	}
+	if echoOptions(false) != nil {
+		t.Error("without DF RequestOptions must be nil (system defaults)")
+	}
+	if got := echoOptions(true); got == nil || got.Flags != ipFlagDF || got.TTL != icmpDefaultTTL {
+		t.Errorf("DF options = %+v", got)
+	}
+}
+
+func TestEchoStatus(t *testing.T) {
+	reply := func(status uint32) []byte {
+		b := make([]byte, icmpReplySize(DefaultSize))
+		binary.LittleEndian.PutUint32(b[4:8], status)
+		return b
+	}
+	cases := []struct {
+		name  string
+		n     uintptr
+		reply []byte
+		err   error
+		want  probeResult
+	}{
+		{"success", 1, reply(ipSuccess), syscall.Errno(0), resultOK},
+		{"too big reply", 1, reply(ipPacketTooBig), syscall.Errno(0), resultFragNeeded},
+		{"unreachable", 1, reply(11003), syscall.Errno(0), resultLoss}, // IP_DEST_HOST_UNREACHABLE
+		{"too big last error", 0, reply(0), syscall.Errno(ipPacketTooBig), resultFragNeeded},
+		{"timeout", 0, reply(0), syscall.Errno(11010), resultLoss}, // IP_REQ_TIMED_OUT
+		{"nil error", 0, reply(0), nil, resultLoss},
+	}
+	for _, c := range cases {
+		if got := echoStatus(c.n, c.reply, c.err); got != c.want {
+			t.Errorf("%s: echoStatus = %v, want %v", c.name, got, c.want)
+		}
+	}
 }

@@ -83,14 +83,42 @@ func TestProbeTimeout(t *testing.T) {
 
 func TestPingArgs(t *testing.T) {
 	ip := "192.0.2.1"
+	def := ProbeOptions{Size: DefaultSize}
 	cases := map[string][]string{
-		"windows": {"-n", "1", "-w", "1500", ip},
-		"darwin":  {"-c", "1", "-W", "1500", "-t", "2", ip},
-		"linux":   {"-c", "1", "-W", "2", ip},
+		"windows": {"-n", "1", "-w", "1500", "-l", "56", ip},
+		"darwin":  {"-c", "1", "-W", "1500", "-t", "2", "-s", "56", ip},
+		"linux":   {"-c", "1", "-W", "2", "-s", "56", ip},
 	}
 	for goos, want := range cases {
-		if got := pingArgs(goos, ip, 1500*time.Millisecond); !slices.Equal(got, want) {
+		if got := pingArgs(goos, ip, 1500*time.Millisecond, def); !slices.Equal(got, want) {
 			t.Errorf("%s: %v, want %v", goos, got, want)
+		}
+	}
+}
+
+func TestPingArgsSizeAndDF(t *testing.T) {
+	v4, v6 := "192.0.2.1", "2001:db8::1"
+	big := ProbeOptions{Size: 1472, DF: true}
+	cases := []struct {
+		goos, ip string
+		opts     ProbeOptions
+		want     []string
+	}{
+		{"windows", v4, big, []string{"-n", "1", "-w", "1000", "-l", "1472", "-f", v4}},
+		{"darwin", v4, big, []string{"-c", "1", "-W", "1000", "-t", "1", "-s", "1472", "-D", v4}},
+		{"linux", v4, big, []string{"-c", "1", "-W", "1", "-s", "1472", "-M", "do", v4}},
+		{"freebsd", v4, big, []string{"-c", "1", "-W", "1", "-s", "1472", "-M", "do", v4}},
+		// 沒設 DF：只帶大小
+		{"windows", v4, ProbeOptions{Size: 512}, []string{"-n", "1", "-w", "1000", "-l", "512", v4}},
+		{"linux", v4, ProbeOptions{Size: 512}, []string{"-c", "1", "-W", "1", "-s", "512", v4}},
+		// IPv6 忽略 DF（-f／-D 只支援 IPv4）
+		{"windows", v6, big, []string{"-n", "1", "-w", "1000", "-l", "1472", v6}},
+		{"darwin", v6, big, []string{"-c", "1", "-W", "1000", "-t", "1", "-s", "1472", v6}},
+		{"linux", v6, big, []string{"-c", "1", "-W", "1", "-s", "1472", v6}},
+	}
+	for _, c := range cases {
+		if got := pingArgs(c.goos, c.ip, time.Second, c.opts); !slices.Equal(got, c.want) {
+			t.Errorf("%s %s %+v: %v, want %v", c.goos, c.ip, c.opts, got, c.want)
 		}
 	}
 }

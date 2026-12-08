@@ -56,6 +56,11 @@ type Device struct {
 	DNSFail bool
 
 	FragNeeded bool // 最近一次探測因 DF 且封包過大而失敗（需要分段）
+
+	// probeEpoch 在 SetProbe 重設統計時遞增（經 mu 存取）。worker 在建立 session 前讀取，
+	// 結算時經 record 比對：不同代表這筆結果屬於變更前的設定，直接丟棄。
+	// 畫面的 ResetStats 不遞增，維持該處說明的取捨。
+	probeEpoch uint64
 }
 
 // IsSeparator 不需加鎖：isSep 只在 worker 啟動前寫入
@@ -66,9 +71,54 @@ func (d *Device) IsSeparator() bool {
 // RecordFragNeeded 記錄一次「需要分段但設了 DF」的失敗：計為丟包，並標記 FragNeeded，
 // 讓畫面顯示 FRAG 而不是 FAIL。下一次 UpdateStats 會清除標記。
 func (d *Device) RecordFragNeeded(isNative bool) {
-	d.UpdateStats(0, false, isNative)
 	d.mu.Lock()
+	d.updateLocked(0, false, isNative)
 	d.FragNeeded = true
+	d.mu.Unlock()
+	signalUpdate()
+}
+
+// probeResult 是一次已結算探測的結果種類
+type probeResult int
+
+const (
+	resultLoss       probeResult = iota // 逾時或其他失敗
+	resultOK                            // 有回覆
+	resultFragNeeded                    // 設了 DF 但封包需要分段
+)
+
+// epoch 回傳目前的 probeEpoch；worker 在依某份設定建立 session 前讀取
+func (d *Device) epoch() uint64 {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.probeEpoch
+}
+
+// record 是 worker 的結算入口：epoch 與目前不同（SetProbe 已重設）時丟棄並回傳 false，
+// 否則與 UpdateStats／RecordFragNeeded 走同一段寫入邏輯。比對與寫入在同一次加鎖內完成，
+// 所以舊設定的結果不會在重設之後混進新的統計。
+func (d *Device) record(epoch uint64, res probeResult, rtt float64, isNative bool) bool {
+	d.mu.Lock()
+	if d.probeEpoch != epoch {
+		d.mu.Unlock()
+		return false
+	}
+	if res == resultOK {
+		d.updateLocked(rtt, true, isNative)
+	} else {
+		d.updateLocked(0, false, isNative)
+		d.FragNeeded = res == resultFragNeeded
+	}
+	d.mu.Unlock()
+	signalUpdate()
+	return true
+}
+
+// resetForProbe 是 SetProbe 用的重設：除了 ResetStats 的內容，也讓在途結果失效
+func (d *Device) resetForProbe() {
+	d.mu.Lock()
+	d.probeEpoch++
+	d.resetLocked()
 	d.mu.Unlock()
 	signalUpdate()
 }
@@ -79,14 +129,19 @@ func (d *Device) RecordFragNeeded(isNative bool) {
 // 這是刻意的取捨：不必讓兩條 ping 路徑知道重設這件事。
 func (d *Device) ResetStats() {
 	d.mu.Lock()
+	d.resetLocked()
+	d.mu.Unlock()
+	signalUpdate()
+}
+
+// resetLocked 是 ResetStats 的本體，呼叫端須持有 mu 的寫鎖
+func (d *Device) resetLocked() {
 	d.Loss, d.Snt, d.LossRate = 0, 0, 0
 	d.LastRTT, d.LastOK, d.FragNeeded = 0, false, false
 	d.Window, d.WindowSum, d.AvgRTT = nil, 0, 0
 	d.JitWindow, d.JitSum, d.Jitter = nil, 0, 0
 	d.prevRTT, d.prevOK = 0, false
 	d.History, d.HistIdx, d.HistCount = [HistSize]Heartbeat{}, 0, 0
-	d.mu.Unlock()
-	signalUpdate()
 }
 
 // UpdateStats 是 native 與 fallback 兩條 ping 路徑唯一的結果寫入點，
@@ -96,8 +151,13 @@ func (d *Device) ResetStats() {
 // 中間有丟包時不跨越配對。
 func (d *Device) UpdateStats(rtt float64, success bool, isNative bool) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	d.updateLocked(rtt, success, isNative)
+	d.mu.Unlock()
+	signalUpdate()
+}
 
+// updateLocked 是 UpdateStats 的本體，呼叫端須持有 mu 的寫鎖並在解鎖後 signalUpdate
+func (d *Device) updateLocked(rtt float64, success bool, isNative bool) {
 	d.Native = isNative
 	d.Loading = false
 	d.FragNeeded = false
@@ -137,8 +197,6 @@ func (d *Device) UpdateStats(rtt float64, success bool, isNative bool) {
 	if d.HistCount < HistSize {
 		d.HistCount++
 	}
-
-	signalUpdate()
 }
 
 // Snapshot 是 Device 在某一刻的唯讀複本，供畫面渲染使用

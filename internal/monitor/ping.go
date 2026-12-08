@@ -3,6 +3,7 @@ package monitor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"math"
 	"math/rand"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	probing "github.com/prometheus-community/pro-bing"
@@ -73,7 +75,7 @@ func nextBackoff(cur time.Duration) time.Duration {
 	return min(cur*2, dnsRetryMax)
 }
 
-func runDevice(ctx context.Context, d *Device, interval time.Duration, jitter float64) {
+func runDevice(ctx context.Context, d *Device, interval time.Duration, jitter float64, probe *probeState) {
 	d.mu.RLock()
 	name, ip, host := d.Name, d.IP, d.Host
 	d.mu.RUnlock()
@@ -111,17 +113,49 @@ func runDevice(ctx context.Context, d *Device, interval time.Duration, jitter fl
 	d.mu.Unlock()
 	signalUpdate()
 
-	deviceWorker(ctx, d, ip, interval, jitter)
+	deviceWorker(ctx, d, ip, interval, jitter, probe)
 }
 
-func deviceWorker(ctx context.Context, d *Device, ip string, interval time.Duration, jitter float64) {
+// deviceWorker 先試 native，不可用時改走系統 ping。探測設定（SetProbe）變更時，
+// 兩條路徑都會結束目前的 session，回到這裡以新設定重新開始；fallback 也會先重試 native，
+// 因為新設定可能讓 native 又能使用（例如 macOS 關掉 DF）。
+func deviceWorker(ctx context.Context, d *Device, ip string, interval time.Duration, jitter float64, probe *probeState) {
 	if !sleepCtx(ctx, randOffset(interval)) {
 		return
 	}
-	if runNative(ctx, d, ip, interval) {
-		return
+	for {
+		switch runNative(ctx, d, ip, interval, probe) {
+		case nativeCanceled:
+			return
+		case nativeChanged:
+			continue
+		case nativeUnavailable:
+		}
+		if !fallbackWorker(ctx, d, ip, interval, jitter, probe) {
+			return
+		}
 	}
-	fallbackWorker(ctx, d, ip, interval, jitter)
+}
+
+// changedNow 判斷設定變更的 channel 是否已關閉（nil 表示永不變更）
+func changedNow(changed <-chan struct{}) bool {
+	select {
+	case <-changed:
+		return true
+	default:
+		return false
+	}
+}
+
+// isIPv4 判斷 ip 是否為 IPv4 位址（含 IPv4-mapped IPv6）
+func isIPv4(ip string) bool {
+	return net.ParseIP(ip).To4() != nil
+}
+
+// effectiveDF 回傳實際要設定的 DF：只對 IPv4 有意義。IPv6 的路由器本來就不分段，
+// 且 macOS 的 -D、Windows 的 -f 都只支援 IPv4，所以 IPv6 一律忽略 DF。
+func effectiveDF(ip string, o ProbeOptions) bool {
+	return o.DF && isIPv4(ip)
 }
 
 // ---------------------------------------------------------
@@ -135,25 +169,52 @@ type echoSession interface {
 	Stop()
 }
 
+// echoHandlers 是 session 回報事件的 callback；同一個序號先 onSend，
+// 之後至多一次 onRecv 或 onFragNeeded（逾時未回報即為丟包）
 type echoHandlers struct {
-	onSend func(seq int)
-	onRecv func(seq int, rtt time.Duration)
+	onSend       func(seq int)
+	onRecv       func(seq int, rtt time.Duration)
+	onFragNeeded func(seq int) // 設了 DF 而封包需要分段（本機 MTU 或路由器回報）
 }
 
 // newEchoSession 可於測試替換
 var newEchoSession = newProBingSession
 
-func newProBingSession(ip string, interval time.Duration, h echoHandlers) (echoSession, error) {
+// proBingDF 表示 pro-bing 能否設定 DF：v0.9.1 只在 Linux 實作，其他系統的 Run 會回傳
+// ErrDFNotSupported。可於測試替換。
+var proBingDF = runtime.GOOS == "linux"
+
+// errDFUnsupported 表示 native 路徑無法設定 DF；worker 會改用支援 DF 的系統 ping，
+// 而不是默默送出可被分段的封包
+var errDFUnsupported = errors.New("此平台的 native 路徑無法設定 DF，改用系統 ping")
+
+func newProBingSession(ip string, interval time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
+	df := effectiveDF(ip, opts)
+	if df && !proBingDF {
+		return nil, errDFUnsupported
+	}
 	p, err := probing.NewPinger(ip)
 	if err != nil {
 		return nil, err
 	}
 	p.Count = -1
 	p.Interval = interval
+	p.Size = opts.Size
+	p.SetDoNotFragment(df)
 	p.RecordRtts = false // 無窮發送時避免 RTT 陣列無限增長
 	p.SetPrivileged(runtime.GOOS == "windows")
+	p.SetLogger(probing.NoopLogger{}) // 預設 logger 寫 stderr，會弄亂 TUI 畫面
 	p.OnSend = func(pkt *probing.Packet) { h.onSend(pkt.Seq) }
 	p.OnRecv = func(pkt *probing.Packet) { h.onRecv(pkt.Seq, pkt.Rtt) }
+	// 送出失敗也算一次探測：先記為已送出，之後由逾時結算為丟包；
+	// 設了 DF 而核心回報 EMSGSIZE（封包大於本機或已知的路徑 MTU）則立即結算為需要分段。
+	// 第一個封包就失敗時 pro-bing 的 Run 會直接結束，worker 改走系統 ping（同樣支援 DF）。
+	p.OnSendError = func(pkt *probing.Packet, err error) {
+		h.onSend(pkt.Seq)
+		if df && errors.Is(err, syscall.EMSGSIZE) {
+			h.onFragNeeded(pkt.Seq)
+		}
+	}
 	return p, nil
 }
 
@@ -172,7 +233,7 @@ func (t *probeTracker) sent(seq int, at time.Time) {
 	t.pending[seq] = at
 }
 
-// recv 回傳該序號是否仍在途中（true 表示應記為成功）
+// recv 回傳該序號是否仍在途中（true 表示應結算，成功或需要分段皆同）
 func (t *probeTracker) recv(seq int) bool {
 	if _, ok := t.pending[seq]; !ok {
 		return false
@@ -193,32 +254,71 @@ func (t *probeTracker) expire(now time.Time, timeout time.Duration) int {
 	return n
 }
 
+type eventKind int
+
+const (
+	evSend eventKind = iota
+	evRecv
+	evFrag
+)
+
 type probeEvent struct {
 	seq  int
-	recv bool
+	kind eventKind
 	rtt  float64
 }
 
-// runNative 回傳 true 表示因 ctx 取消而正常結束；false 表示 native 無法使用，應改用 fallback
-func runNative(ctx context.Context, d *Device, ip string, interval time.Duration) bool {
-	// 送出與回覆走同一個 channel，保證 sent 一定先於對應的 recv 被處理
-	events := make(chan probeEvent, 100)
-	sess, err := newEchoSession(ip, interval, echoHandlers{
-		onSend: func(seq int) { events <- probeEvent{seq: seq} },
-		onRecv: func(seq int, rtt time.Duration) {
-			events <- probeEvent{seq: seq, recv: true, rtt: float64(rtt) / float64(time.Millisecond)}
-		},
-	})
-	if err != nil {
-		return false
+// nativeExit 是 runNative 結束的原因
+type nativeExit int
+
+const (
+	nativeCanceled    nativeExit = iota // ctx 取消
+	nativeChanged                       // 探測設定變更，應以新設定重新開始
+	nativeUnavailable                   // native 無法使用，應改用 fallback
+)
+
+// runNative 以目前的探測設定跑一個 session，直到 ctx 取消、設定變更或 session 無法使用。
+// 設定變更時停止 session 並丟棄所有在途探測：SetProbe 已重設統計並遞增 epoch，
+// 舊 session 晚到的事件不會被結算（即使 select 先處理到它，record 也會因 epoch 不符而丟棄）。
+func runNative(ctx context.Context, d *Device, ip string, interval time.Duration, probe *probeState) nativeExit {
+	opts, changed := probe.get()
+	epoch := d.epoch()
+	// SetProbe 先關閉 changed 才遞增 epoch：若 epoch 已是新的，changed 必定已關閉，
+	// 此時 opts 可能是舊的，直接重來，確保 session 的設定與 epoch 一致
+	if changedNow(changed) {
+		return nativeChanged
 	}
 
-	// Run 結束（不論 error 為何）只代表 session 停了；是取消造成或 native 不可用，由 ctx 判斷
+	// 送出與回覆走同一個 channel，保證 sent 一定先於對應的 recv 被處理
+	events := make(chan probeEvent, 100)
+	sess, err := newEchoSession(ip, interval, opts, echoHandlers{
+		onSend: func(seq int) { events <- probeEvent{seq: seq, kind: evSend} },
+		onRecv: func(seq int, rtt time.Duration) {
+			events <- probeEvent{seq: seq, kind: evRecv, rtt: float64(rtt) / float64(time.Millisecond)}
+		},
+		onFragNeeded: func(seq int) { events <- probeEvent{seq: seq, kind: evFrag} },
+	})
+	if err != nil {
+		return nativeUnavailable
+	}
+
+	// Run 結束（不論 error 為何）只代表 session 停了；是我們停的或 native 不可用，由呼叫端判斷
 	runDone := make(chan struct{})
 	go func() {
 		_ = sess.Run()
 		close(runDone)
 	}()
+	// stop 停止 session，並持續排空 events，避免 Run 卡在 handler 上
+	stop := func() {
+		sess.Stop()
+		for {
+			select {
+			case <-runDone:
+				return
+			case <-events:
+			}
+		}
+	}
 
 	tracker := newProbeTracker()
 	timeout := probeTimeout(interval)
@@ -228,29 +328,34 @@ func runNative(ctx context.Context, d *Device, ip string, interval time.Duration
 	for {
 		select {
 		case <-ctx.Done():
-			sess.Stop()
-			for { // 持續排空 events，避免 Run 卡在 handler 上
-				select {
-				case <-runDone:
-					return true
-				case <-events:
-				}
-			}
+			stop()
+			return nativeCanceled
+
+		case <-changed:
+			stop()
+			return nativeChanged
 
 		case <-runDone:
 			// 無窮模式下 Run 自行結束即代表 native 無法使用
-			return false
+			return nativeUnavailable
 
 		case ev := <-events:
-			if !ev.recv {
+			switch ev.kind {
+			case evSend:
 				tracker.sent(ev.seq, time.Now())
-			} else if tracker.recv(ev.seq) {
-				d.UpdateStats(ev.rtt, true, true)
+			case evRecv:
+				if tracker.recv(ev.seq) {
+					d.record(epoch, resultOK, ev.rtt, true)
+				}
+			case evFrag:
+				if tracker.recv(ev.seq) {
+					d.record(epoch, resultFragNeeded, 0, true)
+				}
 			}
 
 		case now := <-ticker.C:
 			for n := tracker.expire(now, timeout); n > 0; n-- {
-				d.UpdateStats(0, false, true)
+				d.record(epoch, resultLoss, 0, true)
 			}
 		}
 	}
@@ -260,41 +365,69 @@ func runNative(ctx context.Context, d *Device, ip string, interval time.Duration
 // Fallback：無 ICMP 權限時改呼叫系統 ping，保留自訂 jitter
 // ---------------------------------------------------------
 
-func pingArgs(goos, ip string, timeout time.Duration) []string {
+// pingArgs 組出系統 ping 的參數。大小一律明確指定（Windows 預設是 32，與 DefaultSize 不同）；
+// DF 只對 IPv4 設定（見 effectiveDF）。
+//   - Windows：-l 大小、-f 不可分段
+//   - macOS：-s 大小、-D 不可分段
+//   - Linux：-s 大小、-M do 不可分段（iputils；busybox 的 ping 沒有 -M，設了 DF 時會直接失敗，
+//     結果記為丟包）
+func pingArgs(goos, ip string, timeout time.Duration, opts ProbeOptions) []string {
 	ms := strconv.FormatInt(timeout.Milliseconds(), 10)
+	sec := strconv.FormatFloat(math.Ceil(timeout.Seconds()), 'f', 0, 64)
+	size := strconv.Itoa(opts.Size)
+	df := effectiveDF(ip, opts)
+	var args []string
 	switch goos {
 	case "windows":
-		return []string{"-n", "1", "-w", ms, ip}
+		args = []string{"-n", "1", "-w", ms, "-l", size}
+		if df {
+			args = append(args, "-f")
+		}
 	case "darwin":
 		// macOS 的 -W 單位為毫秒，但只限制等待回覆、不縮短結束前的等待（實測約 2 秒）；
 		// 另以 -t（秒）限制整體時間
-		sec := strconv.FormatFloat(math.Ceil(timeout.Seconds()), 'f', 0, 64)
-		return []string{"-c", "1", "-W", ms, "-t", sec, ip}
+		args = []string{"-c", "1", "-W", ms, "-t", sec, "-s", size}
+		if df {
+			args = append(args, "-D")
+		}
 	default:
-		sec := strconv.FormatFloat(math.Ceil(timeout.Seconds()), 'f', 0, 64)
-		return []string{"-c", "1", "-W", sec, ip}
+		args = []string{"-c", "1", "-W", sec, "-s", size}
+		if df {
+			args = append(args, "-M", "do")
+		}
 	}
+	return append(args, ip)
 }
 
-// runPing 執行一次系統 ping 並回傳 stdout；可於測試替換
+// runPing 執行一次系統 ping 並回傳輸出；可於測試替換
 var runPing = systemPing
 
 // systemPing 是 runPing 的實際實作。輸出為系統語系的編碼（Windows 是主控台字碼頁，
-// 例如 CP950、CP936），原樣交給 parseRTT，不做解碼。
-func systemPing(ctx context.Context, ip string, timeout time.Duration) string {
+// 例如 CP950、CP936），原樣交給 parsePing，不做解碼。stderr 也一併收集，
+// 因為 macOS／Linux 的「Message too long」等本機錯誤印在 stderr。
+func systemPing(ctx context.Context, ip string, timeout time.Duration, opts ProbeOptions) string {
 	cctx, cancel := context.WithTimeout(ctx, timeout+500*time.Millisecond)
 	defer cancel()
-	// #nosec G204 -- ip 已通過 net.ParseIP 驗證
-	cmd := exec.CommandContext(cctx, "ping", pingArgs(runtime.GOOS, ip, timeout)...)
+	// #nosec G204 -- ip 已通過 net.ParseIP 驗證，其餘參數由程式產生
+	cmd := exec.CommandContext(cctx, "ping", pingArgs(runtime.GOOS, ip, timeout, opts)...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
+	cmd.Stderr = &out
 	_ = cmd.Run()
 	return out.String()
 }
 
-func fallbackWorker(ctx context.Context, d *Device, ip string, interval time.Duration, jitter float64) {
+// fallbackWorker 以系統 ping 逐次探測。回傳 true 表示探測設定已變更（呼叫端應以新設定重新開始），
+// false 表示 ctx 已取消。設定變更時，在途的系統 ping 會被取消，其結果不計入。
+func fallbackWorker(ctx context.Context, d *Device, ip string, interval time.Duration, jitter float64, probe *probeState) bool {
 	timeout := probeTimeout(interval)
 	valid := net.ParseIP(ip) != nil
+	opts, changed := probe.get()
+	epoch := d.epoch()
+	if changedNow(changed) { // 理由同 runNative：確保 opts 與 epoch 一致
+		return true
+	}
+	df := effectiveDF(ip, opts)
 
 	for {
 		start := time.Now()
@@ -305,22 +438,73 @@ func fallbackWorker(ctx context.Context, d *Device, ip string, interval time.Dur
 		signalUpdate()
 
 		if valid {
-			rtt, ok := parseRTT(runPing(ctx, ip, timeout))
+			out := pingUntilChanged(ctx, ip, timeout, opts, changed)
 			if ctx.Err() != nil {
-				return
+				return false
 			}
-			d.UpdateStats(rtt, ok, false)
+			if changedNow(changed) {
+				return true
+			}
+			res, rtt := parsePing(out, df)
+			d.record(epoch, res, rtt, false)
 		} else {
-			d.UpdateStats(0, false, false)
+			d.record(epoch, resultLoss, 0, false)
 		}
 
 		baseWait := max(float64(interval-time.Since(start)), 0)
 		// #nosec G404 -- 只用於錯開時間，不涉及安全
 		wait := time.Duration(baseWait * (1 + (rand.Float64()*2-1)*jitter))
-		if !sleepCtx(ctx, wait) {
-			return
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return false
+		case <-changed:
+			t.Stop()
+			return true
+		case <-t.C:
 		}
 	}
+}
+
+// pingUntilChanged 執行一次 runPing；設定在途中變更時取消它
+func pingUntilChanged(ctx context.Context, ip string, timeout time.Duration, opts ProbeOptions, changed <-chan struct{}) string {
+	pctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if changed != nil {
+		go func() {
+			select {
+			case <-changed:
+				cancel()
+			case <-pctx.Done():
+			}
+		}()
+	}
+	return runPing(pctx, ip, timeout, opts)
+}
+
+// fragPattern 比對系統 ping 的「需要分段但設了 DF」訊息（只用 ASCII，理由同 rttPattern）：
+//   - Linux iputils：「Frag needed and DF set (mtu = 1400)」（路由器回報）、
+//     「ping: local error: message too long, mtu=1500」（超過本機已知的 MTU）
+//   - macOS：「ping: sendto: Message too long」、「frag needed and DF set」
+//   - Windows 英文：「Packet needs to be fragmented but DF set.」
+//
+// Windows 其他語系的訊息不是 ASCII，以字碼頁輸出時比對不到，只會記為丟包；
+// 不過 Windows 的 IPv4 一般走 IcmpSendEcho（native），由 IP_PACKET_TOO_BIG 判斷，不經這裡。
+var fragPattern = regexp.MustCompile(`(?i)frag(mentation)? needed|message too long|needs to be fragmented|\bmtu\s*=`)
+
+// parsePing 把系統 ping 的輸出分成成功（含 RTT）、需要分段、丟包三種。
+// 有 RTT 一律算成功（行為與 parseRTT 相同）；沒有 RTT 時，只有設了 DF 才把分段訊息
+// 視為需要分段——未設 DF 時的「Message too long」是封包超過系統上限（例如 macOS 一般權限
+// 約 8 KB），不是路徑 MTU 的問題，記為丟包。
+func parsePing(out string, df bool) (probeResult, float64) {
+	if rtt, ok := parseRTT(out); ok {
+		return resultOK, rtt
+	}
+	if df && fragPattern.MatchString(out) {
+		return resultFragNeeded, 0
+	}
+	return resultLoss, 0
 }
 
 // rttPattern 比對系統 ping 輸出中的「=N ms」或「<N ms」，第 1 組是 =／< 之後的空白，第 2 組是數值。

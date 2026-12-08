@@ -179,3 +179,52 @@ func TestParseRTTUnixFullOutput(t *testing.T) {
 		}
 	}
 }
+
+// parsePing 區分成功／丟包／需要分段；有 RTT 時行為與 parseRTT 相同，
+// 分段訊息只在設了 DF 時才算需要分段
+func TestParsePing(t *testing.T) {
+	cases := []struct {
+		name, out string
+		df        bool
+		res       probeResult
+		rtt       float64
+	}{
+		{"linux reply", "64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time=0.045 ms", true, resultOK, 0.045},
+		{"win reply", "Reply from 8.8.8.8: bytes=1472 time=15ms TTL=117", false, resultOK, 15},
+		{"timeout", "Request timed out.", true, resultLoss, 0},
+		{"empty", "", true, resultLoss, 0},
+
+		{"linux router", "From 10.0.0.1 icmp_seq=1 Frag needed and DF set (mtu = 1400)", true, resultFragNeeded, 0},
+		{"linux local", "ping: local error: message too long, mtu=1500", true, resultFragNeeded, 0},
+		{"linux local old", "ping: local error: Message too long, mtu=1500", true, resultFragNeeded, 0},
+		{"macos local", "ping: sendto: Message too long\nPING 127.0.0.1 (127.0.0.1): 9000 data bytes\n\n--- 127.0.0.1 ping statistics ---\n1 packets transmitted, 0 packets received, 100.0% packet loss\n", true, resultFragNeeded, 0},
+		{"macos router", "36 bytes from 10.0.0.1: frag needed and DF set (MTU 1400)", true, resultFragNeeded, 0},
+		{"win english", "\r\nPinging 8.8.8.8 with 1473 bytes of data:\r\nPacket needs to be fragmented but DF set.\r\n\r\nPing statistics for 8.8.8.8:\r\n    Packets: Sent = 1, Received = 0, Lost = 1 (100% loss),\r\n", true, resultFragNeeded, 0},
+		{"fragmentation needed", "ICMP fragmentation needed", true, resultFragNeeded, 0},
+
+		// 沒設 DF：同樣的訊息只是封包超過系統上限，記為丟包
+		{"macos too big no df", "ping: sendto: Message too long", false, resultLoss, 0},
+		{"linux no df", "ping: local error: message too long, mtu=1500", false, resultLoss, 0},
+
+		// 有回覆一律成功，即使同一份輸出也有分段訊息（例如第一包失敗、之後成功）
+		{"reply wins", "ping: sendto: Message too long\n64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time=0.1 ms", true, resultOK, 0.1},
+		// 不可把 TTL 或一般文字誤認為 mtu=
+		{"no false mtu", "Reply from 10.0.0.1: Destination net unreachable. smtu x", true, resultLoss, 0},
+
+		// 字碼頁原始位元組包住 ASCII 訊息：以 cp950 的「錯誤」（\xbf\xf9\xbb\x7e）前後夾住
+		{"cp950 around marker", "\xbf\xf9\xbb\x7e: Packet needs to be fragmented but DF set. \xbf\xf9\xbb\x7e", true, resultFragNeeded, 0},
+		{"gbk around mtu", "\xb4\xed\xce\xf3 mtu=1400 \xb4\xed\xce\xf3", true, resultFragNeeded, 0},
+		// 本地化的 Windows 訊息（非 ASCII）比對不到，只能記為丟包（已知限制）。
+		// 封包需要分段，但已設定 DF。（cp950）
+		{"cp950 localized", "\xab\xca\xa5]\xbb\xdd\xadn\xa4\xc0\xacq\xa1A\xa6\xfd\xa4w\xb3]\xa9w DF\xa1C", true, resultLoss, 0}, //nolint:misspell // CP950 位元組跳脫，不是英文
+	}
+	for _, c := range cases {
+		res, rtt := parsePing(c.out, c.df)
+		if res != c.res || rtt != c.rtt {
+			t.Errorf("%s: parsePing(%q, %v) = %v, %v; want %v, %v", c.name, c.out, c.df, res, rtt, c.res, c.rtt)
+		}
+		if r, ok := parseRTT(c.out); ok != (c.res == resultOK) || (ok && r != c.rtt) {
+			t.Errorf("%s: parseRTT disagrees: %v, %v", c.name, r, ok)
+		}
+	}
+}

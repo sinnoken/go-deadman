@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -50,19 +51,66 @@ func qpcSince(start int64) time.Duration {
 }
 
 const (
-	icmpPayloadSize = 32
-	// ICMP_ECHO_REPLY（64 位元下 40 bytes）+ payload + 8 bytes ICMP 錯誤訊息空間，取寬鬆的上限
-	icmpReplySize = 64 + icmpPayloadSize + 8
-	ipSuccess     = 0 // ICMP_ECHO_REPLY.Status 的 IP_SUCCESS
+	ipSuccess       = 0     // ICMP_ECHO_REPLY.Status 的 IP_SUCCESS
+	ipPacketTooBig  = 11009 // IP_PACKET_TOO_BIG：設了 DF 而封包需要分段
+	ipFlagDF        = 0x2   // IP_OPTION_INFORMATION.Flags 的 IP_FLAG_DF
+	icmpDefaultTTL  = 128   // Windows 預設 TTL；傳入 RequestOptions 時必須自行指定
+	icmpReplyHeader = 64    // ICMP_ECHO_REPLY 在 64 位元下 40 bytes（32 位元 28），取寬鬆的上限
+	// 回覆 buffer 除了 ICMP_ECHO_REPLY 與 payload，還需要 8 bytes 放 ICMP 錯誤訊息，
+	// 以及 IO_STATUS_BLOCK 的空間（文件要求），一併保留
+	icmpReplyHeadroom = 8 + 32
 )
 
-func newWindowsSession(ip string, interval time.Duration, h echoHandlers) (echoSession, error) {
+// icmpReplySize 回傳 payload 為 size bytes 時需要的回覆 buffer 大小
+func icmpReplySize(size int) int {
+	return icmpReplyHeader + size + icmpReplyHeadroom
+}
+
+// ipOptionInformation 對應 Win32 的 IP_OPTION_INFORMATION（64 位元下 16 bytes，
+// Go 的欄位對齊與 C 相同）
+type ipOptionInformation struct {
+	TTL         uint8
+	Tos         uint8
+	Flags       uint8
+	OptionsSize uint8
+	OptionsData *byte
+}
+
+// echoOptions 依設定產生 RequestOptions；沒設 DF 時回傳 nil，沿用系統預設
+func echoOptions(df bool) *ipOptionInformation {
+	if !df {
+		return nil
+	}
+	return &ipOptionInformation{TTL: icmpDefaultTTL, Flags: ipFlagDF}
+}
+
+// echoStatus 依 IcmpSendEcho 的回傳值、回覆 buffer 與 GetLastError 判斷結果。
+// 封包過大時，有的情況是回傳 1 筆 Status 為 IP_PACKET_TOO_BIG 的回覆（路由器回報），
+// 有的情況是回傳 0 並以 GetLastError 回報同一個代碼（本機 MTU），兩者都算需要分段。
+func echoStatus(n uintptr, reply []byte, callErr error) probeResult {
+	if n > 0 {
+		switch binary.LittleEndian.Uint32(reply[4:8]) {
+		case ipSuccess:
+			return resultOK
+		case ipPacketTooBig:
+			return resultFragNeeded
+		}
+		return resultLoss
+	}
+	var errno syscall.Errno
+	if errors.As(callErr, &errno) && errno == ipPacketTooBig {
+		return resultFragNeeded
+	}
+	return resultLoss
+}
+
+func newWindowsSession(ip string, interval time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
 	v4 := net.ParseIP(ip).To4()
 	if v4 == nil {
-		return newProBingSession(ip, interval, h)
+		return newProBingSession(ip, interval, opts, h)
 	}
 	if err := procIcmpSendEcho.Find(); err != nil {
-		return newProBingSession(ip, interval, h)
+		return newProBingSession(ip, interval, opts, h)
 	}
 	handle, _, callErr := procIcmpCreateFile.Call()
 	if windows.Handle(handle) == windows.InvalidHandle {
@@ -73,6 +121,8 @@ func newWindowsSession(ip string, interval time.Duration, h echoHandlers) (echoS
 		dst:      binary.LittleEndian.Uint32(v4), // IPAddr 為網路位元組順序，記憶體排列即 a.b.c.d
 		interval: interval,
 		timeout:  probeTimeout(interval),
+		size:     opts.Size,
+		df:       opts.DF,
 		h:        h,
 		stop:     make(chan struct{}),
 	}, nil
@@ -85,6 +135,8 @@ type icmpSession struct {
 	dst      uint32
 	interval time.Duration
 	timeout  time.Duration
+	size     int  // payload 位元組數
+	df       bool // 不可分段
 	h        echoHandlers
 	stop     chan struct{}
 	once     sync.Once
@@ -100,8 +152,9 @@ func (s *icmpSession) Stop() {
 // Stop 時若仍有呼叫在途，Run 直接返回，由該 goroutine 在呼叫結束後關閉 handle，
 // 結果也直接丟棄（不再呼叫 handler）。同一時間最多只有一個在途呼叫，逾時語意不變。
 func (s *icmpSession) Run() error {
-	payload := make([]byte, icmpPayloadSize)
-	reply := make([]byte, icmpReplySize)
+	payload := make([]byte, s.size)
+	reply := make([]byte, icmpReplySize(s.size))
+	reqOpts := echoOptions(s.df)
 	timeoutMs := uintptr(min(s.timeout.Milliseconds(), 60_000)) // #nosec G115 -- 已限制在 60 秒內
 
 	for seq := 0; ; seq = (seq + 1) & 0xffff {
@@ -115,11 +168,11 @@ func (s *icmpSession) Run() error {
 		start := time.Now()
 		s.h.onSend(seq)
 		done := make(chan struct{})
-		var ok bool
+		var res probeResult
 		var rtt time.Duration
 		go func() {
 			defer close(done)
-			ok, rtt = s.echo(payload, reply, timeoutMs)
+			res, rtt = s.echo(payload, reply, reqOpts, timeoutMs)
 		}()
 		select {
 		case <-s.stop:
@@ -130,8 +183,12 @@ func (s *icmpSession) Run() error {
 			return nil
 		case <-done:
 		}
-		if ok {
+		switch res {
+		case resultOK:
 			s.h.onRecv(seq, rtt)
+		case resultFragNeeded:
+			s.h.onFragNeeded(seq)
+		case resultLoss: // 不回報，由 probeTracker 逾時結算
 		}
 
 		if wait := s.interval - time.Since(start); wait > 0 && !s.sleep(wait) {
@@ -141,22 +198,23 @@ func (s *icmpSession) Run() error {
 	}
 }
 
-// echo 同步送出一次 echo request，回傳是否成功與以 QPC 實測的 RTT
-func (s *icmpSession) echo(payload, reply []byte, timeoutMs uintptr) (bool, time.Duration) {
+// echo 同步送出一次 echo request，回傳結果與以 QPC 實測的 RTT。
+// reqOpts 為 nil 時不傳 RequestOptions（系統預設，可分段）。
+func (s *icmpSession) echo(payload, reply []byte, reqOpts *ipOptionInformation, timeoutMs uintptr) (probeResult, time.Duration) {
 	qpcStart := qpcNow()
-	n, _, _ := procIcmpSendEcho.Call(
+	n, _, callErr := procIcmpSendEcho.Call(
 		s.handle,
 		uintptr(s.dst),
 		uintptr(unsafe.Pointer(&payload[0])), // #nosec G103 -- 固定大小 buffer，呼叫期間存活
 		uintptr(len(payload)),
-		0,                                  // RequestOptions
+		uintptr(unsafe.Pointer(reqOpts)),   // #nosec G103 -- RequestOptions，nil 表示預設；呼叫期間存活
 		uintptr(unsafe.Pointer(&reply[0])), // #nosec G103 -- 固定大小 buffer，呼叫期間存活
 		uintptr(len(reply)),
 		timeoutMs,
 	)
 	// 以 QPC 實測 RTT：API 的 RoundTripTime 只有毫秒精度，區網會全變成 0 或 1
 	rtt := qpcSince(qpcStart)
-	return n > 0 && binary.LittleEndian.Uint32(reply[4:8]) == ipSuccess, rtt
+	return echoStatus(n, reply, callErr), rtt
 }
 
 func (s *icmpSession) closeHandle() {
