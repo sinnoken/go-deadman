@@ -9,8 +9,23 @@ import (
 
 // ProbeOptions 是所有探測路徑（pro-bing、Windows IcmpSendEcho、系統 ping）共用的封包設定
 type ProbeOptions struct {
-	Size int  // ICMP payload 位元組數
-	DF   bool // 不可分段（Don't Fragment）；只影響 IPv4，IPv6 路徑上本來就不分段
+	Size    int           // ICMP payload 位元組數
+	DF      bool          // 不可分段（Don't Fragment）；只影響 IPv4，IPv6 路徑上本來就不分段
+	Timeout time.Duration // 判定丟包的逾時；0 表示依間隔自動計算（見 timeoutFor）
+}
+
+const (
+	minTimeout = 100 * time.Millisecond
+	maxTimeout = 60 * time.Second // Windows IcmpSendEcho 的逾時上限也是 60 秒
+)
+
+// timeoutFor 回傳單次探測的逾時：明確設定 Timeout 時固定用它，與間隔無關；
+// 否則為 clamp(interval, 1s, 5s)，長間隔（60s、300s）不必等滿一個間隔才判定丟包
+func (o ProbeOptions) timeoutFor(interval time.Duration) time.Duration {
+	if o.Timeout > 0 {
+		return o.Timeout
+	}
+	return probeTimeout(interval)
 }
 
 const (
@@ -30,6 +45,9 @@ func (o ProbeOptions) Validate() error {
 	if o.Size < MinSize || o.Size > MaxSize {
 		return fmt.Errorf("size %d 必須介於 %d 與 %d 之間", o.Size, MinSize, MaxSize)
 	}
+	if o.Timeout != 0 && (o.Timeout < minTimeout || o.Timeout > maxTimeout) {
+		return fmt.Errorf("timeout %s 必須介於 %s 與 %s 之間", o.Timeout, minTimeout, maxTimeout)
+	}
 	return nil
 }
 
@@ -45,8 +63,8 @@ type probeState struct {
 
 // IntervalSteps 是畫面上 i／I 循環的探測間隔
 var IntervalSteps = []time.Duration{
-	200 * time.Millisecond, 500 * time.Millisecond, time.Second,
-	2 * time.Second, 5 * time.Second, 10 * time.Second,
+	500 * time.Millisecond, time.Second, 2 * time.Second,
+	5 * time.Second, time.Minute, 5 * time.Minute,
 }
 
 // currentInterval 回傳目前的探測間隔；p 為 nil 時回傳 fallback

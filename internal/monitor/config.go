@@ -34,6 +34,7 @@ type Config struct {
 	Interval    string    `yaml:"interval"`
 	Jitter      float64   `yaml:"jitter"`
 	Palette     string    `yaml:"palette"` // 延遲配色：relative（預設）、classic、colorblind
+	Timeout     string    `yaml:"timeout"` // 判定丟包的逾時；空白表示 clamp(interval, 1s, 5s)
 	Size        int       `yaml:"size"`    // ICMP payload 位元組數；0 表示 DefaultSize
 	DF          bool      `yaml:"df"`      // 不可分段
 	Devices     []*Device `yaml:"devices"`
@@ -80,6 +81,13 @@ func LoadConfig(data []byte) (Config, error) {
 		cfg.Size = DefaultSize
 	}
 	opts := ProbeOptions{Size: cfg.Size, DF: cfg.DF}
+	if cfg.Timeout != "" {
+		to, err := time.ParseDuration(cfg.Timeout)
+		if err != nil {
+			return cfg, fmt.Errorf("timeout %q 格式錯誤: %w", cfg.Timeout, err)
+		}
+		opts.Timeout = to
+	}
 	if err := opts.Validate(); err != nil {
 		return cfg, err
 	}

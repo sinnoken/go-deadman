@@ -120,7 +120,7 @@ func newWindowsSession(ip string, interval time.Duration, opts ProbeOptions, h e
 		handle:   handle,
 		dst:      binary.LittleEndian.Uint32(v4), // IPAddr 為網路位元組順序，記憶體排列即 a.b.c.d
 		interval: interval,
-		timeout:  probeTimeout(interval),
+		timeout:  opts.timeoutFor(interval),
 		size:     opts.Size,
 		df:       opts.DF,
 		h:        h,

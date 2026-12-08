@@ -257,8 +257,8 @@ func TestFallbackPicksUpNewInterval(t *testing.T) {
 		t0 := time.Now()
 		goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "192.0.2.1", time.Hour, 0, cfg.probe) })
 		advance(time.Second)
-		if got := calls(); len(got) != 1 || got[0].timeout != 10*time.Second {
-			t.Fatalf("before change: %+v, want one ping with a 10s timeout", got)
+		if got := calls(); len(got) != 1 || got[0].timeout != 5*time.Second { // clamp(10s, 1s, 5s)
+			t.Fatalf("before change: %+v, want one ping with a 5s timeout", got)
 		}
 
 		if err := cfg.SetInterval(200 * time.Millisecond); err != nil {

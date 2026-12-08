@@ -18,9 +18,9 @@ import (
 	probing "github.com/prometheus-community/pro-bing"
 )
 
-// probeTimeout 是 native 與 fallback 共用的單次探測逾時
+// probeTimeout 是未明確設定 timeout 時的單次探測逾時：clamp(interval, 1s, 5s)，native 與 fallback 共用
 func probeTimeout(interval time.Duration) time.Duration {
-	return max(interval, time.Second)
+	return min(max(interval, time.Second), 5*time.Second)
 }
 
 // sleepCtx 等待 d；ctx 先被取消時回傳 false
@@ -356,8 +356,8 @@ func runNative(ctx context.Context, d *Device, ip string, interval time.Duration
 		}
 	}
 
-	timeout := probeTimeout(interval)
-	ticker := time.NewTicker(interval / 2)
+	timeout := opts.timeoutFor(interval)
+	ticker := time.NewTicker(min(interval, timeout) / 2)
 	defer ticker.Stop()
 
 	for {
@@ -459,7 +459,7 @@ func fallbackWorker(ctx context.Context, d *Device, ip string, interval time.Dur
 	for {
 		// opts 只會隨 gen 一起變更，每一輪只需要取新的間隔。gen 若在這之後變更，
 		// pingUntilChanged 會取消這次 ping，下面的檢查再回傳 true
-		timeout := probeTimeout(probe.currentInterval(interval))
+		timeout := opts.timeoutFor(probe.currentInterval(interval))
 		start := time.Now()
 
 		d.mu.Lock()

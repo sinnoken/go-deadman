@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -76,8 +77,38 @@ func TestProbeTrackerSeqWrap(t *testing.T) {
 }
 
 func TestProbeTimeout(t *testing.T) {
-	if probeTimeout(200*time.Millisecond) != time.Second || probeTimeout(3*time.Second) != 3*time.Second {
-		t.Error("probeTimeout should be max(interval, 1s)")
+	for interval, want := range map[time.Duration]time.Duration{
+		200 * time.Millisecond: time.Second,
+		3 * time.Second:        3 * time.Second,
+		time.Minute:            5 * time.Second,
+		5 * time.Minute:        5 * time.Second,
+	} {
+		if got := probeTimeout(interval); got != want {
+			t.Errorf("probeTimeout(%s) = %s, want clamp(interval, 1s, 5s) = %s", interval, got, want)
+		}
+	}
+	// 明確設定的 timeout 固定，與間隔無關
+	fixed := ProbeOptions{Size: DefaultSize, Timeout: 2 * time.Second}
+	if fixed.timeoutFor(time.Minute) != 2*time.Second || fixed.timeoutFor(500*time.Millisecond) != 2*time.Second {
+		t.Error("an explicit timeout must not follow the interval")
+	}
+	if (ProbeOptions{Size: DefaultSize}).timeoutFor(time.Minute) != 5*time.Second {
+		t.Error("timeout 0 means automatic")
+	}
+}
+
+func TestLoadConfigTimeout(t *testing.T) {
+	cfg, err := LoadConfig([]byte("interval: 60s\ntimeout: 2s\ndevices:\n  - {name: a, ip: 192.0.2.1}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Probe().Timeout != 2*time.Second {
+		t.Fatalf("timeout = %s", cfg.Probe().Timeout)
+	}
+	for _, bad := range []string{"abc", "50ms", "61s"} {
+		if _, err := LoadConfig([]byte("timeout: " + bad + "\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")); err == nil || !strings.Contains(err.Error(), "timeout") {
+			t.Errorf("timeout %s: want a timeout error, got %v", bad, err)
+		}
 	}
 }
 
