@@ -97,18 +97,34 @@ func newProbeState(o ProbeOptions) *probeState {
 	return &probeState{opts: o, changed: make(chan struct{})}
 }
 
+// probeSnapshot 是同一次加鎖內讀到的探測設定：opts、interval 與 gen 必定屬於同一個時間點，
+// changed 會在這之後的下一次變更（SetProbe 或 SetInterval）時關閉
+type probeSnapshot struct {
+	opts     ProbeOptions
+	interval time.Duration
+	changed  <-chan struct{}
+	gen      uint64
+}
+
+// snapshot 在同一次加鎖內讀取目前的設定。p 為 nil（未經 LoadConfig 建立的 Config）時
+// 視為預設值、間隔為 fallback，且永不變更（changed 為 nil）。
+func (p *probeState) snapshot(fallback time.Duration) probeSnapshot {
+	if p == nil {
+		return probeSnapshot{opts: ProbeOptions{Size: DefaultSize}, interval: fallback}
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return probeSnapshot{opts: p.opts, interval: p.interval, changed: p.changed, gen: p.gen}
+}
+
 // get 在同一次加鎖內回傳目前的設定、「下次變更時會關閉」的 channel 與設定版本。
 // worker 以這個版本作為結果的 epoch，所以 epoch 必定對應它建立 session 時用的設定；
 // 若改成另外讀 Device 的 epoch，SetProbe 關閉 channel 到重設該 Device 之間的空檔裡
 // 重建的 session 會拿到舊 epoch，結果全被丟棄，該目標就停在 Snt=0。
 // 未經 LoadConfig 建立的 Config（p 為 nil）視為預設值且永不變更。
 func (p *probeState) get() (ProbeOptions, <-chan struct{}, uint64) {
-	if p == nil {
-		return ProbeOptions{Size: DefaultSize}, nil, 0
-	}
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return p.opts, p.changed, p.gen
+	s := p.snapshot(0)
+	return s.opts, s.changed, s.gen
 }
 
 // set 變更設定並回傳新的版本；與目前相同時不做事並回傳 false
