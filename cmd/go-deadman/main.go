@@ -75,21 +75,18 @@ func choosePreset(flagValue, exe string) string {
 	return presets.Default
 }
 
-// writePresetList 輸出「名稱  目標數  說明」，名稱欄依最長名稱對齊
-func writePresetList(w io.Writer) error {
+// presetInfos 載入每個內嵌的 preset，回傳名稱、目標數與說明；-list-presets 與畫面的 preset 選單共用
+func presetInfos() ([]tui.PresetInfo, error) {
 	names := presets.Names()
-	width := 0
-	for _, n := range names {
-		width = max(width, len(n))
-	}
+	out := make([]tui.PresetInfo, 0, len(names))
 	for _, n := range names {
 		data, err := presets.Get(n)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		cfg, err := monitor.LoadConfig(data)
 		if err != nil {
-			return fmt.Errorf("preset %s: %w", n, err)
+			return nil, fmt.Errorf("preset %s: %w", n, err)
 		}
 		targets := 0
 		for _, d := range cfg.Devices {
@@ -97,7 +94,23 @@ func writePresetList(w io.Writer) error {
 				targets++
 			}
 		}
-		if _, err := fmt.Fprintf(w, "%-*s %3d  %s\n", width, n, targets, cfg.Description); err != nil {
+		out = append(out, tui.PresetInfo{Name: n, Targets: targets, Description: cfg.Description})
+	}
+	return out, nil
+}
+
+// writePresetList 輸出「名稱  目標數  說明」，名稱欄依最長名稱對齊
+func writePresetList(w io.Writer) error {
+	infos, err := presetInfos()
+	if err != nil {
+		return err
+	}
+	width := 0
+	for _, p := range infos {
+		width = max(width, len(p.Name))
+	}
+	for _, p := range infos {
+		if _, err := fmt.Fprintf(w, "%-*s %3d  %s\n", width, p.Name, p.Targets, p.Description); err != nil {
 			return err
 		}
 	}
@@ -108,16 +121,19 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Args[0], os.Stdout, os.Stderr, realUI, 2*time.Second))
 }
 
-// realUI 以全螢幕模式執行畫面，直到使用者離開
-func realUI(m tea.Model) error {
+// realUI 以全螢幕模式執行畫面，直到使用者離開，回傳結束時的 model
+func realUI(m tea.Model) (tea.Model, error) {
 	// 開啟滑鼠回報以支援滾輪捲動；部分終端機因此需按住 Shift（macOS 為 Option）才能選取文字
-	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
-	return err
+	return tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 }
 
+// shutdown 等待 worker 停止，最多 timeout；測試替換它以確認每次切換 preset 都有等待
+var shutdown = waitTimeout
+
 // run 是 main 的本體，回傳結束代碼；參數與輸出都由呼叫端提供以便測試。
-// ui 負責執行畫面並阻塞到結束；shutdownTimeout 是結束時等待 worker 停止的上限。
-func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model) error, shutdownTimeout time.Duration) int {
+// ui 負責執行畫面並阻塞到結束，回傳結束時的 model；shutdownTimeout 是每次停止 worker 時等待的上限。
+// 使用者在畫面中選了另一個 preset 時，停止目前的 worker、載入該 preset 後再次執行 ui。
+func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model) (tea.Model, error), shutdownTimeout time.Duration) int {
 	// 參數說明與畫面、README 一致使用英文；錯誤訊息維持中文
 	fs := flag.NewFlagSet(exe, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -127,6 +143,7 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	sizeFlag := fs.Int("size", 0, fmt.Sprintf("ICMP payload size in bytes, %d-%d; 0 keeps the config's size (default %d)", monitor.MinSize, monitor.MaxSize, monitor.DefaultSize))
 	dfFlag := fs.Bool("df", false, "set Don't Fragment on IPv4 probes (oversized probes show FRAG); -df=false overrides df: true in the config")
+	timeoutFlag := fs.Duration("timeout", 0, "probe timeout before a probe counts as lost, 100ms-60s; 0 keeps the config's timeout (default clamp(interval, 1s, 5s))")
 	paletteFlag := fs.String("palette", "", "latency colors ("+strings.Join(monitor.Palettes, ", ")+"); overrides palette: in the config (default "+monitor.DefaultPalette+")")
 	if err := fs.Parse(args); err != nil {
 		// 與 flag.ExitOnError 相同：-h 結束代碼 0，其餘參數錯誤為 2（說明已由 fs 印出）
@@ -149,64 +166,118 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 		return 0
 	}
 
-	var data []byte
-	var source string
-	if *configPath != "" {
-		// #nosec G304 G703 -- 路徑由執行者以 -config 明確指定，讀取使用者指定的檔案正是此參數的用途
-		b, err := os.ReadFile(*configPath)
+	// 每次載入（含執行中切換 preset）都重新套用命令列的 -size／-df／-palette
+	load := func(path, preset string) (monitor.Config, error) {
+		cfg, err := loadConfig(path, preset)
 		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "讀取設定檔 %s 失敗：%v\n", *configPath, err)
+			return cfg, err
+		}
+		if err := applyProbeFlags(cfg, fs, *sizeFlag, *dfFlag, *timeoutFlag); err != nil {
+			return cfg, err
+		}
+		return cfg, applyPaletteFlag(&cfg, fs, *paletteFlag)
+	}
+
+	preset := ""
+	if *configPath == "" {
+		preset = choosePreset(*presetFlag, exe)
+	}
+	cfg, err := load(*configPath, preset)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+
+	hostname, _ := os.Hostname()
+	for {
+		ctx, cancel := context.WithCancel(context.Background())
+		wait := cfg.Start(ctx)
+
+		final, runErr := ui(tui.New(cfg, hostname, version, tui.WithPresets(presetInfos, preset)))
+
+		// 停止所有 worker（含 pinger 與 ping 子行程）；最多等 shutdownTimeout
+		cancel()
+		shutdown(wait, shutdownTimeout)
+
+		if runErr != nil {
+			_, _ = fmt.Fprintf(stderr, "畫面執行失敗：%v\n", runErr)
 			return 1
 		}
-		data, source = b, *configPath
-	} else {
-		name := choosePreset(*presetFlag, exe)
-		b, err := presets.Get(name)
+		next, ok := tui.NextPreset(final)
+		if !ok {
+			return 0
+		}
+		// 執行中以 c、p／P／d、i／I 改變的設定沿用到新的 preset；統計從頭開始
+		keep := runtimeSettings{palette: tui.Palette(final), probe: cfg.Probe(), interval: cfg.CurrentInterval()}
+		preset = next
+		if cfg, err = load("", preset); err == nil {
+			err = keep.apply(&cfg)
+		}
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, err)
 			return 1
 		}
-		data, source = b, "preset "+name
 	}
-
-	cfg, err := monitor.LoadConfig(data)
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "設定檔（%s）無效：%v\n", source, err)
-		return 1
-	}
-
-	if err := applyProbeFlags(cfg, fs, *sizeFlag, *dfFlag); err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
-		return 1
-	}
-	if err := applyPaletteFlag(&cfg, fs, *paletteFlag); err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
-		return 1
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	wait := cfg.Start(ctx)
-
-	hostname, _ := os.Hostname()
-	runErr := ui(tui.New(cfg, hostname, version))
-
-	// 停止所有 worker（含 pinger 與 ping 子行程）；最多等 shutdownTimeout
-	cancel()
-	waitTimeout(wait, shutdownTimeout)
-
-	if runErr != nil {
-		_, _ = fmt.Fprintf(stderr, "畫面執行失敗：%v\n", runErr)
-		return 1
-	}
-	return 0
 }
 
-// applyProbeFlags 以 -size／-df 覆寫設定檔的 size:／df:，須在 cfg.Start 之前呼叫。
-// -size 0 表示沿用設定檔；-df 只有在命令列明確給出時才覆寫，所以 -df=false 能關掉設定檔的 df: true
-func applyProbeFlags(cfg monitor.Config, fs *flag.FlagSet, size int, df bool) error {
+// loadConfig 讀取 path 指定的設定檔，path 為空時讀取內嵌的 preset，並驗證內容
+func loadConfig(path, preset string) (monitor.Config, error) {
+	var data []byte
+	source := path
+	if path != "" {
+		// #nosec G304 G703 -- 路徑由執行者以 -config 明確指定，讀取使用者指定的檔案正是此參數的用途
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return monitor.Config{}, fmt.Errorf("讀取設定檔 %s 失敗：%w", path, err)
+		}
+		data = b
+	} else {
+		b, err := presets.Get(preset)
+		if err != nil {
+			return monitor.Config{}, err
+		}
+		data, source = b, "preset "+preset
+	}
+	cfg, err := monitor.LoadConfig(data)
+	if err != nil {
+		return cfg, fmt.Errorf("設定檔（%s）無效：%w", source, err)
+	}
+	return cfg, nil
+}
+
+// runtimeSettings 是執行中可在畫面上改變、切換 preset 時沿用的設定
+type runtimeSettings struct {
+	palette  string
+	probe    monitor.ProbeOptions
+	interval time.Duration
+}
+
+// apply 把沿用的設定套到新載入、尚未啟動的 cfg；覆寫新 preset 自己的 palette:、size:、df:、interval:
+func (s runtimeSettings) apply(cfg *monitor.Config) error {
+	if s.palette != "" {
+		cfg.Palette = s.palette
+	}
+	if err := cfg.SetProbe(s.probe); err != nil {
+		return fmt.Errorf("無法沿用探測設定：%w", err)
+	}
+	if err := cfg.SetInterval(s.interval); err != nil {
+		return fmt.Errorf("無法沿用探測間隔：%w", err)
+	}
+	return nil
+}
+
+// applyProbeFlags 以 -size／-df／-timeout 覆寫設定檔的 size:／df:／timeout:，須在 cfg.Start 之前呼叫。
+// -size 0 與 -timeout 0 表示沿用設定檔；-df 只有在命令列明確給出時才覆寫，所以 -df=false 能關掉設定檔的 df: true
+func applyProbeFlags(cfg monitor.Config, fs *flag.FlagSet, size int, df bool, timeout time.Duration) error {
 	o := cfg.Probe()
 	if size != 0 {
 		o.Size = size
+	}
+	if timeout != 0 {
+		o.Timeout = timeout
+		if err := (monitor.ProbeOptions{Size: monitor.DefaultSize, Timeout: timeout}).Validate(); err != nil {
+			return fmt.Errorf("-timeout %s 無效：%w", timeout, err)
+		}
 	}
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "df" {
@@ -217,7 +288,7 @@ func applyProbeFlags(cfg monitor.Config, fs *flag.FlagSet, size int, df bool) er
 		return fmt.Errorf("-size %d 無效：必須介於 %d 與 %d 之間", size, monitor.MinSize, monitor.MaxSize)
 	}
 	if err := cfg.SetProbe(o); err != nil {
-		return fmt.Errorf("無法套用 -size／-df：%w", err)
+		return fmt.Errorf("無法套用 -size／-df／-timeout：%w", err)
 	}
 	return nil
 }

@@ -33,9 +33,10 @@ type model struct {
 	offset   int // 第一個可見資料列的索引
 	cols     colMode
 	loss     lossMode
-	sort     sortMode // s 切換的排序；非設定順序時隱藏分隔列
-	help     bool     // ? 切換的說明畫面，取代資料列
-	pal      palette  // c 切換的延遲配色；不影響統計
+	sort     sortMode   // s 切換的排序；非設定順序時隱藏分隔列
+	help     bool       // ? 切換的說明畫面，取代資料列
+	pal      palette    // c 切換的延遲配色；不影響統計
+	menu     presetMenu // o 開啟的 preset 選單（見 menu.go）
 	hostname string
 	version  string
 
@@ -50,11 +51,18 @@ type model struct {
 	spinFrame int
 }
 
+// Option 調整 New 建立的 model
+type Option func(*model)
+
 // New 建立儀表板 model；worker 由呼叫端以 cfg.Start 啟動
-func New(cfg monitor.Config, hostname, version string) tea.Model {
+func New(cfg monitor.Config, hostname, version string, opts ...Option) tea.Model {
 	// Init 已設定分頁標題，這裡同步記下，避免第一個 dataMsg 重送相同標題
 	// spinning 與 Init 是否排程 spinMsg 一致，之後由 Update 維護
-	return model{cfg: cfg, hostname: hostname, version: version, pal: paletteNamed(cfg.Palette), title: appTitle, spinning: anyPending(cfg.Devices)}
+	m := model{cfg: cfg, hostname: hostname, version: version, pal: paletteNamed(cfg.Palette), title: appTitle, spinning: anyPending(cfg.Devices)}
+	for _, o := range opts {
+		o(&m)
+	}
+	return m
 }
 
 // ---------------------------------------------------------
@@ -87,7 +95,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	case tea.MouseMsg:
-		if m.help {
+		if m.help || m.menu.open {
 			break
 		}
 		switch msg.Button {
@@ -118,13 +126,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 const wheelRows = 3
 
 // handleKey 處理按鍵。說明畫面開啟時只接受 ?／Esc（關閉）與 q／Ctrl+C（結束），
-// 其他按鍵一律忽略，避免在閱讀說明時誤觸 r 重設統計。
+// 其他按鍵一律忽略，避免在閱讀說明時誤觸 r 重設統計；preset 選單開啟時按鍵由 menuKey 處理。
 func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
-	switch key {
-	case "q", "ctrl+c":
+	if key == "q" || key == "ctrl+c" {
 		return m, tea.Quit
-	case "?":
+	}
+	if m.menu.open {
+		return m.menuKey(key)
+	}
+	if key == "?" {
 		m.help = !m.help
 		return m, nil
 	}
@@ -162,6 +173,15 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		o := m.cfg.Probe()
 		o.DF = !o.DF
 		m.setProbe(o)
+	case "i", "I":
+		// i 往長、I 往短；不重設統計
+		dir := 1
+		if key == "I" {
+			dir = -1
+		}
+		m.setInterval(nextInterval(m.cfg.CurrentInterval(), dir))
+	case "o":
+		m.openMenu()
 	case "up", "k":
 		m.offset = m.clampOffset(m.offset - 1)
 	case "down", "j":
@@ -219,6 +239,18 @@ func (m model) View() string {
 	if m.height == 0 || m.width == 0 {
 		return " Loading..."
 	}
+	if m.menu.open {
+		if w, h, ok := m.menuBox(); ok {
+			return m.menuOverlay(w, h)
+		}
+		// 畫面太小放不下方框：清單改為全螢幕，取代資料列
+		return m.dashboard(true)
+	}
+	return m.dashboard(false)
+}
+
+// dashboard 畫出狀態列、表頭、資料列與頁尾；menuList 為 true 時以 preset 清單取代資料列
+func (m model) dashboard(menuList bool) string {
 	l := computeLayout(m.width, m.cols, m.loss.width())
 	var s strings.Builder
 
@@ -240,7 +272,10 @@ func (m model) View() string {
 	if l.hist > 0 {
 		header += strings.Repeat(" ", histGapW) + "HISTORY"
 	}
-	if m.help {
+	switch {
+	case menuList:
+		header = strings.Repeat(" ", indW) + "PRESETS"
+	case m.help:
 		header = strings.Repeat(" ", indW) + "KEYS"
 	}
 	s.WriteString(headerStyle.Render(truncWidth(header, m.width)) + "\n")
@@ -249,11 +284,19 @@ func (m model) View() string {
 	now := m.clock()
 	off := m.clampOffset(m.offset)
 	end := min(off+m.visibleRows(), len(rows))
-	if m.help {
+	rowsInfo := ""
+	switch {
+	case menuList:
+		lines, info := m.menuLines(m.width, m.visibleRows())
+		for _, line := range lines {
+			s.WriteString(line + "\n")
+		}
+		rowsInfo = info
+	case m.help:
 		for _, line := range helpLines(m.width, m.visibleRows()) {
 			s.WriteString(line + "\n")
 		}
-	} else {
+	default:
 		for _, r := range rows[off:end] {
 			if r.d.IsSeparator() {
 				s.WriteString(separatorLine(r.d.SeparatorLabel(), m.width) + "\n")
@@ -263,8 +306,7 @@ func (m model) View() string {
 		}
 	}
 
-	rowsInfo := ""
-	if !m.help && (off > 0 || end < len(rows)) {
+	if !m.help && !m.menu.open && (off > 0 || end < len(rows)) {
 		rowsInfo = fmt.Sprintf("Rows %d-%d/%d", off+1, end, len(rows))
 	}
 	s.WriteString("\n" + m.footer(probe, rowsInfo))

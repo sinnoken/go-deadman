@@ -103,7 +103,15 @@ path is `go-deadman`, so `go install ...@vX` does not work.
     the bubble) and give test devices a `name` (an IP-only device does a real
     reverse lookup). `newEchoSession`, `runPing` and `pingArgs` take the
     current `ProbeOptions`.
-  - Probe options (`probe.go`): `Config.SetProbe` stores `{Size, DF}`, closes
+  - Interval: `Config.SetInterval` changes the probe interval at runtime and
+    closes the change channel without bumping the generation, so sessions
+    rebuild with the new interval but statistics and in-flight results are
+    kept (probes left unanswered by the stopped session are dropped, not
+    counted as loss); the fallback keeps looping and recomputes its wait.
+  - Timeout: `ProbeOptions.Timeout` (`timeout:` / `-timeout`, 100ms-60s) is
+    fixed when set; otherwise `probeTimeout` = clamp(interval, 1s, 5s), so
+    60 s / 300 s intervals still detect loss within 5 s.
+  - Probe options (`probe.go`): `Config.SetProbe` stores `{Size, DF, Timeout}`, closes
     a change channel and bumps each device's probe epoch while resetting its
     stats. Workers rebuild their native session (or cancel an in-flight
     system ping) on the change; results go through `Device.record(epoch, …)`
@@ -161,6 +169,17 @@ path is `go-deadman`, so `go install ...@vX` does not work.
     `|/-\` at 10 fps; the tick runs only while such a target exists.
   - `r` calls `monitor.(*Device).ResetStats` on every target; the mouse wheel
     scrolls 3 rows (enabled by `tea.WithMouseCellMotion` in `realUI`).
+  - `i` / `I` step through `monitor.IntervalSteps` (500ms 1s 2s 5s 1m 5m) via
+    `Config.SetInterval`: no stats reset; the footer shows
+    `Config.CurrentInterval()`.
+  - `menu.go` — `o` opens a centered "Presets" box drawn over the dimmed
+    dashboard (`overlay` cuts lines with `charmbracelet/x/ansi`, so colours
+    and CJK widths survive); below 50 columns or 12 rows it falls back to a
+    full-screen list. Enter on another preset quits the program with
+    `tui.NextPreset`; `cmd/go-deadman` `run` then loops: cancel + 2 s wait,
+    load the next preset, re-apply `-size/-df/-timeout/-palette`, carry over
+    the runtime palette, size/DF and interval, start again. `tui.New` takes
+    `WithPresets(list, current)`.
 
 ## Conventions
 

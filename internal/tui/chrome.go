@@ -115,43 +115,54 @@ func separatorLine(label string, width int) string {
 	return dimStyle.Render(head) + labelStyle.Render(label) + dimStyle.Render(tail)
 }
 
-// footerItem 是頁尾右區的一項；prio 越小越重要，寬度不夠時從 prio 最大的開始捨棄，顯示順序不變
+// footerItem 是頁尾的一項；prio 越小越重要，寬度不夠時從 prio 最大的開始捨棄，顯示順序不變。
+// key 為 true 的是接在左區按鍵提示後面、可捨棄的提示，其餘在右區。
 type footerItem struct {
 	text string
 	prio int
+	key  bool
 }
+
+// menuHint 是 preset 選單可用時加在按鍵提示後面的一項；比封包大小以外的設定項重要，空間不夠時先於它們保留
+const menuHint = "  o: presets"
 
 // footer 分成左右兩區：左側是按鍵提示，右側（靠右對齊）是目前的設定與捲動、排序狀態。
 // 寬度不夠時先捨棄右側較不重要的項目，按鍵提示保留到最後才截斷；完整按鍵清單在說明畫面。
 func (m model) footer(probe, rowsInfo string) string {
 	left := " ?: help  q: quit  s: sort  p: size  d: DF  c: colors"
-	if m.help {
-		left = " ?/Esc: close help"
+	hint := menuHint
+	switch {
+	case m.menu.open:
+		left, hint = " ↑↓: select  Enter: switch  Esc: close", ""
+	case m.help:
+		left, hint = " ?/Esc: close help", ""
+	case m.menu.list == nil:
+		hint = ""
 	}
 
 	// 設定的 jitter 只套用在 fallback 的送出間隔，native 時不顯示，避免與 JIT 欄混淆
-	interval := m.cfg.Interval
-	if probe != "native" && probe != "-" {
+	interval := intervalLabel(m.cfg)
+	if interval != "" && probe != "native" && probe != "-" {
 		interval += fmt.Sprintf(" ±%.f%%", m.cfg.Jitter*100)
 	}
 	// 捲動位置與封包設定最重要：後者改變會重設統計，窄畫面也要看得到目前用的是哪個大小
 	items := []footerItem{
-		{rowsInfo, 0},
-		{"", 2},
-		{interval, 4},
-		{probeLabel(m.cfg.Probe()), 1},
-		{fmt.Sprintf("window %d", monitor.WindowSize), 6},
-		{"ms", 5},
-		{m.pal.name(), 3},
+		{rowsInfo, 0, false},
+		{hint, 2, true},
+		{"", 3, false},
+		{interval, 5, false},
+		{probeLabel(m.cfg.Probe()), 1, false},
+		{fmt.Sprintf("window %d", monitor.WindowSize), 7, false},
+		{"ms", 6, false},
+		{m.pal.name(), 4, false},
 	}
 	if m.sort != sortConfig {
-		items[1].text = "Sort: " + m.sort.label(m.loss)
+		items[2].text = "Sort: " + m.sort.label(m.loss)
 	}
 	items = slices.DeleteFunc(items, func(it footerItem) bool { return it.text == "" })
 
-	avail := m.width - lipgloss.Width(left) - minGapW - edgeW
-	right := footerText(items)
-	for len(items) > 0 && lipgloss.Width(right) > avail {
+	keys, right := footerText(left, items)
+	for len(items) > 0 && lipgloss.Width(right) > m.width-lipgloss.Width(keys)-minGapW-edgeW {
 		worst := 0
 		for i, it := range items {
 			if it.prio > items[worst].prio {
@@ -159,19 +170,25 @@ func (m model) footer(probe, rowsInfo string) string {
 			}
 		}
 		items = slices.Delete(items, worst, worst+1)
-		right = footerText(items)
+		keys, right = footerText(left, items)
 	}
 	if right == "" {
-		return dimStyle.Render(truncWidth(left, m.width))
+		return dimStyle.Render(truncWidth(keys, m.width))
 	}
-	gap := m.width - lipgloss.Width(left) - lipgloss.Width(right) - edgeW
-	return dimStyle.Render(left + strings.Repeat(" ", gap) + right + " ")
+	gap := m.width - lipgloss.Width(keys) - lipgloss.Width(right) - edgeW
+	return dimStyle.Render(keys + strings.Repeat(" ", gap) + right + " ")
 }
 
-func footerText(items []footerItem) string {
-	parts := make([]string, len(items))
-	for i, it := range items {
-		parts[i] = it.text
+// footerText 回傳左區（按鍵提示加上 key 項）與右區（其餘各項以 sepDot 連接）的文字
+func footerText(left string, items []footerItem) (string, string) {
+	keys := []string{left}
+	var parts []string
+	for _, it := range items {
+		if it.key {
+			keys = append(keys, it.text)
+		} else {
+			parts = append(parts, it.text)
+		}
 	}
-	return strings.Join(parts, sepDot)
+	return strings.Join(keys, ""), strings.Join(parts, sepDot)
 }

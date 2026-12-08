@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -188,5 +189,90 @@ func TestFragInView(t *testing.T) {
 	m.cfg.Devices[1].UpdateStats(0, false, false)
 	if v := m.View(); strings.Contains(v, "FRAG") {
 		t.Errorf("a plain failure should show FAIL again:\n%s", v)
+	}
+}
+
+// ---------------------------------------------------------
+// i／I：探測間隔
+// ---------------------------------------------------------
+
+func TestNextInterval(t *testing.T) {
+	steps := monitor.IntervalSteps
+	first, last := steps[0], steps[len(steps)-1]
+	mid := (steps[1] + steps[2]) / 2 // 不在階梯上（如設定檔的 1.5s）
+	cases := []struct {
+		cur  time.Duration
+		dir  int
+		want time.Duration
+	}{
+		{steps[1], 1, steps[2]},
+		{steps[1], -1, steps[0]},
+		{last, 1, first},    // 繞回
+		{first, -1, last},   // 繞回
+		{mid, 1, steps[2]},  // 下一個較長的階
+		{mid, -1, steps[1]}, // 下一個較短的階
+		{first / 2, 1, first},
+		{first / 2, -1, last},
+		{last * 2, 1, first},
+		{last * 2, -1, last},
+	}
+	for _, c := range cases {
+		if got := nextInterval(c.cur, c.dir); got != c.want {
+			t.Errorf("nextInterval(%v, %d) = %v, want %v", c.cur, c.dir, got, c.want)
+		}
+	}
+}
+
+func TestIntervalKeysCycle(t *testing.T) {
+	m := testModel(t, 200)
+	before := m.cfg.Devices[0].Snapshot()
+	m.flashes = map[*monitor.Device]flash{m.cfg.Devices[0]: {}}
+	steps := monitor.IntervalSteps
+	// 設定檔的 1s 不一定在階梯上：先由 i 進入階梯，之後應逐階循環
+	m = press(m, "i")
+	start := slices.Index(steps, m.cfg.CurrentInterval())
+	if start < 0 || m.cfg.CurrentInterval() != nextInterval(time.Second, 1) {
+		t.Fatalf("i from 1s: %v", m.cfg.CurrentInterval())
+	}
+	for i := 1; i <= len(steps); i++ {
+		m = press(m, "i")
+		want := steps[(start+i)%len(steps)]
+		if got := m.cfg.CurrentInterval(); got != want {
+			t.Fatalf("i #%d: interval %v, want %v", i, got, want)
+		}
+		// testModel 的結果不是 native，頁尾附上 fallback 的 jitter
+		if f := footerOf(m.View()); !strings.Contains(f, " "+want.String()+" ±10%"+sepDot) {
+			t.Fatalf("i #%d: footer should show %v: %q", i, want, f)
+		}
+	}
+	for i := len(steps) - 1; i >= 0; i-- {
+		m = press(m, "I")
+		if got, want := m.cfg.CurrentInterval(), steps[(start+i)%len(steps)]; got != want {
+			t.Fatalf("I: interval %v, want %v", got, want)
+		}
+	}
+	after := m.cfg.Devices[0].Snapshot()
+	if after.Snt != before.Snt || after.History != before.History {
+		t.Error("i/I must not reset statistics")
+	}
+	if len(m.flashes) != 1 {
+		t.Error("i/I must not end flashes")
+	}
+	if m.cfg.Probe() != (monitor.ProbeOptions{Size: monitor.DefaultSize}) {
+		t.Errorf("i/I must not change the probe: %+v", m.cfg.Probe())
+	}
+
+	// 說明畫面開啟時忽略
+	m.help = true
+	if press(m, "i").cfg.CurrentInterval() != m.cfg.CurrentInterval() {
+		t.Error("i should be ignored while help is open")
+	}
+}
+
+func TestIntervalKeysWithoutLoadConfig(t *testing.T) {
+	m := model{width: 120, height: 20}
+	m = press(press(m, "i"), "I")
+	if f := footerOf(m.View()); strings.Contains(f, "0s") || !strings.Contains(f, "56B") {
+		t.Errorf("footer without a loaded config: %q", f)
 	}
 }

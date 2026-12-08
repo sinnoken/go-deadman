@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -107,10 +108,10 @@ func runWith(t *testing.T, uiErr error, args ...string) runResult {
 	t.Helper()
 	var out, errOut strings.Builder
 	var r runResult
-	ui := func(m tea.Model) error {
+	ui := func(m tea.Model) (tea.Model, error) {
 		m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 		r.views = append(r.views, m.View())
-		return uiErr
+		return m, uiErr
 	}
 	// 給足時間讓 worker 確實停止，避免殘留 goroutine 影響之後的測試
 	r.code = run(args, "go-deadman", &out, &errOut, ui, 10*time.Second)
@@ -327,7 +328,212 @@ func TestRunSizeInvalid(t *testing.T) {
 func TestApplyProbeFlagsSetProbeError(t *testing.T) {
 	// 未經 LoadConfig 的 Config：大小合法但 SetProbe 失敗
 	fs := flag.NewFlagSet("x", flag.ContinueOnError)
-	if err := applyProbeFlags(monitor.Config{}, fs, 128, false); err == nil || !strings.Contains(err.Error(), "無法套用 -size／-df：") {
+	if err := applyProbeFlags(monitor.Config{}, fs, 128, false, 0); err == nil || !strings.Contains(err.Error(), "無法套用 -size／-df／-timeout：") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// ---------------------------------------------------------
+// 執行中切換 preset
+// ---------------------------------------------------------
+
+// pickPreset 在畫面中開啟 preset 選單、移到 name 並按 Enter，回傳結束時的 model
+func pickPreset(t *testing.T, m tea.Model, name string) tea.Model {
+	t.Helper()
+	idx := slices.Index(presets.Names(), name)
+	if idx < 0 {
+		t.Fatalf("no preset %s", name)
+	}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")})
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyHome})
+	for range idx {
+		m, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	}
+	m, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatalf("Enter on %s did not quit", name)
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatalf("Enter on %s did not quit", name)
+	}
+	return m
+}
+
+// keys 依序送出字元按鍵
+func keys(m tea.Model, ks ...string) tea.Model {
+	for _, k := range ks {
+		m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
+	}
+	return m
+}
+
+// switchRun 以一連串的步驟執行 run：第 i 次呼叫 ui 時執行 steps[i]（收到以 200×40 渲染後的 model）。
+// 回傳結束代碼、stderr、每次 ui 收到的畫面與 shutdown 的結果（是否在時限內等到 worker 停止）
+func switchRun(t *testing.T, steps []func(tea.Model) (tea.Model, error), args ...string) (code int, stderr string, views []string, waits []bool) {
+	t.Helper()
+	prev := shutdown
+	t.Cleanup(func() { shutdown = prev })
+	shutdown = func(wait func(), timeout time.Duration) bool {
+		ok := prev(wait, timeout)
+		waits = append(waits, ok)
+		return ok
+	}
+	ui := func(m tea.Model) (tea.Model, error) {
+		if len(views) >= len(steps) {
+			t.Fatalf("ui called %d times, want %d", len(views)+1, len(steps))
+		}
+		m, _ = m.Update(tea.WindowSizeMsg{Width: 200, Height: 60})
+		views = append(views, m.View())
+		return steps[len(views)-1](m)
+	}
+	var out, errOut strings.Builder
+	code = run(args, "go-deadman", &out, &errOut, ui, 10*time.Second)
+	return code, errOut.String(), views, waits
+}
+
+// markedPreset 回傳選單中標記為目前 preset 的名稱（沒有時為空字串）
+func markedPreset(t *testing.T, m tea.Model) string {
+	t.Helper()
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")})
+	for _, l := range strings.Split(m.View(), "\n") {
+		if i := strings.Index(l, "* "); i >= 0 {
+			return strings.Fields(l[i+2:])[0]
+		}
+	}
+	return ""
+}
+
+func TestRunSwitchesPresets(t *testing.T) {
+	p := writeConfig(t, testConfig)
+	var marks []string
+	steps := []func(tea.Model) (tea.Model, error){
+		func(m tea.Model) (tea.Model, error) {
+			marks = append(marks, markedPreset(t, m))
+			// 執行中改變配色、封包大小、DF 與間隔，切換後應沿用
+			m = keys(m, "c", "P", "d", "i")
+			return pickPreset(t, m, "root-dns"), nil
+		},
+		func(m tea.Model) (tea.Model, error) {
+			marks = append(marks, markedPreset(t, m))
+			return pickPreset(t, m, "dns"), nil
+		},
+		func(m tea.Model) (tea.Model, error) {
+			marks = append(marks, markedPreset(t, m))
+			return keys(m, "q"), nil
+		},
+	}
+	code, stderr, views, waits := switchRun(t, steps, "-config", p, "-size", "1472", "-palette", "classic")
+	if code != 0 || stderr != "" || len(views) != 3 {
+		t.Fatalf("code %d stderr %q views %d", code, stderr, len(views))
+	}
+	// 每次畫面結束都停止 worker 並等待
+	if len(waits) != 3 || slices.Contains(waits, false) {
+		t.Errorf("shutdown waits = %v, want 3 completed", waits)
+	}
+	// -config 時沒有目前的 preset；之後標記切換過去的 preset
+	if want := []string{"", "root-dns", "dns"}; !slices.Equal(marks, want) {
+		t.Errorf("current presets = %q, want %q", marks, want)
+	}
+	if !strings.Contains(views[0], "doc-target") || strings.Contains(views[1], "doc-target") || !strings.Contains(views[1], "198.41.0.4") {
+		t.Errorf("second run should show root-dns targets:\n%s", views[1])
+	}
+	// 第一次：命令列的 -size／-palette；之後：執行中的 c、P、d、i 沿用到每個 preset
+	want1 := []string{"1472B ", "classic "}
+	wantNext := []string{"1400B DF", monitor.Palettes[2] + " ", " " + nextStep(time.Second) + " "}
+	for _, w := range want1 {
+		if f := footerOf(views[0]); !strings.Contains(f, w) {
+			t.Errorf("first footer %q lacks %q", f, w)
+		}
+	}
+	for _, v := range views[1:] {
+		for _, w := range wantNext {
+			if f := footerOf(v); !strings.Contains(f, w) {
+				t.Errorf("footer after switching %q lacks %q", f, w)
+			}
+		}
+	}
+}
+
+// nextStep 是 i 從 cur 起的下一個間隔（monitor.IntervalSteps 中第一個較長的階）
+func nextStep(cur time.Duration) string {
+	for _, s := range monitor.IntervalSteps {
+		if s > cur {
+			return s.String()
+		}
+	}
+	return monitor.IntervalSteps[0].String()
+}
+
+func TestRunSwitchReappliesFlags(t *testing.T) {
+	steps := []func(tea.Model) (tea.Model, error){
+		func(m tea.Model) (tea.Model, error) { return pickPreset(t, m, "root-dns"), nil },
+		func(m tea.Model) (tea.Model, error) { return pickPreset(t, m, "ix"), nil },
+		func(m tea.Model) (tea.Model, error) { return m, nil },
+	}
+	code, stderr, views, waits := switchRun(t, steps, "-preset", "dns", "-size", "512", "-df", "-palette", "colorblind")
+	if code != 0 || stderr != "" || len(views) != 3 || len(waits) != 3 {
+		t.Fatalf("code %d stderr %q views %d waits %v", code, stderr, len(views), waits)
+	}
+	for i, v := range views {
+		f := footerOf(v)
+		if !strings.Contains(f, "512B DF") || !strings.Contains(f, "colorblind ") || !strings.Contains(f, " 1s ") {
+			t.Errorf("run %d: footer %q should keep the flag settings", i, f)
+		}
+	}
+}
+
+func TestRunSwitchUIError(t *testing.T) {
+	steps := []func(tea.Model) (tea.Model, error){
+		func(m tea.Model) (tea.Model, error) { return pickPreset(t, m, "root-dns"), nil },
+		func(m tea.Model) (tea.Model, error) { return m, errors.New("no tty") },
+	}
+	code, stderr, views, waits := switchRun(t, steps, "-preset", "dns")
+	if code != 1 || stderr != "畫面執行失敗：no tty\n" || len(views) != 2 || len(waits) != 2 {
+		t.Errorf("code %d stderr %q views %d waits %v", code, stderr, len(views), waits)
+	}
+}
+
+func TestRuntimeSettingsApplyErrors(t *testing.T) {
+	cfg, err := monitor.LoadConfig([]byte(testConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (runtimeSettings{probe: monitor.ProbeOptions{Size: 1}, interval: time.Second}).apply(&cfg); err == nil || !strings.Contains(err.Error(), "無法沿用探測設定：") {
+		t.Errorf("bad probe: %v", err)
+	}
+	if err := (runtimeSettings{probe: monitor.ProbeOptions{Size: 56}, interval: time.Nanosecond}).apply(&cfg); err == nil || !strings.Contains(err.Error(), "無法沿用探測間隔：") {
+		t.Errorf("bad interval: %v", err)
+	}
+	s := runtimeSettings{palette: "classic", probe: monitor.ProbeOptions{Size: 128, DF: true}, interval: 2 * time.Second}
+	if err := s.apply(&cfg); err != nil || cfg.Palette != "classic" || cfg.Probe() != s.probe || cfg.CurrentInterval() != s.interval {
+		t.Errorf("apply: %v %+v", err, cfg)
+	}
+}
+
+func TestTimeoutFlag(t *testing.T) {
+	cfg, err := monitor.LoadConfig([]byte("timeout: 3s\n" + testConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs := flag.NewFlagSet("x", flag.ContinueOnError)
+	if err := applyProbeFlags(cfg, fs, 0, false, 0); err != nil || cfg.Probe().Timeout != 3*time.Second {
+		t.Fatalf("-timeout 0 keeps the config: %v, %s", err, cfg.Probe().Timeout)
+	}
+	if err := applyProbeFlags(cfg, fs, 0, false, 2*time.Second); err != nil || cfg.Probe().Timeout != 2*time.Second {
+		t.Fatalf("-timeout overrides the config: %v, %s", err, cfg.Probe().Timeout)
+	}
+
+	p := writeConfig(t, testConfig)
+	if r := runWith(t, nil, "-config", p, "-timeout", "2s"); r.code != 0 || r.stderr != "" {
+		t.Errorf("-timeout 2s: %+v", r)
+	}
+	for _, bad := range []string{"50ms", "2m"} {
+		r := runWith(t, nil, "-config", p, "-timeout", bad)
+		if r.code != 1 || !strings.Contains(r.stderr, "-timeout") || !strings.Contains(r.stderr, "無效：") || r.views != nil {
+			t.Errorf("-timeout %s: %+v", bad, r)
+		}
+	}
+	if r := runWith(t, nil, "-config", p, "-timeout", "soon"); r.code != 2 {
+		t.Errorf("-timeout soon: %+v", r)
 	}
 }

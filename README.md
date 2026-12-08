@@ -81,7 +81,9 @@ Without `-preset`, a binary renamed to `go-deadman-<preset>` (e.g. `go-deadman-t
 | `r` | Reset the statistics of every target (loss, SNT, RTT, AVG, JIT, HISTORY); names, addresses and the probe mode stay |
 | `p` / `P` | Next / previous probe size: 56 → 128 → 256 → 512 → 1024 → 1400 → 1472 bytes, wrapping around; from a size not in this list (e.g. `-size 300`) it moves to the next larger / smaller step. Resets the statistics, since results of different sizes do not mix |
 | `d` | Toggle Don't Fragment (IPv4): oversized probes fail as `FRAG`. Resets the statistics |
+| `i` / `I` | Next / previous probe interval: 500 ms → 1 s → 2 s → 5 s → 1 min → 5 min, wrapping around; from an interval not in this list (e.g. `interval: 1.5s`) it moves to the next longer / shorter step. Statistics are kept, and the footer shows the interval in use |
 | `c` | Cycle the latency colors: `relative` → `classic` → `colorblind` (see [Columns](#-columns)). Statistics are kept |
+| `o` | Open the preset menu, a box over the dashboard listing every embedded preset (name, target count, description; the running one is marked `*`). `↑` `↓` / `k` `j`, `PgUp` `PgDn`, `Home` `End` move, `Enter` switches, `Esc` or `o` closes; other keys except `q` are ignored while it is open. On a very small terminal the list replaces the target rows instead |
 | `?` | Show the help screen in place of the target list; `?` or `Esc` closes it, and other keys except `q` are ignored while it is open |
 | `q` / `Ctrl+C` | Quit (stops all probes and `ping` child processes) |
 
@@ -149,6 +151,8 @@ cdn           12  CDN providers (nearest edge as resolved from your network)
 transpacific   9  Trans-Pacific path: East Asia, Pacific and US West (Vultr ping endpoints)
 ```
 
+You can also switch presets while running: press `o`, pick one and press `Enter`. The probes of the old list stop and the new list starts with fresh statistics; the palette, probe size, Don't Fragment and interval in use (including changes made with `c`, `p`/`P`, `d` and `i`/`I`) carry over, so `-size`, `-df` and `-palette` keep applying. When started with `-config`, switching replaces the file's targets with the preset.
+
 **What these numbers mean.** A reply to ICMP echo shows the network path to that address is up; it does not prove the service behind it works. Many service targets (some SaaS, game and streaming entries in particular) resolve to a CDN edge near you, so you are measuring that edge, not the origin. Services that block or rate-limit ICMP were left out. Every target was checked from Taiwan (each YAML records the date); results from other networks may differ.
 
 ---
@@ -161,6 +165,7 @@ Presets live in [`presets/`](presets/) and share one schema:
 description: "My targets"   # optional, shown by -list-presets
 interval: 1s       # probe interval, Go duration, >= 100ms (default 1s)
 jitter: 0.1        # ±10% random spacing in fallback mode (shown as `1s ±10%` in the footer), 0 < jitter < 1 (default 0.1)
+timeout: 2s        # optional: probe timeout, 100ms-60s (default clamp(interval, 1s, 5s)); -timeout overrides it
 size: 56           # ICMP payload in bytes, 24-65500 (default 56); -size overrides it
 df: false          # Don't Fragment on IPv4 probes (default false); -df overrides it
 palette: relative  # latency colors: relative, classic or colorblind (default relative); -palette overrides it
@@ -207,7 +212,7 @@ The same 90 seconds of data in each palette (captured over a phone hotspot, so l
 
 **SNT** (shown in `LOST/SNT`) counts settled probes (replied or timed out); each sequence number counts once and replies arriving after the timeout are ignored. RTT, AVG and JIT are in milliseconds: three decimals below 1 ms, two below 10 ms, one below 100 ms, whole numbers above.
 
-Probe timeout is `max(interval, 1s)` in both modes. On narrow terminals columns drop in this order: HISTORY, JIT, AVG, ADDRESS, LOSS — the first column (HOSTNAME, or ADDRESS in address-only mode) and RTT always stay.
+Probe timeout is `clamp(interval, 1s, 5s)` in both modes, so long intervals (`60s`, `300s`) still count a lost probe within 5 s; set `timeout:` (or `-timeout`, 100ms–60s) to fix it regardless of the interval. On narrow terminals columns drop in this order: HISTORY, JIT, AVG, ADDRESS, LOSS — the first column (HOSTNAME, or ADDRESS in address-only mode) and RTT always stay.
 
 ---
 
