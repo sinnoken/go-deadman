@@ -119,7 +119,7 @@ func TestRecordDropsStaleEpoch(t *testing.T) {
 	if !d.record(old, resultOK, 5, true) {
 		t.Fatal("ResetStats must not invalidate in-flight results")
 	}
-	d.resetForProbe()
+	d.resetForProbe(old + 1)
 	if s := d.Snapshot(); s.Snt != 0 {
 		t.Fatalf("resetForProbe must clear stats: Snt=%d", s.Snt)
 	}
@@ -400,4 +400,31 @@ func TestWorkersRestartWhenChangedBeforeStart(t *testing.T) {
 	if !fallbackWorker(context.Background(), &Device{}, "192.0.2.1", testInterval, 0.1, stale) {
 		t.Error("fallbackWorker should report the change")
 	}
+}
+
+// 回歸測試：SetProbe 關閉 changed 之後、重設該目標之前，worker 已用新設定重建 session。
+// 舊做法讓 worker 另外讀 Device 的 epoch，拿到舊值，之後所有結果被丟棄，目標停在 Snt=0。
+func TestRebuildBeforeResetStillRecords(t *testing.T) {
+	useSessionFactory(t, func(_ string, _ time.Duration, _ ProbeOptions, h echoHandlers) (echoSession, error) {
+		return &scriptedSession{h: h, start: func(h echoHandlers) {
+			h.onSend(0)
+			h.onRecv(0, 5*time.Millisecond)
+			h.onSend(1)
+		}, stop: make(chan struct{})}, nil
+	})
+	synctest.Test(t, func(t *testing.T) {
+		cfg := loadProbeConfig(t, "interval: 100ms\ndevices:\n  - name: a\n    ip: 192.0.2.1\n")
+		d := cfg.Devices[0]
+		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", testInterval, 0.1, cfg.probe) })
+		advance(300 * time.Millisecond)
+
+		gen, _ := cfg.probe.set(ProbeOptions{Size: 1472})
+		synctest.Wait() // worker 先醒來，以新設定重建 session
+		d.resetForProbe(gen)
+		advance(5 * time.Second)
+
+		if s := d.Snapshot(); s.Snt == 0 {
+			t.Fatalf("target stuck after a probe change: epoch=%d Snt=%d", d.epoch(), s.Snt)
+		}
+	})
 }

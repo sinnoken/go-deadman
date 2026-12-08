@@ -121,10 +121,12 @@ func (d *Device) record(epoch uint64, res probeResult, rtt float64, isNative boo
 	return true
 }
 
-// resetForProbe 是 SetProbe 用的重設：除了 ResetStats 的內容，也讓在途結果失效
-func (d *Device) resetForProbe() {
+// resetForProbe 是 SetProbe 用的重設：除了 ResetStats 的內容，也把 epoch 設為新設定的版本，
+// 讓舊設定的在途結果失效；以新設定建立、比重設更早送出結果的 session 也會被暫時拒絕，
+// 重設之後就會被接受
+func (d *Device) resetForProbe(gen uint64) {
 	d.mu.Lock()
-	d.probeEpoch++
+	d.probeEpoch = gen
 	d.resetLocked()
 	d.mu.Unlock()
 	signalUpdate()

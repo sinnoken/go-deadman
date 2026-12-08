@@ -281,10 +281,8 @@ const (
 // 設定變更時停止 session 並丟棄所有在途探測：SetProbe 已重設統計並遞增 epoch，
 // 舊 session 晚到的事件不會被結算（即使 select 先處理到它，record 也會因 epoch 不符而丟棄）。
 func runNative(ctx context.Context, d *Device, ip string, interval time.Duration, probe *probeState) nativeExit {
-	opts, changed := probe.get()
-	epoch := d.epoch()
-	// SetProbe 先關閉 changed 才遞增 epoch：若 epoch 已是新的，changed 必定已關閉，
-	// 此時 opts 可能是舊的，直接重來，確保 session 的設定與 epoch 一致
+	// opts 與 epoch 在同一次加鎖內取得，必定是同一版設定（見 probeState.get）
+	opts, changed, epoch := probe.get()
 	if changedNow(changed) {
 		return nativeChanged
 	}
@@ -422,9 +420,8 @@ func systemPing(ctx context.Context, ip string, timeout time.Duration, opts Prob
 func fallbackWorker(ctx context.Context, d *Device, ip string, interval time.Duration, jitter float64, probe *probeState) bool {
 	timeout := probeTimeout(interval)
 	valid := net.ParseIP(ip) != nil
-	opts, changed := probe.get()
-	epoch := d.epoch()
-	if changedNow(changed) { // 理由同 runNative：確保 opts 與 epoch 一致
+	opts, changed, epoch := probe.get() // 同 runNative：opts 與 epoch 同一版
+	if changedNow(changed) {
 		return true
 	}
 	df := effectiveDF(ip, opts)

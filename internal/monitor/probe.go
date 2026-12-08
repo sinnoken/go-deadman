@@ -37,39 +37,44 @@ type probeState struct {
 	mu      sync.RWMutex
 	opts    ProbeOptions
 	changed chan struct{} // 每次變更時關閉並換新，worker 以此得知要重建 session
+	gen     uint64        // 每次變更遞增；與 opts 一起讀取，作為該設定下結果的 epoch
 }
 
 func newProbeState(o ProbeOptions) *probeState {
 	return &probeState{opts: o, changed: make(chan struct{})}
 }
 
-// get 回傳目前的設定與「下次變更時會關閉」的 channel。
+// get 在同一次加鎖內回傳目前的設定、「下次變更時會關閉」的 channel 與設定版本。
+// worker 以這個版本作為結果的 epoch，所以 epoch 必定對應它建立 session 時用的設定；
+// 若改成另外讀 Device 的 epoch，SetProbe 關閉 channel 到重設該 Device 之間的空檔裡
+// 重建的 session 會拿到舊 epoch，結果全被丟棄，該目標就停在 Snt=0。
 // 未經 LoadConfig 建立的 Config（p 為 nil）視為預設值且永不變更。
-func (p *probeState) get() (ProbeOptions, <-chan struct{}) {
+func (p *probeState) get() (ProbeOptions, <-chan struct{}, uint64) {
 	if p == nil {
-		return ProbeOptions{Size: DefaultSize}, nil
+		return ProbeOptions{Size: DefaultSize}, nil, 0
 	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.opts, p.changed
+	return p.opts, p.changed, p.gen
 }
 
-// set 變更設定；與目前相同時不做事並回傳 false
-func (p *probeState) set(o ProbeOptions) bool {
+// set 變更設定並回傳新的版本；與目前相同時不做事並回傳 false
+func (p *probeState) set(o ProbeOptions) (uint64, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if o == p.opts {
-		return false
+		return p.gen, false
 	}
 	p.opts = o
+	p.gen++
 	close(p.changed)
 	p.changed = make(chan struct{})
-	return true
+	return p.gen, true
 }
 
 // Probe 回傳目前的探測設定
 func (c Config) Probe() ProbeOptions {
-	o, _ := c.probe.get()
+	o, _, _ := c.probe.get()
 	return o
 }
 
@@ -82,12 +87,13 @@ func (c Config) SetProbe(o ProbeOptions) error {
 	if c.probe == nil {
 		return errors.New("Config 未經 LoadConfig 建立，無法變更探測設定")
 	}
-	if !c.probe.set(o) {
+	gen, ok := c.probe.set(o)
+	if !ok {
 		return nil
 	}
 	for _, d := range c.Devices {
 		if !d.isSep {
-			d.resetForProbe() // 也讓舊設定的在途結果失效（見 Device.record）
+			d.resetForProbe(gen) // 也讓舊設定的在途結果失效（見 Device.record）
 		}
 	}
 	signalUpdate()

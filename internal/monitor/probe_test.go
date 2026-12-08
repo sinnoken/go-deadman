@@ -34,7 +34,7 @@ func TestSetProbeResetsAndSignalsWorkers(t *testing.T) {
 	}
 	d := cfg.Devices[0]
 	d.UpdateStats(5, true, true)
-	_, changed := cfg.probe.get()
+	_, changed, _ := cfg.probe.get()
 
 	// 相同設定：不重設、不通知
 	if err := cfg.SetProbe(cfg.Probe()); err != nil {
