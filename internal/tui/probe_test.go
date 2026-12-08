@@ -1,0 +1,192 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"go-deadman/internal/monitor"
+)
+
+// ---------------------------------------------------------
+// p／P：封包大小、d：DF
+// ---------------------------------------------------------
+
+func TestNextSize(t *testing.T) {
+	first, last := monitor.SizeSteps[0], monitor.SizeSteps[len(monitor.SizeSteps)-1]
+	cases := []struct{ cur, dir, want int }{
+		{56, 1, 128},
+		{1400, 1, 1472},
+		{last, 1, first}, // 繞回
+		{56, -1, last},   // 繞回
+		{1024, -1, 512},
+		{300, 1, 512},  // 不在 SizeSteps：下一個較大的階
+		{300, -1, 256}, // 不在 SizeSteps：下一個較小的階
+		{monitor.MinSize, 1, first},
+		{monitor.MinSize, -1, last},
+		{monitor.MaxSize, 1, first},
+		{monitor.MaxSize, -1, last},
+	}
+	for _, c := range cases {
+		if got := nextSize(c.cur, c.dir); got != c.want {
+			t.Errorf("nextSize(%d, %d) = %d, want %d", c.cur, c.dir, got, c.want)
+		}
+	}
+}
+
+func TestSizeKeysCycle(t *testing.T) {
+	m := testModel(t, 120)
+	steps := monitor.SizeSteps
+	for i := 1; i <= len(steps); i++ {
+		m = press(m, "p")
+		if got, want := m.cfg.Probe().Size, steps[i%len(steps)]; got != want {
+			t.Fatalf("p #%d: size %d, want %d", i, got, want)
+		}
+	}
+	for i := len(steps) - 1; i >= 0; i-- {
+		m = press(m, "P")
+		if got, want := m.cfg.Probe().Size, steps[i]; got != want {
+			t.Fatalf("P: size %d, want %d", got, want)
+		}
+	}
+	if m.cfg.Probe().DF {
+		t.Error("p/P must not change DF")
+	}
+
+	// 由設定檔或 -size 給的非階梯大小
+	for key, want := range map[string]int{"p": 512, "P": 256} {
+		m := testModel(t, 120, monitor.ProbeOptions{Size: 300, DF: true})
+		m = press(m, key)
+		if o := m.cfg.Probe(); o.Size != want || !o.DF {
+			t.Errorf("%s from 300: %+v, want size %d with DF kept", key, o, want)
+		}
+	}
+}
+
+func TestDFKeyToggles(t *testing.T) {
+	m := testModel(t, 120)
+	footer := func(m model) string {
+		v := m.View()
+		return v[strings.LastIndex(v, "\n")+1:]
+	}
+	if f := footer(m); !strings.Contains(f, "| Size: 56B |") {
+		t.Fatalf("footer should show the size without DF: %q", f)
+	}
+	m = press(m, "d")
+	if o := m.cfg.Probe(); !o.DF || o.Size != monitor.DefaultSize {
+		t.Fatalf("d should turn DF on and keep the size: %+v", o)
+	}
+	if f := footer(m); !strings.Contains(f, "| Size: 56B DF |") {
+		t.Errorf("footer should show DF: %q", f)
+	}
+	m = press(m, "d")
+	if m.cfg.Probe().DF {
+		t.Fatal("second d should turn DF off")
+	}
+	if f := footer(m); strings.Contains(f, "DF") {
+		t.Errorf("footer should drop DF: %q", f)
+	}
+}
+
+func TestProbeKeysResetStats(t *testing.T) {
+	for _, key := range []string{"p", "P", "d"} {
+		m := testModel(t, 120)
+		now := time.Unix(1_000_000, 0)
+		m.now = func() time.Time { return now }
+		d := m.cfg.Devices
+		next, _ := m.Update(dataMsg{})
+		m = next.(model)
+		if m.flashFor(d[1], now) != flashDown {
+			t.Fatalf("precondition: d[1] should be flashing: %+v", m.flashes)
+		}
+
+		m = press(m, key)
+		for _, i := range []int{0, 1} {
+			if ds := d[i].Snapshot(); ds.Snt != 0 || ds.HistCount != 0 || ds.HasRTT {
+				t.Errorf("%s: d[%d] not reset: %+v", key, i, ds)
+			}
+		}
+		if len(m.flashes) != 0 {
+			t.Errorf("%s should end running flashes: %+v", key, m.flashes)
+		}
+		if v := m.View(); strings.Contains(v, "12346") || strings.Contains(v, "FAIL ") {
+			t.Errorf("%s: view still shows old results:\n%s", key, v)
+		}
+		// 上下線狀態保留：仍失敗的目標不再閃爍
+		d[1].UpdateStats(0, false, false)
+		next, _ = m.Update(dataMsg{})
+		if fl := next.(model).flashes; len(fl) != 0 {
+			t.Errorf("%s: unchanged states after the change should not flash: %+v", key, fl)
+		}
+	}
+}
+
+func TestProbeKeysWithoutLoadConfig(t *testing.T) {
+	// 未經 LoadConfig 的 Config 無法變更設定：按鍵不改變任何狀態，也不清除閃爍
+	m := model{width: 120, height: 40, flashes: map[*monitor.Device]flash{nil: {kind: flashDown}}}
+	for _, key := range []string{"p", "P", "d"} {
+		m = press(m, key)
+	}
+	if o := m.cfg.Probe(); o != (monitor.ProbeOptions{Size: monitor.DefaultSize}) {
+		t.Errorf("probe changed: %+v", o)
+	}
+	if len(m.flashes) != 1 {
+		t.Error("a failed SetProbe must not end flashes")
+	}
+}
+
+func TestProbeLabel(t *testing.T) {
+	cases := map[monitor.ProbeOptions]string{
+		{Size: 56}:                        "Size: 56B",
+		{Size: 1472, DF: true}:            "Size: 1472B DF",
+		{Size: monitor.MaxSize, DF: true}: "Size: 65500B DF",
+	}
+	for o, want := range cases {
+		if got := probeLabel(o); got != want {
+			t.Errorf("probeLabel(%+v) = %q, want %q", o, got, want)
+		}
+	}
+}
+
+// ---------------------------------------------------------
+// FRAG：DF 封包過大而失敗
+// ---------------------------------------------------------
+
+func TestFragCell(t *testing.T) {
+	withANSI(t)
+	ds := snapshotOf(5, -1)
+	ds.FragNeeded = true
+	row := renderRow(wideLayout, ds, colsBoth, lossWindow, flashNone, 0)
+	if !strings.Contains(row, "FRAG") || strings.Contains(row, "FAIL") {
+		t.Errorf("DF failure should show FRAG instead of FAIL: %q", row)
+	}
+	// 與 FAIL 相同的失敗列樣式
+	assertWholeRow(t, row, sgrBrightRed, "1")
+
+	down := renderRow(wideLayout, ds, colsBoth, lossWindow, flashDown, 0)
+	assertWholeRow(t, down, sgrReverse, sgrBrightRed)
+	if !strings.Contains(down, "FRAG") {
+		t.Errorf("flashing row should still show FRAG: %q", down)
+	}
+
+	// 最近一次成功時不顯示 FRAG（標記只描述失敗）
+	ok := snapshotOf(5)
+	ok.FragNeeded = true
+	if row := renderRow(wideLayout, ok, colsBoth, lossWindow, flashNone, 0); strings.Contains(row, "FRAG") {
+		t.Errorf("successful probe must not show FRAG: %q", row)
+	}
+}
+
+func TestFragInView(t *testing.T) {
+	m := testModel(t, 120, monitor.ProbeOptions{Size: 1472, DF: true})
+	m.cfg.Devices[1].RecordFragNeeded(false)
+	v := m.View()
+	if !strings.Contains(v, "FRAG") {
+		t.Errorf("view should show FRAG for the DF failure:\n%s", v)
+	}
+	// 新的探測結果清除標記
+	m.cfg.Devices[1].UpdateStats(0, false, false)
+	if v := m.View(); strings.Contains(v, "FRAG") {
+		t.Errorf("a plain failure should show FAIL again:\n%s", v)
+	}
+}

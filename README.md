@@ -61,6 +61,7 @@ go-deadman                     # embedded "internet" preset
 go-deadman -preset tasks       # another embedded preset
 go-deadman -list-presets       # name, target count, description
 go-deadman -config my.yaml     # an external config instead
+go-deadman -size 1472 -df      # probe size in bytes and Don't Fragment (override size:/df: in the config)
 go-deadman -version
 ```
 
@@ -76,10 +77,12 @@ Without `-preset`, a binary renamed to `go-deadman-<preset>` (e.g. `go-deadman-t
 | `l` | Cycle the loss column: `LOSS50` (last 50 probes) → `LOSS` (since start) → `LOST/SNT` (counts) |
 | `s` | Cycle the sort: config order → LOSS (worst first, by the current loss column; ties by RTT) → RTT (slowest first; failed and not-yet-answered targets on top). The sorted column's header gets `▼`, and separator rows are hidden while sorted |
 | `r` | Reset the statistics of every target (loss, SNT, RTT, AVG, JIT, HISTORY); names, addresses and the probe mode stay |
+| `p` / `P` | Next / previous probe size: 56 → 128 → 256 → 512 → 1024 → 1400 → 1472 bytes, wrapping around; from a size not in this list (e.g. `-size 300`) it moves to the next larger / smaller step. Resets the statistics, since results of different sizes do not mix |
+| `d` | Toggle Don't Fragment (IPv4): oversized probes fail as `FRAG`. Resets the statistics |
 | `?` | Show the help screen in place of the target list; `?` or `Esc` closes it, and other keys except `q` are ignored while it is open |
 | `q` / `Ctrl+C` | Quit (stops all probes and `ping` child processes) |
 
-The footer starts with `?: help`; the list scrolls when it is taller than the terminal, and the footer then shows `Rows a-b/n` (and `Sort: …` while sorted). Mouse wheel support turns on the terminal's mouse reporting, so in some terminals selecting text needs a modifier (usually `Shift`; `Option` in macOS Terminal and iTerm2). A target that is still resolving or waiting for its first reply shows a small spinner at the start of its row. When a target goes down its row flashes red for a second (green when it recovers), and the terminal tab title shows `go-deadman — N down`, so a background tab still tells you something is wrong. Targets whose hostname fails to resolve show `unresolved` as the address and `DNS RESOLVE FAILED, retrying` in HISTORY, and are retried with backoff (5 s doubling to 60 s), so they start pinging on their own once DNS works.
+The footer starts with `?: help`, followed by the probe size (`Size: 56B`, or `Size: 1472B DF` with Don't Fragment on); the list scrolls when it is taller than the terminal, and the footer then shows `Rows a-b/n` (and `Sort: …` while sorted). Mouse wheel support turns on the terminal's mouse reporting, so in some terminals selecting text needs a modifier (usually `Shift`; `Option` in macOS Terminal and iTerm2). A target that is still resolving or waiting for its first reply shows a small spinner at the start of its row. When a target goes down its row flashes red for a second (green when it recovers), and the terminal tab title shows `go-deadman — N down`, so a background tab still tells you something is wrong. Targets whose hostname fails to resolve show `unresolved` as the address and `DNS RESOLVE FAILED, retrying` in HISTORY, and are retried with backoff (5 s doubling to 60 s), so they start pinging on their own once DNS works.
 
 ### Native ICMP vs fallback
 
@@ -90,6 +93,10 @@ The footer starts with `?: help`; the list scrolls when it is taller than the te
 | **macOS** | Nothing extra |
 
 Without it, each target **falls back** to the OS `ping` command automatically. The subtitle shows `Probe: native`, `fallback` or `mixed (n/m native)`.
+
+### Probe size and Don't Fragment
+
+`size` is the ICMP payload in bytes (default 56, like the system `ping`; 24–65500), set with `size:` in the config, `-size`, or `p` / `P` at runtime. With `df` (`df:`, `-df`, or `d`) probes carry the IPv4 Don't Fragment flag, so a probe larger than the path MTU fails and the RTT column shows `FRAG` instead of `FAIL`. 1472 bytes plus the 28-byte IP and ICMP headers is exactly a 1500-byte Ethernet MTU, so `-size 1472 -df` checks whether a full-size packet gets through unfragmented. DF applies to IPv4 only (IPv6 routers never fragment). On macOS, DF probes go through the system `ping`, because pro-bing cannot set DF there. Changing the size or DF resets all statistics. Limits: BusyBox `ping` has no DF option (its DF probes count as loss), localized Windows `ping` messages are not recognised as `FRAG` (Windows normally uses its native path for IPv4 anyway), and macOS refuses sizes above about 8 KB without root.
 
 ---
 
@@ -151,6 +158,8 @@ Presets live in [`presets/`](presets/) and share one schema:
 description: "My targets"   # optional, shown by -list-presets
 interval: 1s       # probe interval, Go duration, >= 100ms (default 1s)
 jitter: 0.1        # ±10% random spacing in fallback mode (shown as `Interval: 1s ±10%` in the footer), 0 < jitter < 1 (default 0.1)
+size: 56           # ICMP payload in bytes, 24-65500 (default 56); -size overrides it
+df: false          # Don't Fragment on IPv4 probes (default false); -df overrides it
 devices:
   - name: "Cloudflare"
     ip: "1.1.1.1"
@@ -163,7 +172,7 @@ devices:
 
 Each entry under `devices` needs at least one of `name`, `ip` or `host`; `ip` and `host` are mutually exclusive. When a hostname resolves to several addresses, the first **IPv4** address is used, because Windows has a non-admin native path only for IPv4. To monitor IPv6, write the IPv6 address in `ip` (as the `ipv6` preset does).
 
-The file is validated at startup (interval, jitter range, each entry has a name, host or valid IP). Invalid files exit with a message; unknown keys are ignored.
+The file is validated at startup (interval, jitter range, size range, each entry has a name, host or valid IP). Invalid files exit with a message; unknown keys are ignored.
 
 ---
 
@@ -172,7 +181,7 @@ The file is validated at startup (interval, jitter range, each entry has a name,
 | Column | Meaning |
 |---|---|
 | **LOSS50** / **LOSS** / **LOST/SNT** | One column, cycled with `l`. `LOSS50` (default): loss over the last 50 settled probes. `LOSS`: lost ÷ SNT since start. `LOST/SNT`: the raw counts (shortened to `k`/`M`/`G`… past 100 000). Non-zero loss is never shown as `0%` (`<0.1%`, one decimal below 10%), and is never rounded up to `100%`. Yellow below 5%, red from 5% (the counts view is colored by total loss); `LOSS50` stays dim until 50 probes have settled, since early percentages rest on few samples |
-| **RTT** | Most recent successful RTT, colored like HISTORY (green < 50 ms, yellow < 150 ms, red ≥ 150 ms); **`FAIL`** (row in red) when the latest probe failed |
+| **RTT** | Most recent successful RTT, colored like HISTORY (green < 50 ms, yellow < 150 ms, red ≥ 150 ms); **`FAIL`** (row in red) when the latest probe failed, or **`FRAG`** (same red row) when it failed because Don't Fragment was set and the probe is larger than the path MTU |
 | **AVG** | Mean of the last 50 successful RTTs |
 | **JIT** | Mean absolute difference between RTTs of *adjacent successful* probes (last 50 pairs); a lost probe breaks the pair, and JIT shows `-` until there is a pair. Same rule in native and fallback mode |
 | **HISTORY** | Newest on the left. Bar height is log-scaled RTT (`▁` ≈ 1 ms … `▇` ≥ ~190 ms); color is the absolute latency: green < 50 ms, yellow < 150 ms, red ≥ 150 ms. A full red block `█` is a lost probe |

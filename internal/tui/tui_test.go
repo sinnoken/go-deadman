@@ -14,7 +14,8 @@ import (
 	"go-deadman/internal/monitor"
 )
 
-func testModel(t *testing.T, width int) model {
+// testModel 建立含各種狀態的目標；給了 probe 時先套用該探測設定（SetProbe 會重設統計，所以要在寫入結果之前）
+func testModel(t *testing.T, width int, probe ...monitor.ProbeOptions) model {
 	t.Helper()
 	cfg, err := monitor.LoadConfig([]byte(`
 devices:
@@ -27,6 +28,11 @@ devices:
 `))
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, o := range probe {
+		if err := cfg.SetProbe(o); err != nil {
+			t.Fatal(err)
+		}
 	}
 	d := cfg.Devices
 	for i := range 150 {
@@ -154,7 +160,7 @@ func press(m model, key string) model {
 func TestViewFitsHeight(t *testing.T) {
 	for height := 8; height <= 60; height++ {
 		m := presetModel(t, 120, height)
-		for _, key := range []string{"", "pgdown", "end", "s", "end", "s", "pgdown", "s", "end", "?", "?"} {
+		for _, key := range []string{"", "pgdown", "end", "s", "end", "s", "pgdown", "s", "end", "?", "?", "d", "P", "end"} {
 			if key != "" {
 				m = press(m, key)
 			}
@@ -245,6 +251,17 @@ func TestViewFitsWidthAllModes(t *testing.T) {
 					m.spinFrame = width % len(spinFrames)
 					check(m, fmt.Sprintf("cols %d loss %d sort %d", cols, lm, sm))
 				}
+			}
+		}
+	}
+	// DF 開啟且封包很大時頁尾最長；最近一次失敗為 FRAG 的列
+	for _, size := range []int{monitor.SizeSteps[len(monitor.SizeSteps)-1], monitor.MaxSize} {
+		for lm := range lossModes {
+			for width := 20; width <= 200; width++ {
+				m := testModel(t, width, monitor.ProbeOptions{Size: size, DF: true})
+				m.loss, m.sort = lm, sortRTT
+				m.cfg.Devices[1].RecordFragNeeded(false)
+				check(m, fmt.Sprintf("size %d DF loss %d", size, lm))
 			}
 		}
 	}

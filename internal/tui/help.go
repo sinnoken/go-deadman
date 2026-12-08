@@ -20,6 +20,8 @@ var helpKeys = [][2]string{
 	{"l", "Cycle loss column: LOSS50, LOSS, LOST/SNT"},
 	{"s", "Cycle sort: config order, LOSS (worst first), RTT (slowest first)"},
 	{"r", "Reset statistics of all targets"},
+	{"p / P", "Next / previous probe size (resets statistics)"},
+	{"d", "Don't fragment (IPv4): oversized probes fail as FRAG"},
 	{"↑ ↓ / k j", "Scroll one row"},
 	{"PgUp PgDn / b f Space", "Scroll one page"},
 	{"Home End / g G", "Jump to top / bottom"},

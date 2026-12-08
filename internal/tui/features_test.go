@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -276,7 +277,7 @@ func TestHelpToggle(t *testing.T) {
 		t.Fatal("? should open help")
 	}
 	v := m.View()
-	for _, want := range []string{"KEYS", "Mouse wheel", "Reset statistics", "?/Esc: close help"} {
+	for _, want := range []string{"KEYS", "Mouse wheel", "Reset statistics", "?/Esc: close help", "p / P", "Don't fragment (IPv4): oversized probes fail as FRAG"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("help view lacks %q:\n%s", want, v)
 		}
@@ -286,8 +287,11 @@ func TestHelpToggle(t *testing.T) {
 	}
 
 	// 說明開啟時其他按鍵與滾輪一律忽略
-	for _, k := range []string{"tab", "l", "s", "r", "j", "end"} {
+	for _, k := range []string{"tab", "l", "s", "r", "j", "end", "p", "P", "d"} {
 		m = press(m, k)
+	}
+	if o := m.cfg.Probe(); o != (monitor.ProbeOptions{Size: monitor.DefaultSize}) {
+		t.Errorf("p/P/d must not change the probe while help is open: %+v", o)
 	}
 	next, _ := m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelDown, Action: tea.MouseActionPress})
 	m = next.(model)
@@ -329,7 +333,7 @@ func TestHelpLinesFit(t *testing.T) {
 		}
 	}
 	lines := helpLines(120, 3)
-	if len(lines) != 3 || !strings.Contains(lines[2], "... 8 more") {
+	if want := fmt.Sprintf("... %d more", len(helpKeys)-2); len(lines) != 3 || !strings.Contains(lines[2], want) {
 		t.Errorf("truncated help should say how many keys are hidden: %q", lines)
 	}
 	if lines := helpLines(120, len(helpKeys)); strings.Contains(strings.Join(lines, "\n"), "more") {
@@ -347,6 +351,24 @@ func TestFooterKeyHintsFirst(t *testing.T) {
 			t.Errorf("width %d: footer lost the help hint: %q", width, footer)
 		}
 		if width >= 100 && !strings.Contains(footer, "Unit: ms") {
+			t.Errorf("width %d: footer should fit entirely: %q", width, footer)
+		}
+		// 封包設定緊接在按鍵提示之後
+		if want := " ?: help | q: quit | Size: 56B | "; width >= 40 && !strings.HasPrefix(footer, want) {
+			t.Errorf("width %d: footer should start with %q: %q", width, want, footer)
+		}
+	}
+	// DF 與最大的 SizeSteps：比預設多 8 格，110 欄仍完整顯示
+	for width := 30; width <= 200; width += 10 {
+		m := presetModel(t, width, 20)
+		m.sort = sortLoss
+		m = press(press(m, "P"), "d") // 56 往小繞回 1472，再開 DF
+		v := m.View()
+		footer := v[strings.LastIndex(v, "\n")+1:]
+		if want := " ?: help | q: quit | Size: 1472B DF | "; width >= 40 && !strings.HasPrefix(footer, want) {
+			t.Errorf("width %d: footer should start with %q: %q", width, want, footer)
+		}
+		if width >= 110 && !strings.Contains(footer, "Unit: ms") {
 			t.Errorf("width %d: footer should fit entirely: %q", width, footer)
 		}
 	}

@@ -144,6 +144,19 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.offset = 0
 	case "r":
 		m.resetStats()
+	case "p", "P":
+		// p 往大、P 往小；SetProbe 會重設統計
+		o := m.cfg.Probe()
+		dir := 1
+		if key == "P" {
+			dir = -1
+		}
+		o.Size = nextSize(o.Size, dir)
+		m.setProbe(o)
+	case "d":
+		o := m.cfg.Probe()
+		o.DF = !o.DF
+		m.setProbe(o)
 	case "up", "k":
 		m.offset = m.clampOffset(m.offset - 1)
 	case "down", "j":
@@ -160,15 +173,20 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// resetStats 清除所有目標的統計並結束進行中的閃爍。
-// 保留每個目標上一次的上下線狀態（m.state）：重設後第一筆結果只有在狀態真的改變時才閃爍，
-// 原本就失敗的目標不會因為重設而再閃一次。
+// resetStats 清除所有目標的統計並結束進行中的閃爍
 func (m *model) resetStats() {
 	for _, d := range m.cfg.Devices {
 		if !d.IsSeparator() {
 			d.ResetStats()
 		}
 	}
+	m.endFlashes()
+}
+
+// endFlashes 在統計重設後（r、p／P、d）結束進行中的閃爍。
+// 保留每個目標上一次的上下線狀態（m.state）：重設後第一筆結果只有在狀態真的改變時才閃爍，
+// 原本就失敗的目標不會因為重設而再閃一次。
+func (m *model) endFlashes() {
 	clear(m.flashes)
 }
 
@@ -252,6 +270,8 @@ func (m model) View() string {
 	if m.help {
 		parts[0] = "?/Esc: close help"
 	}
+	// 封包設定緊接在按鍵提示後：改變它會重設統計，窄畫面也要看得到目前用的是哪個大小
+	parts = append(parts, probeLabel(m.cfg.Probe()))
 	if !m.help && (off > 0 || end < len(rows)) {
 		parts = append(parts, fmt.Sprintf("Rows %d-%d/%d", off+1, end, len(rows)))
 	}
@@ -328,6 +348,10 @@ func renderRow(l layout, ds monitor.Snapshot, cols colMode, lm lossMode, fl flas
 	}
 	if ds.Snt > 0 && !ds.LastOK {
 		cells.rtt = "FAIL"
+		if ds.FragNeeded {
+			// 設了 DF 且封包超過路徑 MTU：與一般失敗區分，提示是大小問題而非斷線
+			cells.rtt = "FRAG"
+		}
 	}
 	if !wholeRow {
 		cells.lossStyle = lossCellStyle(lm, ds)

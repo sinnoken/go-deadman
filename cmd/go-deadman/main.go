@@ -124,6 +124,8 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 	configPath := fs.String("config", "", "path to an external YAML config; overrides -preset")
 	listPresets := fs.Bool("list-presets", false, "list the built-in presets and exit")
 	showVersion := fs.Bool("version", false, "print the version and exit")
+	sizeFlag := fs.Int("size", 0, fmt.Sprintf("ICMP payload size in bytes, %d-%d; 0 keeps the config's size (default %d)", monitor.MinSize, monitor.MaxSize, monitor.DefaultSize))
+	dfFlag := fs.Bool("df", false, "set Don't Fragment on IPv4 probes (oversized probes show FRAG); -df=false overrides df: true in the config")
 	if err := fs.Parse(args); err != nil {
 		// 與 flag.ExitOnError 相同：-h 結束代碼 0，其餘參數錯誤為 2（說明已由 fs 印出）
 		if errors.Is(err, flag.ErrHelp) {
@@ -171,6 +173,11 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 		return 1
 	}
 
+	if err := applyProbeFlags(cfg, fs, *sizeFlag, *dfFlag); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	wait := cfg.Start(ctx)
 
@@ -186,6 +193,27 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 		return 1
 	}
 	return 0
+}
+
+// applyProbeFlags 以 -size／-df 覆寫設定檔的 size:／df:，須在 cfg.Start 之前呼叫。
+// -size 0 表示沿用設定檔；-df 只有在命令列明確給出時才覆寫，所以 -df=false 能關掉設定檔的 df: true
+func applyProbeFlags(cfg monitor.Config, fs *flag.FlagSet, size int, df bool) error {
+	o := cfg.Probe()
+	if size != 0 {
+		o.Size = size
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "df" {
+			o.DF = df
+		}
+	})
+	if o.Size < monitor.MinSize || o.Size > monitor.MaxSize {
+		return fmt.Errorf("-size %d 無效：必須介於 %d 與 %d 之間", size, monitor.MinSize, monitor.MaxSize)
+	}
+	if err := cfg.SetProbe(o); err != nil {
+		return fmt.Errorf("無法套用 -size／-df：%w", err)
+	}
+	return nil
 }
 
 // waitTimeout 等待 wait 返回，最多等 timeout；回傳是否在時限內完成。

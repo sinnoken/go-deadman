@@ -2,8 +2,11 @@ package main
 
 import (
 	"errors"
+	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -230,5 +233,60 @@ func TestWaitTimeout(t *testing.T) {
 	}
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("timed out after %v", d)
+	}
+}
+
+// footerOf 回傳畫面最後一行（頁尾）
+func footerOf(view string) string {
+	return view[strings.LastIndex(view, "\n")+1:]
+}
+
+func TestRunProbeFlags(t *testing.T) {
+	plain := writeConfig(t, testConfig)
+	withProbe := writeConfig(t, "size: 300\ndf: true\n"+testConfig)
+	cases := []struct {
+		name string
+		args []string
+		want string // 頁尾中的封包設定
+	}{
+		{"default", []string{"-config", plain}, "| Size: 56B |"},
+		{"flags", []string{"-config", plain, "-size", "1472", "-df"}, "| Size: 1472B DF |"},
+		{"config", []string{"-config", withProbe}, "| Size: 300B DF |"},
+		{"size 0 keeps config", []string{"-config", withProbe, "-size", "0"}, "| Size: 300B DF |"},
+		{"flags override config", []string{"-config", withProbe, "-size", "128", "-df=false"}, "| Size: 128B |"},
+		{"bounds", []string{"-config", plain, "-size", strconv.Itoa(monitor.MaxSize)}, "| Size: 65500B |"},
+	}
+	for _, c := range cases {
+		r := runWith(t, nil, c.args...)
+		if r.code != 0 || r.stderr != "" || len(r.views) != 1 {
+			t.Errorf("%s: %+v", c.name, r)
+			continue
+		}
+		if f := footerOf(r.views[0]); !strings.Contains(f, c.want) {
+			t.Errorf("%s: footer %q lacks %q", c.name, f, c.want)
+		}
+	}
+}
+
+func TestRunSizeInvalid(t *testing.T) {
+	p := writeConfig(t, testConfig)
+	for _, size := range []int{-1, monitor.MinSize - 1, monitor.MaxSize + 1} {
+		r := runWith(t, nil, "-config", p, "-size", strconv.Itoa(size))
+		want := fmt.Sprintf("-size %d 無效：必須介於 %d 與 %d 之間\n", size, monitor.MinSize, monitor.MaxSize)
+		if r.code != 1 || r.stderr != want || r.views != nil {
+			t.Errorf("-size %d: %+v, want stderr %q", size, r, want)
+		}
+	}
+	// 非數字由 flag 套件回報，結束代碼 2
+	if r := runWith(t, nil, "-config", p, "-size", "big"); r.code != 2 || !strings.Contains(r.stderr, "-size") || r.views != nil {
+		t.Errorf("-size big: %+v", r)
+	}
+}
+
+func TestApplyProbeFlagsSetProbeError(t *testing.T) {
+	// 未經 LoadConfig 的 Config：大小合法但 SetProbe 失敗
+	fs := flag.NewFlagSet("x", flag.ContinueOnError)
+	if err := applyProbeFlags(monitor.Config{}, fs, 128, false); err == nil || !strings.Contains(err.Error(), "無法套用 -size／-df：") {
+		t.Errorf("err = %v", err)
 	}
 }
