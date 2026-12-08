@@ -1,0 +1,518 @@
+package tui
+
+import (
+	"math"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"go-deadman/internal/monitor"
+)
+
+// ---------------------------------------------------------
+// r：重設統計
+// ---------------------------------------------------------
+
+func TestResetKeyClearsStats(t *testing.T) {
+	m := testModel(t, 120)
+	now := time.Unix(1_000_000, 0)
+	m.now = func() time.Time { return now }
+	d := m.cfg.Devices
+	next, _ := m.Update(dataMsg{})
+	m = next.(model)
+	if m.flashFor(d[1], now) != flashDown {
+		t.Fatalf("precondition: d[1] should be flashing: %+v", m.flashes)
+	}
+
+	m = press(m, "r")
+	for _, i := range []int{0, 1} {
+		ds := d[i].Snapshot()
+		if ds.Snt != 0 || ds.Loss != 0 || ds.HistCount != 0 || ds.HasRTT || ds.HasJitter || ds.LastRTT != 0 {
+			t.Errorf("d[%d] not reset: %+v", i, ds)
+		}
+		if ds.Name == "" || ds.IP == "" {
+			t.Errorf("d[%d] lost its name/IP: %q %q", i, ds.Name, ds.IP)
+		}
+	}
+	if ds := d[3].Snapshot(); !ds.DNSFail {
+		t.Error("reset should keep the DNS failure state")
+	}
+	if len(m.flashes) != 0 {
+		t.Errorf("reset should end running flashes: %+v", m.flashes)
+	}
+	v := m.View()
+	if strings.Contains(v, "FAIL ") || strings.Contains(v, "12346") {
+		t.Errorf("reset view still shows old results:\n%s", v)
+	}
+	for i, line := range strings.Split(v, "\n") {
+		if w := lipgloss.Width(line); w > m.width {
+			t.Fatalf("line %d is %d cells", i, w)
+		}
+	}
+
+	// 重設後：仍失敗的目標（DNS 失敗、d[1] 再次失敗）不會因重設而再閃一次
+	d[1].UpdateStats(0, false, false)
+	next, _ = m.Update(dataMsg{})
+	m = next.(model)
+	if len(m.flashes) != 0 {
+		t.Errorf("unchanged states after reset should not flash: %+v", m.flashes)
+	}
+	// 真正的狀態改變仍然閃爍
+	d[1].UpdateStats(5, true, false)
+	next, _ = m.Update(dataMsg{})
+	if next.(model).flashFor(d[1], now) != flashUp {
+		t.Error("recovery after reset should still flash")
+	}
+}
+
+// ---------------------------------------------------------
+// s：排序
+// ---------------------------------------------------------
+
+func sortModel(t *testing.T) model {
+	t.Helper()
+	cfg, err := monitor.LoadConfig([]byte(`
+devices:
+  - name: alpha
+    ip: "192.0.2.1"
+  - name: "---"
+  - name: bravo
+    ip: "192.0.2.2"
+  - name: charlie
+    ip: "192.0.2.3"
+  - name: delta
+    ip: "192.0.2.4"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := cfg.Devices
+	probe := func(dev *monitor.Device, lost int, rtt float64) {
+		for range lost {
+			dev.UpdateStats(0, false, true)
+		}
+		for range 10 - lost {
+			dev.UpdateStats(rtt, true, true)
+		}
+	}
+	probe(d[0], 0, 20) // alpha：無丟包、20ms
+	probe(d[2], 1, 5)  // bravo：10%、5ms
+	probe(d[3], 1, 50) // charlie：10%、50ms（與 bravo 同丟包率，RTT 較高排前）
+	// delta：尚無結果（無 RTT，視為最差）
+	return model{cfg: cfg, width: 120, height: 20, hostname: "h", version: "v"}
+}
+
+// order 回傳 names 在畫面中出現的順序
+func order(t *testing.T, v string, names ...string) []string {
+	t.Helper()
+	type pos struct {
+		name string
+		at   int
+	}
+	var ps []pos
+	for _, n := range names {
+		at := strings.Index(v, n)
+		if at < 0 {
+			t.Fatalf("%q not in view:\n%s", n, v)
+		}
+		ps = append(ps, pos{n, at})
+	}
+	for i := range ps {
+		for j := i + 1; j < len(ps); j++ {
+			if ps[j].at < ps[i].at {
+				ps[i], ps[j] = ps[j], ps[i]
+			}
+		}
+	}
+	out := make([]string, len(ps))
+	for i, p := range ps {
+		out[i] = p.name
+	}
+	return out
+}
+
+func TestSortKeyCycles(t *testing.T) {
+	m := sortModel(t)
+	names := []string{"alpha", "bravo", "charlie", "delta"}
+	cases := []struct {
+		sort   sortMode
+		want   string
+		header string
+		footer string
+	}{
+		{sortConfig, "alpha bravo charlie delta", "", ""},
+		{sortLoss, "charlie bravo delta alpha", "LOSS50▼", "Sort: LOSS50"},
+		{sortRTT, "delta charlie alpha bravo", "RTT▼", "Sort: RTT"},
+	}
+	for _, c := range cases {
+		if m.sort != c.sort {
+			t.Fatalf("sort = %d, want %d", m.sort, c.sort)
+		}
+		v := m.View()
+		if got := strings.Join(order(t, v, names...), " "); got != c.want {
+			t.Errorf("sort %d: order %q, want %q", c.sort, got, c.want)
+		}
+		hasSep := strings.Contains(v, "-----")
+		if hasSep != (c.sort == sortConfig) {
+			t.Errorf("sort %d: separator shown = %v", c.sort, hasSep)
+		}
+		if c.header == "" {
+			if strings.Contains(v, sortMark) || strings.Contains(v, "Sort:") {
+				t.Errorf("config order should not mark a column:\n%s", v)
+			}
+		} else if !strings.Contains(v, c.header) || !strings.Contains(v, c.footer) {
+			t.Errorf("sort %d: want %q and %q:\n%s", c.sort, c.header, c.footer, v)
+		}
+		m = press(m, "s")
+	}
+	if m.sort != sortConfig {
+		t.Error("s should cycle back to config order")
+	}
+	// 排序只影響畫面，不重排設定
+	if m.cfg.Devices[0].Name != "alpha" || !m.cfg.Devices[1].IsSeparator() {
+		t.Error("sorting must not reorder cfg.Devices")
+	}
+}
+
+func TestSortLossFollowsLossMode(t *testing.T) {
+	cfg, err := monitor.LoadConfig([]byte("devices:\n  - name: old-loss\n    ip: \"192.0.2.1\"\n  - name: new-loss\n    ip: \"192.0.2.2\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, recent := cfg.Devices[0], cfg.Devices[1]
+	// old-loss：前 50 筆全掉、後 50 筆全通 → 累計 50%、最近 50 筆 0%
+	for i := range 100 {
+		old.UpdateStats(5, i >= 50, true)
+	}
+	// new-loss：90 筆通、最後 10 筆掉 → 累計 10%、最近 50 筆 20%；最後一筆成功以免算成失敗列
+	for i := range 101 {
+		recent.UpdateStats(5, i < 90 || i == 100, true)
+	}
+	m := model{cfg: cfg, width: 120, height: 20, sort: sortLoss}
+	if got := order(t, m.View(), "old-loss", "new-loss"); got[0] != "new-loss" {
+		t.Errorf("LOSS50 sort: %v", got)
+	}
+	m.loss = lossTotal
+	if got := order(t, m.View(), "old-loss", "new-loss"); got[0] != "old-loss" {
+		t.Errorf("LOSS sort: %v", got)
+	}
+	m.loss = lossCount // 次數模式以累計丟包率排序
+	if got := order(t, m.View(), "old-loss", "new-loss"); got[0] != "old-loss" {
+		t.Errorf("LOST/SNT sort: %v", got)
+	}
+	if v := m.View(); !strings.Contains(v, "LOST/SNT▼") {
+		t.Errorf("counts header should carry the marker:\n%s", v)
+	}
+}
+
+func TestSortKeepsOffsetValid(t *testing.T) {
+	m := presetModel(t, 120, 20)
+	m = press(m, "end")
+	if m.offset == 0 {
+		t.Fatal("precondition: should be scrolled")
+	}
+	m = press(m, "s")
+	if m.offset != 0 {
+		t.Errorf("changing the sort should return to the top, offset %d", m.offset)
+	}
+	targets := m.rowCount()
+	if targets >= len(m.cfg.Devices) {
+		t.Fatalf("sorted rows %d should exclude separators (%d)", targets, len(m.cfg.Devices))
+	}
+	m = press(m, "end")
+	if want := targets - m.visibleRows(); m.offset != want {
+		t.Errorf("end while sorted: offset %d, want %d", m.offset, want)
+	}
+	if v := m.View(); !strings.Contains(v, "/"+strconv.Itoa(targets)+" ") {
+		t.Errorf("footer should count only targets:\n%s", v)
+	}
+	// 回到設定順序（列數變多）與視窗放大（列數變少）時 offset 都要有效
+	m.sort = sortConfig
+	m.offset = len(m.cfg.Devices) + 10
+	if n := strings.Count(m.View(), "\n") + 1; n > m.height {
+		t.Errorf("stale offset: %d lines", n)
+	}
+	m.sort = sortRTT
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 80})
+	if got := next.(model).offset; got != 0 {
+		t.Errorf("tall window: offset %d", got)
+	}
+}
+
+func TestCompareRTT(t *testing.T) {
+	failed := snapshotOf(5, -1)
+	slow, fast := snapshotOf(300), snapshotOf(3)
+	none := monitor.Snapshot{}
+	cases := []struct {
+		a, b monitor.Snapshot
+		want int
+	}{
+		{failed, slow, -1}, {slow, failed, 1}, {failed, none, 0},
+		{slow, fast, -1}, {fast, slow, 1}, {fast, fast, 0},
+	}
+	for i, c := range cases {
+		if got := compareRTT(c.a, c.b); got != c.want {
+			t.Errorf("case %d: compareRTT = %d, want %d", i, got, c.want)
+		}
+	}
+	if sortConfig.label(lossWindow) != "config" || sortRTT.label(lossTotal) != "RTT" || sortLoss.label(lossTotal) != "LOSS" {
+		t.Error("sort labels")
+	}
+}
+
+// ---------------------------------------------------------
+// ?：說明畫面
+// ---------------------------------------------------------
+
+func TestHelpToggle(t *testing.T) {
+	m := testModel(t, 120)
+	before := m.cfg.Devices[0].Snapshot().Snt
+	m = press(m, "?")
+	if !m.help {
+		t.Fatal("? should open help")
+	}
+	v := m.View()
+	for _, want := range []string{"KEYS", "Mouse wheel", "Reset statistics", "?/Esc: close help"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("help view lacks %q:\n%s", want, v)
+		}
+	}
+	if strings.Contains(v, "HiNet") || strings.Contains(v, "a-very-long") {
+		t.Errorf("help should replace the target rows:\n%s", v)
+	}
+
+	// 說明開啟時其他按鍵與滾輪一律忽略
+	for _, k := range []string{"tab", "l", "s", "r", "j", "end"} {
+		m = press(m, k)
+	}
+	next, _ := m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelDown, Action: tea.MouseActionPress})
+	m = next.(model)
+	if m.cols != colsBoth || m.loss != lossWindow || m.sort != sortConfig || m.offset != 0 || !m.help {
+		t.Errorf("keys should be ignored while help is open: %+v", m)
+	}
+	if m.cfg.Devices[0].Snapshot().Snt != before {
+		t.Error("r must not reset while help is open")
+	}
+	if _, cmd := m.Update(runes("q")); count[tea.QuitMsg](collect(cmd)) != 1 {
+		t.Error("q should still quit from help")
+	}
+
+	if press(m, "?").help {
+		t.Error("? should close help")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if next.(model).help {
+		t.Error("Esc should close help")
+	}
+	// Esc 在一般畫面沒有作用
+	if next, _ := testModel(t, 120).Update(tea.KeyMsg{Type: tea.KeyEsc}); next.(model).help {
+		t.Error("Esc outside help should do nothing")
+	}
+}
+
+func TestHelpLinesFit(t *testing.T) {
+	for width := 1; width <= 120; width++ {
+		for rows := 1; rows <= len(helpKeys)+2; rows++ {
+			lines := helpLines(width, rows)
+			if len(lines) > rows || len(lines) > len(helpKeys) {
+				t.Fatalf("width %d rows %d: %d lines", width, rows, len(lines))
+			}
+			for _, l := range lines {
+				if w := lipgloss.Width(l); w > width {
+					t.Fatalf("width %d rows %d: %q is %d cells", width, rows, l, w)
+				}
+			}
+		}
+	}
+	lines := helpLines(120, 3)
+	if len(lines) != 3 || !strings.Contains(lines[2], "... 8 more") {
+		t.Errorf("truncated help should say how many keys are hidden: %q", lines)
+	}
+	if lines := helpLines(120, len(helpKeys)); strings.Contains(strings.Join(lines, "\n"), "more") {
+		t.Errorf("help that fits should not mention more: %q", lines)
+	}
+}
+
+func TestFooterKeyHintsFirst(t *testing.T) {
+	for width := 30; width <= 200; width += 10 {
+		m := presetModel(t, width, 20) // 需要捲動，頁尾最長
+		m.sort = sortLoss
+		v := m.View()
+		footer := v[strings.LastIndex(v, "\n")+1:]
+		if !strings.Contains(footer, "?: help") {
+			t.Errorf("width %d: footer lost the help hint: %q", width, footer)
+		}
+		if width >= 100 && !strings.Contains(footer, "Unit: ms") {
+			t.Errorf("width %d: footer should fit entirely: %q", width, footer)
+		}
+	}
+}
+
+// ---------------------------------------------------------
+// 滑鼠滾輪
+// ---------------------------------------------------------
+
+func TestMouseWheelScrolls(t *testing.T) {
+	m := presetModel(t, 120, 20)
+	wheel := func(b tea.MouseButton) {
+		t.Helper()
+		next, cmd := m.Update(tea.MouseMsg{Button: b, Action: tea.MouseActionPress})
+		if cmd != nil {
+			t.Errorf("wheel should not return a command")
+		}
+		m = next.(model)
+	}
+	wheel(tea.MouseButtonWheelDown)
+	wheel(tea.MouseButtonWheelDown)
+	if m.offset != 2*wheelRows {
+		t.Errorf("two notches down: offset %d", m.offset)
+	}
+	wheel(tea.MouseButtonWheelUp)
+	if m.offset != wheelRows {
+		t.Errorf("one notch up: offset %d", m.offset)
+	}
+	wheel(tea.MouseButtonWheelLeft) // 其他滑鼠事件不動
+	wheel(tea.MouseButtonLeft)
+	if m.offset != wheelRows {
+		t.Errorf("non-wheel events should not scroll: offset %d", m.offset)
+	}
+	wheel(tea.MouseButtonWheelUp)
+	wheel(tea.MouseButtonWheelUp)
+	if m.offset != 0 {
+		t.Errorf("wheel up should clamp at 0: %d", m.offset)
+	}
+	last := m.clampOffset(len(m.cfg.Devices))
+	for range 20 {
+		wheel(tea.MouseButtonWheelDown)
+	}
+	if m.offset != last {
+		t.Errorf("wheel down should clamp at %d: %d", last, m.offset)
+	}
+}
+
+// ---------------------------------------------------------
+// 等待第一筆結果的轉圈動畫
+// ---------------------------------------------------------
+
+func TestSpinnerTicksOnlyWhilePending(t *testing.T) {
+	cfg, err := monitor.LoadConfig([]byte("devices:\n  - name: a\n    ip: \"192.0.2.1\"\n  - name: \"---\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := cfg.Devices[0]
+	if !pending(d.Snapshot()) {
+		t.Fatal("precondition: target should await its first result")
+	}
+
+	// New 依目前狀態決定是否動畫，Init 與之一致
+	nm := New(cfg, "h", "v").(model)
+	if !nm.spinning || count[spinMsg](collect(nm.Init())) != 1 {
+		t.Error("New/Init should start the spinner while a target is pending")
+	}
+
+	var m tea.Model = model{cfg: cfg, width: 80, height: 20}
+	m, cmd := m.Update(dataMsg{})
+	if count[spinMsg](collect(cmd)) != 1 || !m.(model).spinning {
+		t.Fatal("dataMsg with a pending target should start the spinner")
+	}
+	// 已在動畫中：不再排第二條 tick 鏈
+	m, cmd = m.Update(dataMsg{})
+	if count[spinMsg](collect(cmd)) != 0 {
+		t.Error("a running spinner should not be scheduled twice")
+	}
+	frame := m.(model).spinFrame
+	m, cmd = m.Update(spinMsg{})
+	if m.(model).spinFrame != (frame+1)%len(spinFrames) || count[spinMsg](collect(cmd)) != 1 {
+		t.Error("spinMsg should advance and schedule the next frame")
+	}
+
+	// 第一筆結果到達：下一個 spinMsg 停止動畫，之後的 dataMsg 也不再排程
+	d.UpdateStats(5, true, true)
+	m, cmd = m.Update(spinMsg{})
+	if cmd != nil || m.(model).spinning {
+		t.Error("spinner should stop once no target is pending")
+	}
+	_, cmd = m.Update(dataMsg{})
+	if count[spinMsg](collect(cmd)) != 0 {
+		t.Error("no pending target: dataMsg must not schedule spinner ticks")
+	}
+	if New(cfg, "h", "v").(model).spinning {
+		t.Error("New should not spin without pending targets")
+	}
+}
+
+func TestRowIndicator(t *testing.T) {
+	for frame := range 2 * len(spinFrames) {
+		got := rowIndicator(monitor.Snapshot{Loading: true}, frame)
+		if got != spinFrames[frame%len(spinFrames)]+" " {
+			t.Errorf("frame %d: %q", frame, got)
+		}
+	}
+	if got := rowIndicator(monitor.Snapshot{DNSFail: true}, 1); got != "  " {
+		t.Errorf("DNS failure should stay static: %q", got)
+	}
+	if got := rowIndicator(monitor.Snapshot{Loading: true, DNSFail: true}, 1); got != "> " {
+		t.Errorf("DNS failure while loading should not spin: %q", got)
+	}
+	if got := rowIndicator(monitor.Snapshot{Loading: true, Snt: 3}, 1); got != "> " {
+		t.Errorf("a fallback probe in flight keeps the static arrow: %q", got)
+	}
+	if got := rowIndicator(monitor.Snapshot{Snt: 3}, 1); got != "  " {
+		t.Errorf("idle row: %q", got)
+	}
+
+	// 畫面上等待中的列顯示目前影格
+	m := presetModel(t, 120, 20)
+	m.spinFrame = 1
+	if v := m.View(); !strings.Contains(v, "\n"+spinFrames[1]+" ") {
+		t.Errorf("pending rows should show the spinner:\n%s", v)
+	}
+}
+
+// ---------------------------------------------------------
+// Fuzz：格式化輸出的寬度與丟包規則
+// ---------------------------------------------------------
+
+func FuzzFormatLoss(f *testing.F) {
+	for _, r := range []float64{0, 1e-9, 0.05, 0.1, 9.99, 10, 99.99, 100, 100.5, -1, math.NaN(), math.Inf(1), math.Inf(-1), math.SmallestNonzeroFloat64, math.Nextafter(100, 0)} {
+		f.Add(r)
+	}
+	f.Fuzz(func(t *testing.T, rate float64) {
+		got := formatLoss(rate)
+		if lipgloss.Width(got) > lossW || len(got) > lossW {
+			t.Fatalf("formatLoss(%v) = %q exceeds %d", rate, got, lossW)
+		}
+		switch {
+		case math.IsNaN(rate):
+			if got != "-" {
+				t.Fatalf("formatLoss(NaN) = %q, want -", got)
+			}
+		case rate > 0 && got == "0%":
+			t.Fatalf("formatLoss(%v) = 0%% for non-zero loss", rate)
+		case rate > 0 && rate < 100 && got == "100%":
+			t.Fatalf("formatLoss(%v) rounds up to 100%%", rate)
+		case rate <= 0 && got != "0%":
+			t.Fatalf("formatLoss(%v) = %q, want 0%%", rate, got)
+		case rate >= 100 && got != "100%":
+			t.Fatalf("formatLoss(%v) = %q, want 100%%", rate, got)
+		}
+	})
+}
+
+func FuzzCompactCount(f *testing.F) {
+	for _, n := range []int{0, 99_999, 100_000, 9_999_999, 10_000_000, 9_999_999_999, 10_000_000_000, math.MaxInt32, math.MaxInt} {
+		f.Add(n)
+	}
+	f.Fuzz(func(t *testing.T, n int) {
+		if n < 0 {
+			t.Skip()
+		}
+		if got := compactCount(n); len(got) > 5 {
+			t.Fatalf("compactCount(%d) = %q exceeds 5 chars", n, got)
+		}
+	})
+}

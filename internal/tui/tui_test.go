@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -28,7 +29,7 @@ devices:
 		t.Fatal(err)
 	}
 	d := cfg.Devices
-	for i := 0; i < 150; i++ {
+	for i := range 150 {
 		d[0].UpdateStats(float64(i), i%7 != 0, true)
 	}
 	d[1].UpdateStats(12345.678, true, false)
@@ -153,13 +154,21 @@ func press(m model, key string) model {
 func TestViewFitsHeight(t *testing.T) {
 	for height := 8; height <= 60; height++ {
 		m := presetModel(t, 120, height)
-		for _, key := range []string{"", "pgdown", "end"} {
+		for _, key := range []string{"", "pgdown", "end", "s", "end", "s", "pgdown", "s", "end", "?", "?"} {
 			if key != "" {
 				m = press(m, key)
 			}
 			if n := strings.Count(m.View(), "\n") + 1; n > height {
-				t.Fatalf("height %d after %q: %d lines", height, key, n)
+				t.Fatalf("height %d after %q (sort %d help %v): %d lines", height, key, m.sort, m.help, n)
 			}
+		}
+	}
+	// 說明畫面在矮視窗也不超出高度
+	for height := 1; height <= 30; height++ {
+		m := presetModel(t, 120, height)
+		m.help = true
+		if n := strings.Count(m.View(), "\n") + 1; n > max(height, chromeRows+1) {
+			t.Fatalf("help at height %d: %d lines", height, n)
 		}
 	}
 }
@@ -219,18 +228,34 @@ func TestTabCyclesColumns(t *testing.T) {
 }
 
 func TestViewFitsWidthAllModes(t *testing.T) {
+	check := func(m model, what string) {
+		t.Helper()
+		for i, line := range strings.Split(m.View(), "\n") {
+			if w := lipgloss.Width(line); w > m.width {
+				t.Fatalf("%s width %d: line %d is %d cells", what, m.width, i, w)
+			}
+		}
+	}
 	for cols := range colModes {
 		for lm := range lossModes {
-			for width := 20; width <= 200; width++ {
-				m := testModel(t, width)
-				m.cols, m.loss = cols, lm
-				for i, line := range strings.Split(m.View(), "\n") {
-					if w := lipgloss.Width(line); w > width {
-						t.Fatalf("cols %d loss %d width %d: line %d is %d cells", cols, lm, width, i, w)
-					}
+			for sm := range sortModes {
+				for width := 20; width <= 200; width++ {
+					m := testModel(t, width)
+					m.cols, m.loss, m.sort = cols, lm, sm
+					m.spinFrame = width % len(spinFrames)
+					check(m, fmt.Sprintf("cols %d loss %d sort %d", cols, lm, sm))
 				}
 			}
 		}
+	}
+	// 說明畫面與等待中的目標（轉圈指示）
+	for width := 20; width <= 200; width++ {
+		m := testModel(t, width)
+		m.help = true
+		check(m, "help")
+		p := presetModel(t, width, 20)
+		p.spinFrame = 3
+		check(p, "pending")
 	}
 }
 
@@ -466,7 +491,7 @@ func TestLossWindowDimUntilFull(t *testing.T) {
 	if lossCellStyle(lossTotal, ds) != &downStyle {
 		t.Error("total loss keeps its severity color")
 	}
-	for i := 0; i < monitor.WindowSize; i++ {
+	for range monitor.WindowSize {
 		d.UpdateStats(5, true, true)
 	}
 	if lossCellStyle(lossWindow, d.Snapshot()) != nil {
@@ -483,7 +508,7 @@ func TestJitterNeedsAPair(t *testing.T) {
 	}
 	l := computeLayout(120, colsBoth, lossW)
 	// 欄位：名稱、位址、LOSS50、RTT、AVG、JIT、HISTORY
-	row := renderRow(l, ds, colsBoth, lossWindow, flashNone)
+	row := renderRow(l, ds, colsBoth, lossWindow, flashNone, 0)
 	if f := strings.Fields(row); len(f) < 6 || f[3] != "5.00" || f[5] != "-" {
 		t.Errorf("JIT should be - without a pair: %q", row)
 	}
@@ -521,7 +546,7 @@ func FuzzTruncWidth(f *testing.F) {
 		if !utf8.ValidString(s) {
 			t.Skip()
 		}
-		w = w % 64
+		w %= 64
 		if got := lipgloss.Width(truncWidth(s, w)); got > max(w, 0) {
 			t.Fatalf("truncWidth(%q, %d) is %d cells", s, w, got)
 		}

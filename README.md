@@ -17,6 +17,7 @@ Inspired by [upa/deadman](https://github.com/upa/deadman).
 - **Responsive TUI** (Bubble Tea + Lipgloss) — columns adapt to the terminal width, CJK-aware, never overflow
 - **Socket-reuse ping engine** (`pro-bing`, infinite-send mode) — every probe tracked by sequence number
 - **Metrics** — loss % (recent window or total, `l` to switch), last RTT, moving-average RTT, jitter, sparkline history
+- **Sort, reset and help** — sort by loss or RTT (`s`), reset all statistics (`r`), list every key (`?`); mouse-wheel scrolling
 - **Fallback** to the OS `ping` command when raw ICMP is unavailable
 - **DNS resolution** — give a hostname, an IP, or a display name plus `host`; hostnames prefer IPv4
 - **22 embedded presets** (DNS, cloud, CDN, backbone, gaming, streaming, …) chosen at runtime (`-preset`), or an external `-config` file
@@ -70,11 +71,15 @@ Without `-preset`, a binary renamed to `go-deadman-<preset>` (e.g. `go-deadman-t
 | `↑` `↓` / `k` `j` | Scroll one row |
 | `PgUp` `PgDn` / `b` `f` / `Space` | Scroll one page |
 | `Home` `End` / `g` `G` | Jump to top / bottom |
+| Mouse wheel | Scroll three rows per notch |
 | `Tab` | Cycle name columns: HOSTNAME + ADDRESS → HOSTNAME only → ADDRESS only (frees width for HISTORY) |
 | `l` | Cycle the loss column: `LOSS50` (last 50 probes) → `LOSS` (since start) → `LOST/SNT` (counts) |
+| `s` | Cycle the sort: config order → LOSS (worst first, by the current loss column; ties by RTT) → RTT (slowest first; failed and not-yet-answered targets on top). The sorted column's header gets `▼`, and separator rows are hidden while sorted |
+| `r` | Reset the statistics of every target (loss, SNT, RTT, AVG, JIT, HISTORY); names, addresses and the probe mode stay |
+| `?` | Show the help screen in place of the target list; `?` or `Esc` closes it, and other keys except `q` are ignored while it is open |
 | `q` / `Ctrl+C` | Quit (stops all probes and `ping` child processes) |
 
-The list scrolls when it is taller than the terminal; the footer then shows `Rows a-b/n`. When a target goes down its row flashes red for a second (green when it recovers), and the terminal tab title shows `go-deadman — N down`, so a background tab still tells you something is wrong. Targets whose hostname fails to resolve show `unresolved` as the address and `DNS RESOLVE FAILED, retrying` in HISTORY, and are retried with backoff (5 s doubling to 60 s), so they start pinging on their own once DNS works.
+The footer starts with `?: help`; the list scrolls when it is taller than the terminal, and the footer then shows `Rows a-b/n` (and `Sort: …` while sorted). Mouse wheel support turns on the terminal's mouse reporting, so in some terminals selecting text needs a modifier (usually `Shift`; `Option` in macOS Terminal and iTerm2). A target that is still resolving or waiting for its first reply shows a small spinner at the start of its row. When a target goes down its row flashes red for a second (green when it recovers), and the terminal tab title shows `go-deadman — N down`, so a background tab still tells you something is wrong. Targets whose hostname fails to resolve show `unresolved` as the address and `DNS RESOLVE FAILED, retrying` in HISTORY, and are retried with backoff (5 s doubling to 60 s), so they start pinging on their own once DNS works.
 
 ### Native ICMP vs fallback
 
@@ -166,7 +171,7 @@ The file is validated at startup (interval, jitter range, each entry has a name,
 
 | Column | Meaning |
 |---|---|
-| **LOSS50** / **LOSS** / **LOST/SNT** | One column, cycled with `l`. `LOSS50` (default): loss over the last 50 settled probes. `LOSS`: lost ÷ SNT since start. `LOST/SNT`: the raw counts (shortened to `k`/`M` past 100 000). Non-zero loss is never shown as `0%` (`<0.1%`, one decimal below 10%), and is never rounded up to `100%`. Yellow below 5%, red from 5% (the counts view is colored by total loss); `LOSS50` stays dim until 50 probes have settled, since early percentages rest on few samples |
+| **LOSS50** / **LOSS** / **LOST/SNT** | One column, cycled with `l`. `LOSS50` (default): loss over the last 50 settled probes. `LOSS`: lost ÷ SNT since start. `LOST/SNT`: the raw counts (shortened to `k`/`M`/`G`… past 100 000). Non-zero loss is never shown as `0%` (`<0.1%`, one decimal below 10%), and is never rounded up to `100%`. Yellow below 5%, red from 5% (the counts view is colored by total loss); `LOSS50` stays dim until 50 probes have settled, since early percentages rest on few samples |
 | **RTT** | Most recent successful RTT, colored like HISTORY (green < 50 ms, yellow < 150 ms, red ≥ 150 ms); **`FAIL`** (row in red) when the latest probe failed |
 | **AVG** | Mean of the last 50 successful RTTs |
 | **JIT** | Mean absolute difference between RTTs of *adjacent successful* probes (last 50 pairs); a lost probe breaks the pair, and JIT shows `-` until there is a pair. Same rule in native and fallback mode |
@@ -203,7 +208,7 @@ go-winres make --in winres/winres.json --out cmd/go-deadman/rsrc --product-versi
 |---|---|
 | `cmd/go-deadman/` | Entry point: flags, config source, program start |
 | `internal/monitor/` | Config loading/validation, ping workers (`probeTracker`, Windows `IcmpSendEcho`, fallback), per-target statistics |
-| `internal/tui/` | Bubble Tea model, width-aware layout, scrolling, rendering |
+| `internal/tui/` | Bubble Tea model, width-aware layout, scrolling, sorting, help, state-change alerts, rendering |
 | `presets/` | Target lists (`*.yaml`), all embedded and selected at runtime |
 | `winres/` | Windows icon and version-info manifest |
 

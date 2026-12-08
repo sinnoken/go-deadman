@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"math"
+	"strconv"
 
 	"github.com/charmbracelet/lipgloss"
 
@@ -34,12 +35,13 @@ func (lm lossMode) label() string {
 	}
 }
 
-// width 是 LOSS 欄在此模式下的寬度（容納表頭與最長的值）
+// width 是 LOSS 欄在此模式下的寬度：容納最長的值，以及表頭加上排序標記，
+// 因此切換排序時欄寬不變
 func (lm lossMode) width() int {
 	if lm == lossCount {
-		return lossCntW
+		return max(lossCntW, lipgloss.Width(lm.label()+sortMark))
 	}
-	return max(lossW, lipgloss.Width(lm.label()))
+	return max(lossW, lipgloss.Width(lm.label()+sortMark))
 }
 
 // rate 是用來上色的丟包率；次數模式以累計丟包率為準
@@ -61,16 +63,19 @@ func (lm lossMode) cell(ds monitor.Snapshot) string {
 	}
 }
 
-// compactCount 讓次數在長時間執行後仍放得進 lossCntW：每個數字最多 5 字元
+// compactCount 讓次數在長時間執行後仍放得進 lossCntW：非負數最多 5 字元。
+// 100000 起以 k、M、G、T、P 縮寫（最多 4 位數加單位）；64 位元 int 的上限是 9223P
 func compactCount(n int) string {
-	switch {
-	case n < 100_000:
-		return fmt.Sprint(n)
-	case n < 10_000_000:
-		return fmt.Sprintf("%dk", n/1000)
-	default:
-		return fmt.Sprintf("%dM", n/1_000_000)
+	if n < 100_000 {
+		return strconv.Itoa(n)
 	}
+	const units = "kMGTP"
+	div, i := 1000, 0
+	for n/div >= 10_000 {
+		div *= 1000
+		i++
+	}
+	return fmt.Sprintf("%d%c", n/div, units[i])
 }
 
 // lossCellStyle 是正常列 LOSS 欄的顏色：LOSS50 尚未累積滿 WindowSize 筆時以灰色表示
@@ -82,10 +87,10 @@ func lossCellStyle(lm lossMode, ds monitor.Snapshot) *lipgloss.Style {
 	return lossStyle(lm.rate(ds))
 }
 
-// lossStyle 依丟包率上色：0 不上色、<5% 黃、其餘紅
+// lossStyle 依丟包率上色：0（或無法計算的 NaN）不上色、<5% 黃、其餘紅
 func lossStyle(rate float64) *lipgloss.Style {
 	switch {
-	case rate <= 0:
+	case rate <= 0 || math.IsNaN(rate):
 		return nil
 	case rate < 5:
 		return &warnStyle
@@ -95,9 +100,11 @@ func lossStyle(rate float64) *lipgloss.Style {
 }
 
 // formatLoss 回傳最多 5 字元的丟包率字串；非零丟包永遠不會顯示成 0%，
-// 未滿 100% 也不會被進位成 100%。
+// 未滿 100% 也不會被進位成 100%。無法計算的 NaN 顯示 "-"，負值與超過 100 的值夾在 0%～100%。
 func formatLoss(rate float64) string {
 	switch {
+	case math.IsNaN(rate):
+		return "-"
 	case rate <= 0:
 		return "0%"
 	case rate < 0.1:

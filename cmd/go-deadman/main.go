@@ -109,7 +109,8 @@ func main() {
 
 // realUI 以全螢幕模式執行畫面，直到使用者離開
 func realUI(m tea.Model) error {
-	_, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
+	// 開啟滑鼠回報以支援滾輪捲動；部分終端機因此需按住 Shift（macOS 為 Option）才能選取文字
+	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	return err
 }
 
