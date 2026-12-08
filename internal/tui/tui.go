@@ -97,11 +97,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case dataMsg:
 		// 本次已重繪；等一個 frame 再接收下一批更新
 		alert := m.trackStates(m.clock())
-		return m, tea.Batch(tea.Tick(time.Second/renderFPS, func(time.Time) tea.Msg { return frameMsg{} }), alert, m.startSpinner())
+		// 先取得 cmd 再回傳 m：startSpinner 會修改 m，不依賴 return 運算式的求值順序
+		spin := m.startSpinner()
+		return m, tea.Batch(tea.Tick(time.Second/renderFPS, func(time.Time) tea.Msg { return frameMsg{} }), alert, spin)
 	case spinMsg:
-		return m, m.advanceSpinner()
+		cmd := m.advanceSpinner()
+		return m, cmd
 	case flashEndMsg:
-		return m, m.expireFlashes(m.clock())
+		cmd := m.expireFlashes(m.clock())
+		return m, cmd
 	case frameMsg:
 		return m, waitForUpdate()
 	}

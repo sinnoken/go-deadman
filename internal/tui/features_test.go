@@ -516,3 +516,19 @@ func FuzzCompactCount(f *testing.F) {
 		}
 	})
 }
+
+func TestResetKeepsDownCountInTitle(t *testing.T) {
+	m := testModel(t, 120) // d[1] 最近一次失敗、d[3] DNS 失敗 → 2 down
+	next, _ := m.Update(dataMsg{})
+	m = next.(model)
+	if m.title != "go-deadman — 2 down" {
+		t.Fatalf("before reset: %q", m.title)
+	}
+	m = press(m, "r")
+	next, _ = m.Update(dataMsg{})
+	m = next.(model)
+	// d[1] 重設後尚無結果，沿用上次的斷線狀態；d[3] 仍是 DNS 失敗
+	if m.title != "go-deadman — 2 down" {
+		t.Fatalf("after reset the down count should not drop until new results: %q", m.title)
+	}
+}

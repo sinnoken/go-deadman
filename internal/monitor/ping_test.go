@@ -85,7 +85,7 @@ func TestPingArgs(t *testing.T) {
 	ip := "192.0.2.1"
 	cases := map[string][]string{
 		"windows": {"-n", "1", "-w", "1500", ip},
-		"darwin":  {"-c", "1", "-W", "1500", ip},
+		"darwin":  {"-c", "1", "-W", "1500", "-t", "2", ip},
 		"linux":   {"-c", "1", "-W", "2", ip},
 	}
 	for goos, want := range cases {

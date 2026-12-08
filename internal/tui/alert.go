@@ -61,6 +61,10 @@ func (m *model) trackStates(now time.Time) tea.Cmd {
 		}
 		ds := d.Snapshot()
 		if !ds.DNSFail && ds.Snt == 0 {
+			// 尚無結果（例如剛按 r 重設）：沿用上一個已知狀態計入標題，避免斷線數短暫歸零
+			if m.state[d] {
+				down++
+			}
 			continue
 		}
 		cur := isDown(ds)

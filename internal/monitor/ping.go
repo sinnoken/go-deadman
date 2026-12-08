@@ -266,7 +266,10 @@ func pingArgs(goos, ip string, timeout time.Duration) []string {
 	case "windows":
 		return []string{"-n", "1", "-w", ms, ip}
 	case "darwin":
-		return []string{"-c", "1", "-W", ms, ip} // macOS 的 -W 單位為毫秒
+		// macOS 的 -W 單位為毫秒，但只限制等待回覆、不縮短結束前的等待（實測約 2 秒）；
+		// 另以 -t（秒）限制整體時間
+		sec := strconv.FormatFloat(math.Ceil(timeout.Seconds()), 'f', 0, 64)
+		return []string{"-c", "1", "-W", ms, "-t", sec, ip}
 	default:
 		sec := strconv.FormatFloat(math.Ceil(timeout.Seconds()), 'f', 0, 64)
 		return []string{"-c", "1", "-W", sec, ip}
