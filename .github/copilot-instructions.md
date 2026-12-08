@@ -112,9 +112,9 @@ path is `go-deadman`, so `go install ...@vX` does not work.
     session and macOS its own unprivileged ICMP datagram session
     (`icmp_darwin.go`, `IP_DONTFRAG`, 256 KiB socket buffers so EMSGSIZE means
     DF, random ID + 64-bit token to tell its replies apart, packet code in the
-    untagged `icmp_echo.go`); other OSes fall back to the system ping for an
-    IPv4 DF target (`-D` on macOS, `-f` on Windows, `-M do` on Linux; busybox has
-    no `-M`). Windows native passes `IP_OPTION_INFORMATION{Flags: IP_FLAG_DF}`
+    untagged `icmp_echo.go`); other OSes (e.g. FreeBSD), or a native session
+    that cannot open, fall back to the system ping for an IPv4 DF target
+    (`-D` on macOS, `-f` on Windows, `-M do` on Linux; busybox has no `-M`). Windows native passes `IP_OPTION_INFORMATION{Flags: IP_FLAG_DF}`
     and reads status 11009 as frag-needed; pro-bing's EMSGSIZE send error and
     the system ping's ASCII "frag needed / message too long / needs to be
     fragmented / mtu=" (`parsePing`, only when DF is on) record FRAG via

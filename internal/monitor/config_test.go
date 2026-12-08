@@ -171,3 +171,20 @@ devices:
 		t.Error("a labelled separator still cannot carry an ip")
 	}
 }
+
+func TestDashNamedTargetIsNotSeparator(t *testing.T) {
+	cfg, err := LoadConfig([]byte("devices:\n  - name: \"---router\"\n    ip: 192.0.2.1\n  - name: \"--\"\n    ip: 192.0.2.2\n"))
+	if err != nil {
+		t.Fatalf("names that merely start with dashes are targets: %v", err)
+	}
+	for _, d := range cfg.Devices {
+		if d.IsSeparator() {
+			t.Errorf("%q must not be a separator", d.Name)
+		}
+	}
+	for name, want := range map[string]bool{"---": true, "------": true, "--- Cloud": true, "---\tCloud": true, "---router": false, "--": false, "-- x": false, "router": false} {
+		if got := isSeparatorName(name); got != want {
+			t.Errorf("isSeparatorName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

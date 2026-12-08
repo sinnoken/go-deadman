@@ -79,6 +79,14 @@ jobs:
           version: v2.15.0
           args: --timeout=5m
 
+      # 平台專屬檔案（icmp_windows.go、icmp_darwin.go）只有在對應 GOOS 下才會被檢查
+      - name: golangci-lint (darwin, windows)
+        run: |
+          for os in darwin windows; do
+            echo "== GOOS=$os"
+            GOOS=$os golangci-lint run --timeout=5m ./...
+          done
+
       - name: govulncheck
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
@@ -119,8 +127,8 @@ jobs:
 
       - run: go test -count=1 ./...
 
-  # macOS 沒有專屬程式碼（與 Linux 同走 pro-bing，darwin 已在 test job 中 vet），
-  # 而 macOS runner 常大排長龍，所以 PR 不跑、也不列為必要檢查；push 到 main、tag 與手動觸發才跑，
+  # macOS 專屬程式碼只有 icmp_darwin.go（DF 的 native session），已在 lint job 以 GOOS=darwin 檢查；
+  # macOS runner 常大排長龍，所以 PR 不跑、也不列為必要檢查；push 到 main、tag 與手動觸發才跑，
   # 發版的 build 不等它：darwin 執行檔本來就在 ubuntu 交叉編譯（Go linker 會自動 ad-hoc 簽章），
   # 等 macOS runner 曾讓 v1.17.0 的 Release 卡住數小時
   test-macos:

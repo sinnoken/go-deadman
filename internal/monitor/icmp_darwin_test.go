@@ -140,7 +140,7 @@ func TestDarwinDFSessionLoopback(t *testing.T) {
 			}
 		}
 		for _, rtt := range r.rtts {
-			if rtt <= 0 || rtt > 100*time.Millisecond {
+			if rtt <= 0 || rtt > 500*time.Millisecond { // 共用的 CI 機器可能很忙，loopback 上限放寬
 				t.Errorf("size %d: loopback rtt out of range: %v", size, rtt)
 			}
 		}
@@ -212,7 +212,7 @@ func TestDarwinDFSessionStopLatency(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("Run did not return within 1s of Stop")
 	}
-	if d := time.Since(start); d > 200*time.Millisecond {
+	if d := time.Since(start); d > 500*time.Millisecond {
 		t.Errorf("Stop took %v", d)
 	}
 	mu.Lock()

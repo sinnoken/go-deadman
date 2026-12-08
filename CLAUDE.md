@@ -21,7 +21,7 @@ go test ./internal/monitor -run '^TestName$' -count=1
 - `-race` 需要 cgo；本機沒有 cgo（例如 Windows）就交給 CI 跑。CI 的 race 測試與 `internal/monitor` 覆蓋率門檻是同一次 `go test`。
 - CI 會執行 `go mod tidy -diff` 與 `gofmt -l .`，go.mod 沒 tidy 或沒跑 gofmt 都會失敗。
 - CI 的 action 都鎖 commit SHA、工具都鎖版本；更新時一併更新註解中的版本號。golangci-lint 的 linter 設定在 `.golangci.yml`。
-- main 的 ruleset 要求的必要檢查是彙總 job「Test, lint and security scan」（`gate`）與「Test on windows-latest」，改名前要先改 ruleset。macOS 測試是獨立 job、PR 不跑（runner 常排很久，且沒有 macOS 專屬程式碼），只在 push 到 main、tag 與手動觸發時跑，發版的 build 不等它（darwin 執行檔在 ubuntu 交叉編譯，等 macOS runner 曾讓 Release 卡住數小時）；OS 測試不要寫成 matrix，因為被 `if` 略過的 matrix job 名稱不會展開，對不上必要檢查。PR 觸發不可加 `paths-ignore`，否則只改文件的 PR 永遠等不到必要檢查。每個 job 都要設 `timeout-minutes`。
+- main 的 ruleset 要求的必要檢查是彙總 job「Test, lint and security scan」（`gate`）與「Test on windows-latest」，改名前要先改 ruleset。macOS 測試是獨立 job、PR 不跑（runner 常排很久；macOS 專屬的 `icmp_darwin.go` 由 lint job 以 GOOS=darwin 檢查），只在 push 到 main、tag 與手動觸發時跑，發版的 build 不等它（darwin 執行檔在 ubuntu 交叉編譯，等 macOS runner 曾讓 Release 卡住數小時）；OS 測試不要寫成 matrix，因為被 `if` 略過的 matrix job 名稱不會展開，對不上必要檢查。PR 觸發不可加 `paths-ignore`，否則只改文件的 PR 永遠等不到必要檢查。每個 job 都要設 `timeout-minutes`。
 
 ## 架構重點
 
@@ -33,7 +33,7 @@ go test ./internal/monitor -run '^TestName$' -count=1
 - `LoadConfig` 負責驗證與標記分隔列（名稱以 `---` 開頭；`--- Cloud edge` 的群組名稱由 `SeparatorLabel()` 取得，畫面顯示成群組標題）。`isSep` 在 worker 啟動前設定、之後唯讀，所以 `IsSeparator()` 不需加鎖；其他 Device 欄位一律經 `mu` 存取，畫面透過 `Snapshot()` 讀取。
 - 兩條 ping 路徑的結果都只能經 `Device.UpdateStats` 寫入。native 路徑以 `probeTracker` 讓每個序號只結算一次；`OnSend` 與 `OnRecv` 共用同一個 channel，以保證處理順序。
 - worker 的生命週期由 `main` 控制：`cfg.Start(ctx)` 啟動，結束時 cancel 並等待（最多 2 秒）。新增任何會等待或阻塞的程式碼，都要能被 ctx 中斷（用 `sleepCtx`、`CommandContext`、`DefaultResolver` 的 ctx 版本）。
-- 封包大小與 DF（`probe.go`）：`Config.SetProbe` 變更後 worker 會重建 session、統計重設，舊設定的結果以 probe epoch 丟棄；DF 只對 IPv4 有效，pro-bing 只在 Linux 能設 DF，其他平台的 IPv4 DF 改走系統 ping。細節見 copilot-instructions。
+- 封包大小與 DF（`probe.go`）：`Config.SetProbe` 變更後 worker 會重建 session、統計重設，舊設定的結果以 probe epoch 丟棄；DF 只對 IPv4 有效：Linux 由 pro-bing 設定，Windows 與 macOS 用自己的 native session，其他平台（例如 FreeBSD）或 native 無法開啟時改走系統 ping。細節見 copilot-instructions。
 - 測試替換點：`newEchoSession`、`runPing`（皆帶 `ProbeOptions`）、`lookupIP`、`lookupAddr`、`dnsRetryMin/Max`。有計時的 worker 測試在 `testing/synctest` 的假時間中執行；`LoadConfig` 也要在 bubble 內呼叫；替換點要在外層 `t` 上替換，等 `synctest.Test` 結束、所有 goroutine 都退出後才還原（bubble 內的 worker 用 `goWorker` 啟動），否則 CI 的 `-race` 會抓到。覆蓋率門檻：`internal/monitor` ≥ 80%、`internal/tui` ≥ 90%（CI 檢查）；測試以 `-shuffle=on` 執行，不可依賴執行順序。preset 規則（檔頭、未知的鍵、README 表格一致）由 `presets/rules_test.go` 檢查。
 - 重繪是按需觸發：`signalUpdate()` → `monitor.Updates()` → tui 的 `dataMsg`，再以 `renderFPS` 節流。新增會改變畫面的狀態時，記得呼叫 `signalUpdate()`。動畫（`alert.go` 的閃爍）只在進行中排 tick，不可常駐計時重繪。
 - 列數超過 `height - chromeRows` 時以 `offset` 捲動；欄寬由 `computeLayout(width, colMode, lossW)` 分配，變窄時依序捨棄 HISTORY、JIT、AVG、ADDRESS、LOSS，第一欄與 RTT 永遠保留。`Tab` 切換名稱欄（`colMode`）、`l` 切換 LOSS 欄（`lossMode`）、`s` 排序（`sort.go`，只排 Snapshot、不動 `cfg.Devices`）、`r` 重設（`ResetStats`）、`?` 說明（`help.go`），新增欄位或模式時要讓 `TestViewFitsWidthAllModes` 涵蓋。文字寬度一律用 `lipgloss.Width`／`truncWidth`／`fitWidth` 計算（CJK 佔 2 格）。

@@ -95,7 +95,7 @@ func LoadConfig(data []byte) (Config, error) {
 		d.Name = strings.TrimSpace(d.Name)
 		d.IP = strings.TrimSpace(d.IP)
 		d.Host = strings.TrimSpace(d.Host)
-		if strings.HasPrefix(d.Name, separatorName) || d.Host == separatorName {
+		if isSeparatorName(d.Name) || d.Host == separatorName {
 			if d.IP != "" || d.Host != "" {
 				return cfg, fmt.Errorf("第 %d 個 device 是分隔列（%q），不可再帶 ip 或 host", i+1, separatorName)
 			}
@@ -131,4 +131,11 @@ func (c Config) Start(ctx context.Context) (wait func()) {
 		}
 	}
 	return wg.Wait
+}
+
+// isSeparatorName：三個以上的 "-"，可再接空白與群組名稱（"---"、"--- Cloud edge"）。
+// "---router" 這類以連字號開頭的一般名稱不算，避免既有設定被誤判成分隔列。
+func isSeparatorName(name string) bool {
+	rest := strings.TrimLeft(name, "-")
+	return len(name)-len(rest) >= len(separatorName) && (rest == "" || rest[0] == ' ' || rest[0] == '\t')
 }
