@@ -154,6 +154,8 @@ transpacific   9  Trans-Pacific path: East Asia, Pacific and US West (Vultr ping
 
 You can also switch presets while running: press `o`, pick one and press `Enter`. The probes of the old list stop and the new list starts with fresh statistics; the palette, probe size, Don't Fragment, timeout and interval in use (including changes made with `c`, `p`/`P`, `d` and `i`/`I`) carry over, so `-size`, `-df`, `-timeout` and `-palette` keep applying. When started with `-config`, switching replaces the file's targets with the preset.
 
+![preset menu](docs/screenshot-menu.png)
+
 **What these numbers mean.** A reply to ICMP echo shows the network path to that address is up; it does not prove the service behind it works. Many service targets (some SaaS, game and streaming entries in particular) resolve to a CDN edge near you, so you are measuring that edge, not the origin. Services that block or rate-limit ICMP were left out. Every target was checked from Taiwan (each YAML records the date); results from other networks may differ.
 
 ---
