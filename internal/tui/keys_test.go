@@ -229,3 +229,28 @@ func TestViewFitsWidthFrozenAndAscending(t *testing.T) {
 		}
 	}
 }
+
+// LOSS 同值（0%）時以 AVG 決定順序，而不是每秒跳動的最近一次 RTT
+func TestSortTieBreakers(t *testing.T) {
+	steadySlow := monitor.Snapshot{Snt: 50, HasRTT: true, LastRTT: 5, AvgRTT: 80}
+	steadyFast := monitor.Snapshot{Snt: 50, HasRTT: true, LastRTT: 90, AvgRTT: 10}
+	if c := sortLoss.compare(steadySlow, steadyFast, lossWindow); c >= 0 {
+		t.Errorf("LOSS tie: higher AVG should be worse even with a lower last RTT, got %d", c)
+	}
+	// AVG 同值時有丟包者較差
+	lossy := monitor.Snapshot{Snt: 2, Loss: 1, LossRate: 50, HasRTT: true, AvgRTT: 30}
+	clean := monitor.Snapshot{Snt: 2, LossRate: 0, HasRTT: true, AvgRTT: 30}
+	if c := sortAvg.compare(lossy, clean, lossTotal); c >= 0 {
+		t.Errorf("AVG tie: the target with loss should be worse, got %d", c)
+	}
+	// JIT 同值時比 AVG
+	a := monitor.Snapshot{HasRTT: true, HasJitter: true, Jitter: 2, AvgRTT: 50}
+	b := monitor.Snapshot{HasRTT: true, HasJitter: true, Jitter: 2, AvgRTT: 20}
+	if c := sortJit.compare(a, b, lossWindow); c >= 0 {
+		t.Errorf("JIT tie: higher AVG should be worse, got %d", c)
+	}
+	// 全部相同 → 0，由穩定排序維持設定順序
+	if c := sortLoss.compare(clean, clean, lossWindow); c != 0 {
+		t.Errorf("identical rows must compare equal, got %d", c)
+	}
+}

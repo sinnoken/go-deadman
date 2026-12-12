@@ -4,8 +4,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"go-deadman/internal/monitor"
 )
@@ -225,6 +227,104 @@ func TestNewStartsFromConfigPalette(t *testing.T) {
 		next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
 		if f := footerOf(next.(model).View()); !strings.HasSuffix(f, " "+name+" ") {
 			t.Errorf("footer = %q", f)
+		}
+	}
+}
+
+// colouredRunes 把含 SGR 的字串拆成可見字元與各自生效中的 SGR 參數（以分號串接；未上色為空字串）
+func colouredRunes(s string) (text []rune, colour []string) {
+	var cur []string
+	seqs := sgrsOf(s)
+	locs := sgrRe.FindAllStringIndex(s, -1)
+	for i := 0; i < len(s); {
+		if len(locs) > 0 && locs[0][0] == i {
+			if q := seqs[0]; q.reset() {
+				cur = nil
+			} else {
+				cur = append(cur, q.params...)
+			}
+			i = locs[0][1]
+			locs, seqs = locs[1:], seqs[1:]
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		text = append(text, r)
+		colour = append(colour, strings.Join(cur, ";"))
+		i += size
+	}
+	return text, colour
+}
+
+// openings 計算非 reset 的 SGR 數，即輸出中上色的段數
+func openings(s string) int {
+	n := 0
+	for _, q := range sgrsOf(s) {
+		if !q.reset() {
+			n++
+		}
+	}
+	return n
+}
+
+func TestHistorySingleRunForSameColour(t *testing.T) {
+	withANSI(t)
+	ds := snapshotOf(steady(10, 39, 10)...)
+	for p := range palettes {
+		h := renderHistory(ds, 30, p.paintFor(ds))
+		if got := openings(h); got != 1 {
+			t.Errorf("%s: %d SGR runs for 30 same-colour bars, want 1: %q", p.name(), got, h)
+		}
+		text, colour := colouredRunes(h)
+		if want := strings.Repeat(barChars[barLevel(10)], 30); string(text) != want {
+			t.Errorf("%s: text %q, want %q", p.name(), string(text), want)
+		}
+		if colour[0] == "" || slices.ContainsFunc(colour, func(c string) bool { return c != colour[0] }) {
+			t.Errorf("%s: colours %v, want one colour throughout", p.name(), colour)
+		}
+	}
+}
+
+// TestHistoryRunsMatchPerBar：合併成段後，每個字元的顏色仍與逐柱上色完全相同，
+// 顏色交界處開新的一段，丟包柱永遠是紅色
+func TestHistoryRunsMatchPerBar(t *testing.T) {
+	withANSI(t)
+	// 最新在左：平常、尖峰、連續丟包、中等延遲、再回到平常
+	var res []float64
+	res = append(res, steady(10, 12, 10)...)
+	res = append(res, 80, 80, 90, 10, 10, -1, -1, -1, 300, 300, 10, 200, -1, 10)
+	ds := snapshotOf(res...)
+	for p := range palettes {
+		lp := p.paintFor(ds)
+		var ref strings.Builder
+		runs, prev := 0, ""
+		for j := 1; j <= min(ds.HistCount, 40); j++ {
+			h := ds.Recent(j)
+			st, ch := downStyle, lossChar
+			if h.Success {
+				st, ch = lp.style(h.RTT), barChars[barLevel(h.RTT)]
+			}
+			if key := st.Render(" "); key != prev {
+				runs, prev = runs+1, key
+			}
+			ref.WriteString(st.Render(ch))
+		}
+		got := renderHistory(ds, 40, lp)
+		gotText, gotColour := colouredRunes(got)
+		refText, refColour := colouredRunes(ref.String())
+		if string(gotText) != string(refText) || !slices.Equal(gotColour, refColour) {
+			t.Errorf("%s: runs differ from per-bar rendering\n got %q %v\nwant %q %v",
+				p.name(), string(gotText), gotColour, string(refText), refColour)
+		}
+		if n := openings(got); n != runs || runs < 4 {
+			t.Errorf("%s: %d SGR runs, want %d (>= 4 colour boundaries in the data)", p.name(), n, runs)
+		}
+		if lw := lipgloss.Width(got); lw != len(refText) {
+			t.Errorf("%s: width %d, want %d", p.name(), lw, len(refText))
+		}
+		for i, r := range gotText {
+			if string(r) == lossChar && !strings.Contains(";"+gotColour[i]+";", ";"+sgrBrightRed+";") {
+				t.Errorf("%s: loss bar %d colour %q, want red", p.name(), i, gotColour[i])
+			}
 		}
 	}
 }

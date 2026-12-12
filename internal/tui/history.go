@@ -72,14 +72,6 @@ func (p palette) normalStyle() lipgloss.Style {
 	return upStyle
 }
 
-// slowStyle 是 relative／colorblind 中「比平常慢」的顏色
-func (p palette) slowStyle() lipgloss.Style {
-	if p == palColorblind {
-		return violetStyle
-	}
-	return warnStyle
-}
-
 // latencyPaint 是一列在某個畫面中的延遲上色規則；基準每列每個畫面只計算一次，不是每根柱子各算一次
 type latencyPaint struct {
 	pal     palette
@@ -122,39 +114,99 @@ func isSlow(rtt, base, jitter float64) bool {
 	return rtt > base*slowRatio && rtt-base > max(slowJitter*jitter, slowMinMs)
 }
 
-// style 回傳 rtt 在此配色下的顏色
-func (lp latencyPaint) style(rtt float64) lipgloss.Style {
-	if lp.pal == palClassic {
-		return latencyStyle(rtt)
+// tone 是延遲柱可能用到的顏色。lipgloss.Style 不可比較，HISTORY 以 tone 判斷相鄰柱是否同色，
+// 同色的一段只呼叫一次 Render，輸出的 SGR 序列因此少很多
+type tone uint8
+
+const (
+	toneUp     tone = iota // upStyle：綠
+	toneWarn               // warnStyle：黃
+	toneDown               // downStyle：紅（classic 的高延遲與丟包）
+	toneTeal               // tealStyle：colorblind 正常
+	toneViolet             // violetStyle：colorblind 變慢
+)
+
+// style 回傳 tone 對應的樣式；用 switch 而非陣列，才會取到 tui.go 中 style 變數目前的值
+func (t tone) style() lipgloss.Style {
+	switch t {
+	case toneWarn:
+		return warnStyle
+	case toneDown:
+		return downStyle
+	case toneTeal:
+		return tealStyle
+	case toneViolet:
+		return violetStyle
+	default:
+		return upStyle
 	}
-	if lp.hasBase && isSlow(rtt, lp.base, lp.jitter) {
-		return lp.pal.slowStyle()
-	}
-	return lp.pal.normalStyle()
 }
 
-// latencyStyle 以絕對延遲上色（classic）：<50ms 綠、<150ms 黃、其餘紅
-func latencyStyle(rtt float64) lipgloss.Style {
+// tone 回傳 rtt 在此配色下的顏色
+func (lp latencyPaint) tone(rtt float64) tone {
+	if lp.pal == palClassic {
+		return latencyTone(rtt)
+	}
+	slow := lp.hasBase && isSlow(rtt, lp.base, lp.jitter)
+	switch {
+	case lp.pal == palColorblind && slow:
+		return toneViolet
+	case lp.pal == palColorblind:
+		return toneTeal
+	case slow:
+		return toneWarn
+	default:
+		return toneUp
+	}
+}
+
+// style 回傳 rtt 在此配色下的樣式（RTT 欄使用）
+func (lp latencyPaint) style(rtt float64) lipgloss.Style {
+	return lp.tone(rtt).style()
+}
+
+// latencyTone 以絕對延遲上色（classic）：<50ms 綠、<150ms 黃、其餘紅
+func latencyTone(rtt float64) tone {
 	switch {
 	case rtt < warnRTT:
-		return upStyle
+		return toneUp
 	case rtt < badRTT:
-		return warnStyle
+		return toneWarn
 	default:
-		return downStyle
+		return toneDown
 	}
 }
 
-// renderHistory 畫出最近 width 筆探測（最新在左）；顏色依配色代表延遲，丟包一律為整格紅色
+// renderHistory 畫出最近 width 筆探測（最新在左）；顏色依配色代表延遲，丟包一律為整格紅色。
+// 相鄰同色的柱合併成一段、整段只 Render 一次：畫面上的字元與顏色與逐柱上色相同，
+// 但每列的跳脫序列從每柱一組降為每段一組，這是每個畫面中最大宗的輸出與 CPU 成本
 func renderHistory(ds monitor.Snapshot, width int, lp latencyPaint) string {
-	var b strings.Builder
-	for j := 1; j <= min(ds.HistCount, width); j++ {
-		h := ds.Recent(j)
-		if !h.Success {
-			b.WriteString(downStyle.Render(lossChar))
-			continue
-		}
-		b.WriteString(lp.style(h.RTT).Render(barChars[barLevel(h.RTT)]))
+	n := min(ds.HistCount, width)
+	if n <= 0 {
+		return ""
 	}
+	var b strings.Builder
+	b.Grow(n * 8)
+	run := make([]byte, 0, n*len(lossChar)) // 目前這段的字元；柱狀字元都是 3 位元組
+	var cur tone
+	flush := func() {
+		if len(run) > 0 {
+			b.WriteString(cur.style().Render(string(run)))
+			run = run[:0]
+		}
+	}
+	for j := 1; j <= n; j++ {
+		h := ds.Recent(j)
+		t, ch := toneDown, lossChar
+		if h.Success {
+			t, ch = lp.tone(h.RTT), barChars[barLevel(h.RTT)]
+		}
+		if t != cur {
+			flush()
+			cur = t
+		}
+		run = append(run, ch...)
+	}
+	flush()
 	return b.String()
 }
