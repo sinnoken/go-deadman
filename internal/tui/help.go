@@ -25,12 +25,12 @@ var helpKeys = [][2]string{
 	{"i / I", "Next / previous probe interval (keeps statistics)"},
 	{"c", "Cycle latency colors: relative, classic, colorblind"},
 	{"z", "Freeze / resume the display (probing continues); handy for copying or screenshots"},
-	{"m", "Mouse capture on / off: off lets the terminal select text, but the wheel stops scrolling"},
+	{"m", "Mouse capture on / off (off by default so text can be selected); on lets the wheel scroll"},
 	{"o", "Switch preset: ↑↓ select, Enter switch (statistics restart), Esc close"},
 	{"↑ ↓ / k j", "Scroll one row"},
 	{"PgUp PgDn / b f Space", "Scroll one page"},
 	{"Home End / g G", "Jump to top / bottom"},
-	{"Mouse wheel", "Scroll 3 rows"},
+	{"Mouse wheel", "Scroll 3 rows (after m turns mouse capture on)"},
 	{"Input method", "Full-width and Zhuyin keys work; while it is composing, keys do not reach the app (switch to English)"},
 }
 

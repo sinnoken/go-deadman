@@ -99,13 +99,42 @@ func TestQuitKeysReturnQuitMsg(t *testing.T) {
 	}
 }
 
-func TestInitWaitsForUpdatesAndSetsTitle(t *testing.T) {
+func TestInitRedrawsImmediately(t *testing.T) {
 	msgs := collect(New(monitor.Config{}, "h", "v").Init())
 	if count[dataMsg](msgs) != 1 || len(msgs) != 2 {
 		t.Errorf("Init msgs = %#v, want dataMsg and a title", msgs)
 	}
 	if got := titles(msgs); len(got) != 1 || got[0] != appTitle {
 		t.Errorf("Init title = %q, want %q", got, appTitle)
+	}
+
+	// 不送任何通知：重繪不依賴 monitor.Updates()（切換 preset 後前一個程式的等待者可能吃掉通知），
+	// Init 也不直接等待通知，等待者只由 dataMsg → frameMsg 排出，同一程式只有一個
+	select {
+	case <-monitor.Updates():
+	default:
+	}
+	batch, ok := New(monitor.Config{}, "h", "v").Init()().(tea.BatchMsg)
+	if !ok {
+		t.Fatal("Init should return a batch")
+	}
+	redraws := 0
+	for _, c := range batch {
+		res := make(chan tea.Msg, 1)
+		go func() { res <- c() }()
+		select {
+		case msg := <-res:
+			if _, ok := msg.(dataMsg); ok {
+				redraws++
+			}
+		case <-time.After(cmdWait):
+			t.Errorf("Init command blocked without a monitor update")
+			// 讓卡住的 goroutine 結束
+			(&monitor.Device{}).UpdateStats(1, true, true)
+		}
+	}
+	if redraws != 1 {
+		t.Errorf("Init should yield exactly one immediate dataMsg, got %d", redraws)
 	}
 }
 
@@ -291,6 +320,6 @@ func TestProgramQuitsHeadless(t *testing.T) {
 	if ctx.Err() != nil {
 		t.Error("program should quit on q, not on the context deadline")
 	}
-	// Init 的 waitForUpdate 仍卡在 monitor.Updates()；送一次通知讓它結束
+	// frameMsg 排出的 waitForUpdate 可能仍卡在 monitor.Updates()；送一次通知讓它結束
 	(&monitor.Device{}).UpdateStats(1, true, true)
 }

@@ -512,6 +512,56 @@ func TestSpinnerTicksOnlyWhilePending(t *testing.T) {
 	}
 }
 
+func TestSpinnerStopsWhileFrozen(t *testing.T) {
+	cfg, err := monitor.LoadConfig([]byte("devices:\n  - name: a\n    ip: \"192.0.2.1\"\n  - name: b\n    ip: \"192.0.2.2\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := cfg.Devices[0], cfg.Devices[1]
+	var m tea.Model = model{cfg: cfg, width: 80, height: 20}
+	m, cmd := m.Update(dataMsg{})
+	if count[spinMsg](collect(cmd)) != 1 || !m.(model).spinning {
+		t.Fatal("precondition: spinner should run while targets are pending")
+	}
+
+	// 凍結：已排出的 spinMsg 到達時不推進影格、不排下一格
+	m, _ = m.Update(runes("z"))
+	frame := m.(model).spinFrame
+	view := m.View()
+	m, cmd = m.Update(spinMsg{})
+	if cmd != nil || m.(model).spinning || m.(model).spinFrame != frame {
+		t.Fatalf("frozen: spinMsg should stop the chain (cmd=%v spinning=%v frame=%d)", cmd != nil, m.(model).spinning, m.(model).spinFrame)
+	}
+	if m.View() != view {
+		t.Error("frozen view changed after a spinMsg")
+	}
+	// 凍結中的資料更新也不重新開始動畫
+	m, cmd = m.Update(dataMsg{})
+	if count[spinMsg](collect(cmd)) != 0 || m.(model).spinning {
+		t.Error("frozen: dataMsg must not restart the spinner")
+	}
+
+	// 解除凍結：仍有等待中的目標，動畫恢復
+	m, cmd = m.Update(runes("z"))
+	if count[spinMsg](collect(cmd)) != 1 || !m.(model).spinning {
+		t.Fatal("unfreeze with pending targets should restart the spinner")
+	}
+	m, cmd = m.Update(spinMsg{})
+	if m.(model).spinFrame != (frame+1)%len(spinFrames) || count[spinMsg](collect(cmd)) != 1 {
+		t.Error("spinner should advance again after unfreeze")
+	}
+
+	// 凍結期間目標都有了結果：解除凍結時不再開始動畫
+	m, _ = m.Update(runes("z"))
+	m, _ = m.Update(spinMsg{})
+	a.UpdateStats(5, true, true)
+	b.UpdateStats(5, true, true)
+	m, cmd = m.Update(runes("z"))
+	if cmd != nil || m.(model).spinning {
+		t.Error("unfreeze without pending targets should not start the spinner")
+	}
+}
+
 func TestRowIndicator(t *testing.T) {
 	for frame := range 2 * len(spinFrames) {
 		got := rowIndicator(monitor.Snapshot{Loading: true}, frame)

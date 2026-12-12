@@ -36,7 +36,7 @@ go test ./internal/monitor -run '^TestName$' -count=1
 - 封包大小與 DF（`probe.go`）：`Config.SetProbe` 變更後 worker 會重建 session、統計重設，舊設定的結果以 probe epoch 丟棄；DF 只對 IPv4 有效：Linux 由 pro-bing 設定，Windows 與 macOS 用自己的 native session，其他平台（例如 FreeBSD）或 native 無法開啟時改走系統 ping。細節見 copilot-instructions。
 - 測試替換點：`newEchoSession`、`runPing`（皆帶 `ProbeOptions`）、`lookupIP`、`lookupAddr`、`dnsRetryMin/Max`。有計時的 worker 測試在 `testing/synctest` 的假時間中執行；`LoadConfig` 也要在 bubble 內呼叫；替換點要在外層 `t` 上替換，等 `synctest.Test` 結束、所有 goroutine 都退出後才還原（bubble 內的 worker 用 `goWorker` 啟動），否則 CI 的 `-race` 會抓到。覆蓋率門檻：`internal/monitor` ≥ 80%、`internal/tui` ≥ 90%（CI 檢查）；測試以 `-shuffle=on` 執行，不可依賴執行順序。preset 規則（檔頭、未知的鍵、README 表格一致）由 `presets/rules_test.go` 檢查。
 - 重繪是按需觸發：`signalUpdate()` → `monitor.Updates()` → tui 的 `dataMsg`，再以 `renderFPS` 節流。新增會改變畫面的狀態時，記得呼叫 `signalUpdate()`。動畫（`alert.go` 的閃爍）只在進行中排 tick，不可常駐計時重繪。
-- 列數超過 `height - chromeRows` 時以 `offset` 捲動；欄寬由 `computeLayout(width, colMode, lossW)` 分配，變窄時依序捨棄 HISTORY、JIT、AVG、ADDRESS、LOSS，第一欄與 RTT 永遠保留。`Tab` 切換名稱欄（`colMode`）、`l` 切換 LOSS 欄（`lossMode`）、`s`／`S` 依序循環排序（不排、LOSS▼▲、RTT▼▲、AVG▼▲、JIT▼▲）（`sort.go`，只排 Snapshot、不動 `cfg.Devices`）、`r` 重設（`ResetStats`）、`?` 說明（`help.go`）、`z` 凍結畫面、`m` 開關滑鼠捕捉；按鍵先經 `normalizeKey` 把全形與注音（大千）轉回英文鍵（程式沒有文字輸入，日後加入文字欄位時要排除），新增欄位或模式時要讓 `TestViewFitsWidthAllModes` 涵蓋。文字寬度一律用 `lipgloss.Width`／`truncWidth`／`fitWidth` 計算（CJK 佔 2 格）。
+- 列數超過 `height - chromeRows` 時以 `offset` 捲動；欄寬由 `computeLayout(width, colMode, lossW)` 分配，變窄時依序捨棄 HISTORY、JIT、AVG、ADDRESS、LOSS，第一欄與 RTT 永遠保留。`Tab` 切換名稱欄（`colMode`）、`l` 切換 LOSS 欄（`lossMode`）、`s`／`S` 依序循環排序（不排、LOSS▼▲、RTT▼▲、AVG▼▲、JIT▼▲）（`sort.go`，只排 Snapshot、不動 `cfg.Devices`）、`r` 重設（`ResetStats`）、`?` 說明（`help.go`）、`z` 凍結畫面、`m` 開關滑鼠捕捉（預設關閉，讓文字可直接選取）；按鍵先經 `normalizeKey` 把全形與注音（大千）轉回英文鍵（程式沒有文字輸入，日後加入文字欄位時要排除），新增欄位或模式時要讓 `TestViewFitsWidthAllModes` 涵蓋。文字寬度一律用 `lipgloss.Width`／`truncWidth`／`fitWidth` 計算（CJK 佔 2 格）。
 
 ## Preset 規則
 
@@ -53,7 +53,7 @@ go test ./internal/monitor -run '^TestName$' -count=1
 - 最近一次探測失敗時，RTT 欄顯示 `FAIL`；RTT 與 HISTORY 依配色上色（見 HISTORY）。RTT／AVG／JIT 的小數位數隨數值縮減（`fmtMs`，最寬 `numW`=6），單位 ms 寫在頁尾。
 - jitter 只配對相鄰兩次都成功的探測；還沒有任何配對時 JIT 顯示 `-`（`Snapshot.HasJitter`）。
 - SNT 是已結算（回覆或逾時）的探測數，只出現在 `LOST/SNT` 模式。
-- 探測逾時預設為 `clamp(interval, 1s, 5s)`（60s、300s 的間隔也在 5 秒內判定丟包）；設定 `timeout:`／`-timeout`（100ms–60s）時固定用該值、不隨間隔改變。native 與 fallback 共用。執行中以 `i`／`I` 改間隔（`SetInterval`）不重設統計。
+- 探測逾時預設為 `clamp(interval, 1s, 5s)`（60s、300s 的間隔也在 5 秒內判定丟包）；設定 `timeout:`／`-timeout`（100ms–60s）時固定用該值、不隨間隔改變。native 與 fallback 共用。執行中以 `i`／`I` 改間隔（`SetInterval`）不重設統計。啟動、改間隔或封包設定後重建 session 前，都先隨機錯開最多 min(interval, 1s)，避免所有目標同時送出。
 - HISTORY：柱高為對數刻度（底數 2.4），最高只到 `▇`；顏色依配色（`c` 循環，`palette:`／`-palette`）：預設 `relative` 跟該目標自己的平常值（History 中成功 RTT 的中位數）比，> 1.5 倍且多出 max(3×jitter, 10ms) 為慢（黃），否則綠；`colorblind` 規則相同、改用青綠／紫；`classic` 依絕對延遲（<50ms 綠、<150ms 黃、其餘紅）。`█` 專門代表丟包，所有配色都是紅色。`Heartbeat` 只存 RTT 與成功與否，字元與顏色由 `tui.renderHistory`（`history.go`）決定。
 
 修改指標時要同步更新 README 的「Columns」一節與測試。

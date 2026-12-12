@@ -27,18 +27,18 @@ var (
 )
 
 type model struct {
-	cfg      monitor.Config
-	width    int
-	height   int
-	offset   int // 第一個可見資料列的索引
-	cols     colMode
-	loss     lossMode
-	sort     sortMode   // s 切換的排序欄；非設定順序時隱藏分隔列
-	sortAsc  bool       // 排序方向：false 由差到好（▼），true 由好到差（▲）
-	help     bool       // ? 切換的說明畫面，取代資料列
-	pal      palette    // c 切換的延遲配色；不影響統計
-	menu     presetMenu // o 開啟的 preset 選單（見 menu.go）
-	mouseOff bool       // m 關閉滑鼠捕捉：終端機恢復原生的拖曳選取，滾輪不再捲動
+	cfg     monitor.Config
+	width   int
+	height  int
+	offset  int // 第一個可見資料列的索引
+	cols    colMode
+	loss    lossMode
+	sort    sortMode   // s 切換的排序欄；非設定順序時隱藏分隔列
+	sortAsc bool       // 排序方向：false 由差到好（▼），true 由好到差（▲）
+	help    bool       // ? 切換的說明畫面，取代資料列
+	pal     palette    // c 切換的延遲配色；不影響統計
+	menu    presetMenu // o 開啟的 preset 選單（見 menu.go）
+	mouseOn bool       // m 開啟滑鼠捕捉以支援滾輪捲動；預設關閉，讓終端機可直接拖曳選取文字
 	// z 凍結畫面：保存按下當下每個目標的 Snapshot，畫面只用它們渲染；探測與統計照常進行。
 	// nil 表示即時畫面
 	frozen   map[*monitor.Device]monitor.Snapshot
@@ -84,8 +84,14 @@ func waitForUpdate() tea.Cmd {
 	}
 }
 
+// redrawNow 立即送出 dataMsg：程式啟動時不必等第一則更新通知就以目前資料重繪。
+// 切換 preset 後，前一個程式的 waitForUpdate goroutine 可能仍卡在共用的 monitor.Updates()
+// 上而吃掉一則通知，新程式若只靠通知，第一次重繪要等到下一筆探測結果。
+// dataMsg 之後經 frameMsg 進入 waitForUpdate，所以同一個程式仍只有一個等待者。
+func redrawNow() tea.Msg { return dataMsg{} }
+
 func (m model) Init() tea.Cmd {
-	cmds := []tea.Cmd{waitForUpdate(), tea.SetWindowTitle(appTitle)}
+	cmds := []tea.Cmd{redrawNow, tea.SetWindowTitle(appTitle)}
 	if m.spinning {
 		cmds = append(cmds, spinTick())
 	}
@@ -169,17 +175,20 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.frozen = freeze(m.cfg.Devices) // 凍結中重設：畫面也要看得到統計已清空
 		}
 	case "m":
-		// 滑鼠捕捉會讓終端機把拖曳交給程式，無法直接選取文字；關掉後可選取複製，但滾輪不再捲動
-		m.mouseOff = !m.mouseOff
-		if m.mouseOff {
-			return m, tea.DisableMouse
+		// 預設不捕捉滑鼠：能直接選取複製比滾輪重要。開啟後滾輪可捲動，但拖曳選取需按修飾鍵
+		m.mouseOn = !m.mouseOn
+		if m.mouseOn {
+			return m, tea.EnableMouseCellMotion
 		}
-		return m, tea.EnableMouseCellMotion
+		return m, tea.DisableMouse
 	case "z":
+		// 凍結時轉圈的 tick 鏈在下一個 spinMsg 停止；解除凍結時若仍有等待中的目標再重新開始
 		if m.frozen == nil {
 			m.frozen = freeze(m.cfg.Devices)
 		} else {
 			m.frozen = nil
+			cmd := m.startSpinner()
+			return m, cmd
 		}
 	case "c":
 		// 只改變上色方式，不重設統計
