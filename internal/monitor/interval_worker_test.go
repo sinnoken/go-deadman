@@ -44,6 +44,20 @@ func (c *cadenceSession) Run() error {
 
 func (c *cadenceSession) Stop() { c.once.Do(func() { close(c.stop) }) }
 
+// useStagger 替換 staggerDelay（錯開延遲）並在 t 結束時還原；f 會在多個 worker goroutine 中同時呼叫
+func useStagger(t *testing.T, f func(bound time.Duration) time.Duration) {
+	t.Helper()
+	orig := staggerDelay
+	t.Cleanup(func() { staggerDelay = orig })
+	staggerDelay = f
+}
+
+// noStagger 讓重建後的 session 立即送出，發送時間才固定
+func noStagger(t *testing.T) {
+	t.Helper()
+	useStagger(t, func(time.Duration) time.Duration { return 0 })
+}
+
 type sessionCall struct {
 	interval time.Duration
 	opts     ProbeOptions
@@ -142,6 +156,7 @@ func TestNativeRebuildsOnIntervalChange(t *testing.T) {
 
 // 重建後的逾時為 probeTimeout(新間隔) = clamp(interval, 1s, 5s)
 func TestNativeIntervalChangeUpdatesTimeout(t *testing.T) {
+	noStagger(t)
 	useCadenceSessions(t, func(i int, s *cadenceSession) {
 		if i == 0 {
 			s.rtt = 5 * time.Millisecond
@@ -173,6 +188,7 @@ func TestNativeIntervalChangeUpdatesTimeout(t *testing.T) {
 // 先後呼叫 SetInterval 與 SetProbe：最後的 session 同時使用新間隔與新設定，SetProbe 重設統計；
 // 之後再變更間隔不會重設
 func TestIntervalAndProbeChangeTogether(t *testing.T) {
+	noStagger(t)
 	created := useCadenceSessions(t, func(i int, s *cadenceSession) {
 		s.rtt = time.Duration(i+1) * time.Millisecond
 	})
@@ -243,8 +259,22 @@ func useTimedPing(t *testing.T, took time.Duration) (calls func() []timedPing) {
 	}
 }
 
-// fallback 從下一輪起使用新間隔與逾時；等待中的長間隔不必等完，也不會回頭重試 native
+// fallback 從下一輪起使用新間隔與逾時；等待中的長間隔不必等完，也不會回頭重試 native。
+// 調短後本輪已逾期時，先錯開 staggerDelay(min(新間隔, 1s)) 才送出，不在變更當下一起送
 func TestFallbackPicksUpNewInterval(t *testing.T) {
+	var mu sync.Mutex
+	var bounds []time.Duration
+	useStagger(t, func(bound time.Duration) time.Duration {
+		mu.Lock()
+		defer mu.Unlock()
+		bounds = append(bounds, bound)
+		return bound / 4
+	})
+	gotBounds := func() []time.Duration {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]time.Duration(nil), bounds...)
+	}
 	sessions := 0
 	useSessionFactory(t, func(string, time.Duration, ProbeOptions, echoHandlers) (echoSession, error) {
 		sessions++ // 只在 worker goroutine 中呼叫
@@ -264,14 +294,20 @@ func TestFallbackPicksUpNewInterval(t *testing.T) {
 		if err := cfg.SetInterval(200 * time.Millisecond); err != nil {
 			t.Fatal(err)
 		}
-		synctest.Wait() // 新間隔從本輪開始算早已過了：立刻送出下一個
+		synctest.Wait() // 新間隔從本輪開始算早已過了：錯開 200ms/4 後送出下一個
+		if n := len(calls()); n != 1 {
+			t.Fatalf("overdue ping sent at the instant of the change: %d calls", n)
+		}
 		advance(time.Second)
 		got := calls()
-		if len(got) != 7 { // 1s、1.2s、…、2s
-			t.Fatalf("pings after change: %d, want 7 (%+v)", len(got), got)
+		if len(got) != 6 { // 1.05s、1.25s、…、1.85s
+			t.Fatalf("pings after change: %d, want 6 (%+v)", len(got), got)
 		}
-		if got[1].at.Sub(t0) != time.Second {
-			t.Errorf("first ping after change at %s, want 1s", got[1].at.Sub(t0))
+		if got[1].at.Sub(t0) != time.Second+50*time.Millisecond {
+			t.Errorf("first ping after change at %s, want 1.05s", got[1].at.Sub(t0))
+		}
+		if b := gotBounds(); len(b) != 1 || b[0] != 200*time.Millisecond {
+			t.Errorf("stagger bounds %v, want [min(200ms, 1s)]", b)
 		}
 		for _, c := range got[1:] {
 			if c.timeout != time.Second {
@@ -279,21 +315,24 @@ func TestFallbackPicksUpNewInterval(t *testing.T) {
 			}
 		}
 
-		// 調長：等待改以新間隔從本輪開始重新計算
+		// 調長：等待改以新間隔從本輪（1.85s）開始重新計算，未逾期所以不錯開
 		if err := cfg.SetInterval(5 * time.Second); err != nil {
 			t.Fatal(err)
 		}
 		advance(4 * time.Second)
-		if n := len(calls()); n != 7 {
+		if n := len(calls()); n != 6 {
 			t.Errorf("pinged before the new 5s interval elapsed: %d calls", n)
 		}
 		advance(time.Second)
 		last := calls()
-		if len(last) != 8 || last[7].timeout != 5*time.Second {
-			t.Errorf("after 5s: %+v, want an 8th ping with a 5s timeout", last)
+		if len(last) != 7 || last[6].timeout != 5*time.Second || last[6].at.Sub(t0) != 6850*time.Millisecond {
+			t.Errorf("after 5s: %+v, want a 7th ping at 6.85s with a 5s timeout", last)
 		}
-		if s := d.Snapshot(); s.Snt != 8 || s.Loss != 0 || s.LastRTT != 7 {
-			t.Errorf("Snt=%d Loss=%d LastRTT=%v, want 8/0/7", s.Snt, s.Loss, s.LastRTT)
+		if s := d.Snapshot(); s.Snt != 7 || s.Loss != 0 || s.LastRTT != 7 {
+			t.Errorf("Snt=%d Loss=%d LastRTT=%v, want 7/0/7", s.Snt, s.Loss, s.LastRTT)
+		}
+		if b := gotBounds(); len(b) != 1 {
+			t.Errorf("stagger bounds %v, want only the overdue one", b)
 		}
 	})
 	if sessions != 0 {
@@ -384,6 +423,182 @@ func TestProbeStateWithoutIntervalUsesFallback(t *testing.T) {
 		advance(500 * time.Millisecond)
 		if d.Snapshot().Snt == 0 {
 			t.Fatal("runNative with an unset probe interval must still probe")
+		}
+	})
+}
+
+// stampedSession 記錄建立時間與 worker 傳入的設定；Run 開始即送出第一個探測（與 cadenceSession 相同）
+type stampedSession struct {
+	at       time.Time
+	ip       string
+	interval time.Duration
+	opts     ProbeOptions
+}
+
+// useStampedSessions 以 cadenceSession（立即回覆 1ms）替換 newEchoSession，並記錄每個 session 的建立時間
+func useStampedSessions(t *testing.T) (created func() []stampedSession) {
+	t.Helper()
+	var mu sync.Mutex
+	var got []stampedSession
+	useSessionFactory(t, func(ip string, interval time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
+		mu.Lock()
+		got = append(got, stampedSession{time.Now(), ip, interval, opts})
+		mu.Unlock()
+		return &cadenceSession{h: h, interval: interval, rtt: time.Millisecond, stop: make(chan struct{})}, nil
+	})
+	return func() []stampedSession {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]stampedSession(nil), got...)
+	}
+}
+
+// cyclingStagger 依呼叫順序回傳 0、bound/n、2·bound/n、…（循環），並記錄每次的上限
+func cyclingStagger(t *testing.T, n int) (bounds func() []time.Duration) {
+	t.Helper()
+	var mu sync.Mutex
+	var got []time.Duration
+	useStagger(t, func(bound time.Duration) time.Duration {
+		mu.Lock()
+		defer mu.Unlock()
+		k := len(got) % n
+		got = append(got, bound)
+		return bound * time.Duration(k) / time.Duration(n)
+	})
+	return func() []time.Duration {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]time.Duration(nil), got...)
+	}
+}
+
+const fourDevices = "interval: 100ms\ndevices:\n" +
+	"  - {name: a, ip: 192.0.2.1}\n  - {name: b, ip: 192.0.2.2}\n" +
+	"  - {name: c, ip: 192.0.2.3}\n  - {name: d, ip: 192.0.2.4}\n"
+
+// SetInterval 後各目標的 native session 不在同一刻重建：每個都先錯開 [0, min(新間隔, 1s))，
+// 新 session 的第一個探測分散在這段時間內，而不是一起在變更當下送出
+func TestIntervalChangeStaggersNativeRebuild(t *testing.T) {
+	created := useStampedSessions(t)
+	bounds := cyclingStagger(t, 4)
+	synctest.Test(t, func(t *testing.T) {
+		cfg := loadProbeConfig(t, fourDevices)
+		for _, d := range cfg.Devices {
+			goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, d.IP, time.Hour, 0, cfg.probe) })
+		}
+		advance(time.Second)
+		if n := len(created()); n != 4 {
+			t.Fatalf("sessions at start: %d, want 4", n)
+		}
+
+		changeAt := time.Now()
+		if err := cfg.SetInterval(2 * time.Second); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if n := len(created()) - 4; n != 1 { // 只有抽到 0 的那一個
+			t.Errorf("%d sessions rebuilt at the instant of the change, want only the one with offset 0", n)
+		}
+		advance(time.Second)
+
+		rebuilt := created()[4:]
+		if len(rebuilt) != 4 {
+			t.Fatalf("rebuilt sessions: %d, want 4", len(rebuilt))
+		}
+		at := map[time.Duration]string{}
+		ips := map[string]bool{}
+		for _, s := range rebuilt {
+			off := s.at.Sub(changeAt)
+			if off < 0 || off >= time.Second || s.interval != 2*time.Second {
+				t.Errorf("%s rebuilt %s after the change with %s, want within [0, 1s) at 2s", s.ip, off, s.interval)
+			}
+			at[off] = s.ip
+			ips[s.ip] = true
+		}
+		if len(at) != 4 || len(ips) != 4 {
+			t.Errorf("rebuilds not spread out: offsets %v", at)
+		}
+		for i, b := range bounds()[4:] {
+			if b != time.Second { // min(2s, 1s)
+				t.Errorf("stagger bound %d after the change = %s, want 1s", i, b)
+			}
+		}
+		for _, d := range cfg.Devices {
+			if s := d.Snapshot(); s.Loss != 0 {
+				t.Errorf("%s: Loss=%d after the staggered rebuild", d.Name, s.Loss)
+			}
+		}
+	})
+}
+
+// 錯開等待中 ctx 被取消時 worker 立即結束，不建立新 session
+func TestStaggerWaitCanceled(t *testing.T) {
+	created := useStampedSessions(t)
+	useStagger(t, func(bound time.Duration) time.Duration { return bound - 1 })
+	synctest.Test(t, func(t *testing.T) {
+		cfg := loadProbeConfig(t, "interval: 100ms\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
+		d := cfg.Devices[0]
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			deviceWorker(ctx, d, d.IP, time.Hour, 0, cfg.probe)
+		}()
+		advance(time.Second)
+		if err := cfg.SetInterval(5 * time.Second); err != nil {
+			t.Fatal(err)
+		}
+		advance(100 * time.Millisecond) // 錯開 1s 中
+		start := time.Now()
+		cancel()
+		<-done
+		if waited := time.Since(start); waited != 0 {
+			t.Errorf("worker took %s to stop during the stagger", waited)
+		}
+		if n := len(created()); n != 1 {
+			t.Errorf("sessions: %d, want only the initial one", n)
+		}
+	})
+}
+
+// 錯開等待中再次變更間隔：以最新的間隔重新錯開，只重建一次且用最新的間隔（連按 i 不會每按一次就多送一個探測）
+func TestStaggerWaitFollowsLatestInterval(t *testing.T) {
+	created := useStampedSessions(t)
+	var mu sync.Mutex
+	var bounds []time.Duration
+	useStagger(t, func(bound time.Duration) time.Duration {
+		mu.Lock()
+		defer mu.Unlock()
+		bounds = append(bounds, bound)
+		return bound / 2
+	})
+	synctest.Test(t, func(t *testing.T) {
+		cfg := loadProbeConfig(t, "interval: 100ms\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
+		d := cfg.Devices[0]
+		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, d.IP, time.Hour, 0, cfg.probe) })
+		advance(time.Second)
+
+		if err := cfg.SetInterval(2 * time.Second); err != nil { // 錯開 1s/2 = 500ms
+			t.Fatal(err)
+		}
+		advance(200 * time.Millisecond)
+		second := time.Now()
+		if err := cfg.SetInterval(600 * time.Millisecond); err != nil { // 重新錯開 600ms/2 = 300ms
+			t.Fatal(err)
+		}
+		advance(250 * time.Millisecond)
+		if n := len(created()); n != 1 {
+			t.Fatalf("rebuilt before the new stagger elapsed: %d sessions", n)
+		}
+		advance(100 * time.Millisecond)
+		got := created()
+		if len(got) != 2 || got[1].interval != 600*time.Millisecond || got[1].at.Sub(second) != 300*time.Millisecond {
+			t.Fatalf("sessions %+v, want one rebuild at 600ms, 300ms after the second change", got)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(bounds) != 3 || bounds[1] != time.Second || bounds[2] != 600*time.Millisecond {
+			t.Errorf("stagger bounds %v, want [100ms 1s 600ms]", bounds)
 		}
 	})
 }

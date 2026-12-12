@@ -41,6 +41,36 @@ func randOffset(interval time.Duration) time.Duration {
 	return time.Duration(rand.Float64() * float64(interval))
 }
 
+// staggerDelay 回傳 [0, bound) 的錯開延遲；可於測試替換（會在多個 worker goroutine 中同時呼叫）
+var staggerDelay = randOffset
+
+// staggerBound 是錯開的上限：min(間隔, 1s)。錯開 interval 全長的話，5 分鐘間隔下要等到 5 分鐘才有結果
+func staggerBound(interval time.Duration) time.Duration {
+	return min(interval, time.Second)
+}
+
+// staggerWait 在（重新）建立探測 session 之前等待一段隨機延遲（上限 staggerBound(目前的間隔)），
+// 讓各目標不會在同一刻送出：起始時、以及設定變更（SetInterval、SetProbe）後所有 worker 同時重建時，
+// 否則每個新 session 都立即送出第一個探測，一次湧出的封包可能被限制 ICMP 速率的路由器丟掉，顯示成假的丟包。
+//
+// 等待中設定再次變更時，以最新的間隔重新抽一次延遲；所以按住 i／p 連續變更時，不會每按一次就多送一個探測。
+// ctx 取消時立即回傳 false。probe 為 nil 時永不變更，間隔為 fallback。
+func staggerWait(ctx context.Context, probe *probeState, fallback time.Duration) bool {
+	for {
+		cur := probe.snapshot(fallback)
+		t := time.NewTimer(staggerDelay(staggerBound(cur.interval)))
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return false
+		case <-cur.changed:
+			t.Stop() // 以最新的設定重新等待
+		case <-t.C:
+			return true
+		}
+	}
+}
+
 // ---------------------------------------------------------
 // DNS 解析：名稱解析失敗時以退避方式持續重試
 // ---------------------------------------------------------
@@ -121,15 +151,16 @@ func runDevice(ctx context.Context, d *Device, interval time.Duration, jitter fl
 // 因為新設定可能讓 native 又能使用（例如 FreeBSD 等 pro-bing 不支援 DF 的系統關掉 DF）。
 // 只有間隔變更（SetInterval）時，native 同樣回到這裡以新間隔重建 session，fallback 則留在原地，
 // 從下一輪起改用新間隔（間隔不影響 native 能否使用）。
+// 起始與每次重建前都先以 staggerWait 錯開，避免所有目標在同一刻送出。
 //
 // interval 只是 probe 為 nil（未經 LoadConfig 建立的 Config）時的間隔；否則一律以
 // probe 目前的間隔為準，在每次建立 session 或 fallback 每一輪重新讀取。
 func deviceWorker(ctx context.Context, d *Device, ip string, interval time.Duration, jitter float64, probe *probeState) {
-	// 起始錯開最多 1 秒：錯開 interval 全長的話，5 分鐘間隔下新目標要等到 5 分鐘才有第一筆結果
-	if !sleepCtx(ctx, randOffset(min(probe.currentInterval(interval), time.Second))) {
-		return
-	}
 	for {
+		// 起始與每次重建前都錯開（見 staggerWait）
+		if !staggerWait(ctx, probe, interval) {
+			return
+		}
 		switch runNative(ctx, d, ip, interval, probe) {
 		case nativeCanceled:
 			return
@@ -510,14 +541,21 @@ const (
 // waitNext 等到下一輪的時間：從 start 起算一個間隔（扣掉 ping 已花的時間）再乘上 jitter 係數。
 // 等待中只有間隔變更時，以新間隔重新計算剩餘時間：調短會提早送出、調長會延後，
 // 不必等完舊間隔（從 10s 調成 1s 時不會再卡 10 秒）。
+//
+// 調短後本輪已經逾期時不立即送出，而是再等 staggerDelay(staggerBound(新間隔))：各目標本輪開始的
+// 時間雖已錯開，但從 10s 調成 1s 時大多數目標都已逾期，立即送出會在變更當下一起湧出（同 staggerWait）。
 func waitNext(ctx context.Context, probe *probeState, fallback time.Duration, epoch uint64, start time.Time, factor float64) waitResult {
-	for {
+	for changed := false; ; changed = true {
 		cur := probe.snapshot(fallback)
 		if cur.gen != epoch {
 			return waitProbeChanged
 		}
-		baseWait := max(float64(cur.interval-time.Since(start)), 0)
-		t := time.NewTimer(time.Duration(baseWait * factor))
+		remaining := cur.interval - time.Since(start)
+		wait := time.Duration(max(float64(remaining), 0) * factor)
+		if changed && remaining <= 0 {
+			wait = staggerDelay(staggerBound(cur.interval))
+		}
+		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			t.Stop()
