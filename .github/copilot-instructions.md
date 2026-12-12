@@ -167,13 +167,23 @@ path is `go-deadman`, so `go install ...@vX` does not work.
   - `sort.go` — `s` / `S` step forward / back through config order → LOSS ▼
     → LOSS ▲ → RTT ▼ → RTT ▲ → AVG ▼ → AVG ▲ → JIT ▼ → JIT ▲ (`nextSort`);
     `▼` is worst first with no-value rows on top, `▲` best first with those
-    rows last. LOSS uses the current loss mode.
+    rows last. LOSS uses the current loss mode. Tie-breakers: LOSS→AVG,
+    RTT→AVG, AVG→LOSS, JIT→AVG, then config order (stable sort); AVG rather
+    than the last RTT so equal-loss rows do not reorder every second.
     Sorting works on Snapshots in `View`, never reorders `cfg.Devices`, and
     hides separators.
   - `help.go` — `?` replaces the rows with the key list; `?`/Esc close it and
     other keys except quit are ignored while it is open.
   - `spinner.go` — targets resolving or awaiting their first result animate
     `|/-\` at 10 fps; the tick runs only while such a target exists.
+  - `syncout.go` — `NewSyncOutput` wraps stdout for `realUI`: every Write
+    goes out as one `CSI ?2026h … ?2026l` (synchronized output) so supporting
+    terminals show whole frames; it forwards Read/Write/Close/Fd only (do not
+    embed `*os.File`, whose `WriteString` would bypass the brackets) so tea
+    still detects the TTY.
+  - HISTORY is painted in runs of equal colour (`tone`), one `Render` per run;
+    `BenchmarkView` (31 / 254 / 1000 targets) reports ns, allocs and
+    bytes per frame.
   - `keys.go` — `normalizeKey` maps input-method keys before dispatch:
     full-width ASCII (U+FF01–FF5E, U+3000) to half-width and single Zhuyin
     symbols to the Daqian-layout key. Safe because the app has no text input;

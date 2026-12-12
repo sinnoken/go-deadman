@@ -426,9 +426,9 @@ func TestRenderHistory(t *testing.T) {
 }
 
 func TestLatencyStyle(t *testing.T) {
-	if latencyStyle(10).GetForeground() != upStyle.GetForeground() ||
-		latencyStyle(80).GetForeground() != warnStyle.GetForeground() ||
-		latencyStyle(150).GetForeground() != downStyle.GetForeground() {
+	if latencyTone(10).style().GetForeground() != upStyle.GetForeground() ||
+		latencyTone(80).style().GetForeground() != warnStyle.GetForeground() ||
+		latencyTone(150).style().GetForeground() != downStyle.GetForeground() {
 		t.Error("latency color thresholds wrong")
 	}
 }

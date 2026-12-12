@@ -118,18 +118,24 @@ func (m model) rows() []row {
 }
 
 // compare 回傳負值表示 a 應排在 b 前面（較差者在前）
+// 次要 key：LOSS 同值（多數目標都是 0%）時改比 AVG 而非最近一次 RTT，因為 AVG 變化慢，
+// 同值的那一大群才不會每秒重新排序、列上下跳動。AVG 同值時改比丟包，JIT 與 RTT 同值時比 AVG。
+// 都相同時由 SortStableFunc 維持設定順序。
 func (s sortMode) compare(a, b monitor.Snapshot, lm lossMode) int {
+	avg := func() int { return compareValue(!a.HasRTT, !b.HasRTT, a.AvgRTT, b.AvgRTT) }
+	loss := func() int { return cmp.Compare(lm.rate(b), lm.rate(a)) }
+	var c int
 	switch s {
 	case sortLoss:
-		if c := cmp.Compare(lm.rate(b), lm.rate(a)); c != 0 {
-			return c
-		}
+		c = cmp.Or(loss(), avg())
 	case sortAvg:
-		return compareValue(!a.HasRTT, !b.HasRTT, a.AvgRTT, b.AvgRTT)
+		c = cmp.Or(avg(), loss())
 	case sortJit:
-		return compareValue(!a.HasJitter, !b.HasJitter, a.Jitter, b.Jitter)
+		c = cmp.Or(compareValue(!a.HasJitter, !b.HasJitter, a.Jitter, b.Jitter), avg())
+	default:
+		c = cmp.Or(compareRTT(a, b), avg())
 	}
-	return compareRTT(a, b)
+	return c
 }
 
 // compareValue：沒有數值的列最差、排最前，其餘數值高者在前（由差到好）

@@ -80,10 +80,13 @@ func BenchmarkView(b *testing.B) {
 				c.setup(&m)
 				var tm tea.Model = m
 				b.ReportAllocs()
+				var out int
 				for b.Loop() {
 					tm, _ = tm.Update(dataMsg{})
-					_ = tm.View()
+					out = len(tm.View())
 				}
+				// 每個畫面輸出的位元組數：跳脫序列越少，終端機每次重繪要處理的資料越少
+				b.ReportMetric(float64(out), "bytes/frame")
 			})
 		}
 	}

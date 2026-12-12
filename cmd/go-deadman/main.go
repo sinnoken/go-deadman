@@ -123,8 +123,9 @@ func main() {
 
 // realUI 以全螢幕模式執行畫面，直到使用者離開，回傳結束時的 model
 func realUI(m tea.Model) (tea.Model, error) {
-	// 預設不開滑鼠回報，終端機可直接拖曳選取文字；需要滾輪時在畫面中按 m 開啟
-	return tea.NewProgram(m, tea.WithAltScreen()).Run()
+	// 預設不開滑鼠回報，終端機可直接拖曳選取文字；需要滾輪時在畫面中按 m 開啟。
+	// 輸出包上同步輸出序列，支援的終端機整批呈現每個畫面、不會撕裂（見 tui.SyncOutput）
+	return tea.NewProgram(m, tea.WithAltScreen(), tea.WithOutput(tui.NewSyncOutput(os.Stdout))).Run()
 }
 
 // shutdown 等待 worker 停止，最多 timeout；測試替換它以確認每次切換 preset 都有等待
