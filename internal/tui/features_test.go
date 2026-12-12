@@ -376,13 +376,13 @@ func TestFooterKeyHintsFirst(t *testing.T) {
 	m := presetModel(t, 140, 20)
 	m.sort = sortLoss
 	n := m.rowCount()
-	full := fmt.Sprintf("Rows 1-%d/%d · Sort: LOSS50▼ · 1s · 56B · window 50 · ms · relative ", m.visibleRows(), n)
+	full := fmt.Sprintf("Rows 1-%d/%d | Sort: LOSS50▼ | 1s | 56B | window 50 | ms | relative ", m.visibleRows(), n)
 	if f := footerOf(m.View()); !strings.HasSuffix(f, full) || !strings.HasPrefix(f, keys+"  ") {
 		t.Errorf("wide footer = %q, want keys and %q", f, full)
 	}
 	// 80 欄：按鍵提示完整，右區依重要性保留捲動位置與封包大小，其餘依序捨棄
 	m.width = 80
-	if f, want := footerOf(m.View()), fmt.Sprintf("Rows 1-%d/%d · 56B ", m.visibleRows(), n); !strings.HasPrefix(f, keys) || !strings.HasSuffix(f, want) {
+	if f, want := footerOf(m.View()), fmt.Sprintf("Rows 1-%d/%d | 56B ", m.visibleRows(), n); !strings.HasPrefix(f, keys) || !strings.HasSuffix(f, want) {
 		t.Errorf("80-column footer = %q, want suffix %q", f, want)
 	}
 	// 說明畫面：只有關閉提示，不顯示 Rows
@@ -397,11 +397,11 @@ func TestFooterDropsLeastImportantFirst(t *testing.T) {
 	m.sort = sortRTT
 	m.pal = palColorblind
 	want := []string{
-		"Sort: RTT▼ · 1s ±10% · 56B · window 50 · ms · colorblind",
-		"Sort: RTT▼ · 1s ±10% · 56B · ms · colorblind",
-		"Sort: RTT▼ · 1s ±10% · 56B · colorblind",
-		"Sort: RTT▼ · 56B · colorblind",
-		"Sort: RTT▼ · 56B",
+		"Sort: RTT▼ | 1s ±10% | 56B | window 50 | ms | colorblind",
+		"Sort: RTT▼ | 1s ±10% | 56B | ms | colorblind",
+		"Sort: RTT▼ | 1s ±10% | 56B | colorblind",
+		"Sort: RTT▼ | 56B | colorblind",
+		"Sort: RTT▼ | 56B",
 		"56B",
 	}
 	seen := map[string]bool{}

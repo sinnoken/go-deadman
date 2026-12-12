@@ -1,11 +1,11 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"go-deadman/internal/monitor"
 )
@@ -13,7 +13,9 @@ import (
 func TestNormalizeKey(t *testing.T) {
 	for in, want := range map[string]string{
 		"ｚ": "z", "ｑ": "q", "Ｐ": "P", "？": "?", "　": " ",
-		"ㄈ": "z", "ㄆ": "q", "ㄩ": "m", "ㄤ": ";", "ㄅ": "1",
+		"ㄈ": "z", "ㄩ": "m", "ㄤ": ";", "ㄅ": "1",
+		// 會破壞狀態的鍵不對應（倚天、許氏配置的位置不同）：ㄆ q、ㄐ r、ㄣ p、ㄎ d
+		"ㄆ": "ㄆ", "ㄐ": "ㄐ", "ㄣ": "ㄣ", "ㄎ": "ㄎ",
 		"z": "z", "up": "up", "ctrl+c": "ctrl+c", "中": "中", "": "",
 	} {
 		if got := normalizeKey(in); got != want {
@@ -24,8 +26,8 @@ func TestNormalizeKey(t *testing.T) {
 
 func TestInputMethodKeysAct(t *testing.T) {
 	m := testModel(t, 120)
-	// 全形 q 與注音 ㄆ（大千鍵盤上 q 的位置）都要能結束程式
-	for _, k := range []string{"ｑ", "ㄆ"} {
+	// 全形 q 能結束程式
+	for _, k := range []string{"ｑ"} {
 		if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}); cmd == nil {
 			t.Errorf("%q should quit", k)
 		} else if _, ok := cmd().(tea.QuitMsg); !ok {
@@ -36,19 +38,25 @@ func TestInputMethodKeysAct(t *testing.T) {
 	if m2 := press(m, "ㄈ"); m2.frozen == nil {
 		t.Error("ㄈ should act as z")
 	}
+	// 注音 ㄆ 不會結束程式：倚天配置下它在 p 鍵上
+	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("ㄆ")}); cmd != nil {
+		if _, ok := cmd().(tea.QuitMsg); ok {
+			t.Error("ㄆ must not quit")
+		}
+	}
 }
 
 func TestMouseToggle(t *testing.T) {
 	m := testModel(t, 120)
 	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("m")})
 	m = next.(model)
-	if !m.mouseOff || cmd == nil || fmt.Sprintf("%T", cmd()) != "tea.disableMouseMsg" {
-		t.Fatalf("m should disable mouse capture: off=%v msg=%T", m.mouseOff, cmd())
+	if !m.mouseOff || cmd == nil || cmd() != tea.DisableMouse() {
+		t.Fatalf("m should disable mouse capture: off=%v", m.mouseOff)
 	}
 	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("m")})
 	m = next.(model)
-	if m.mouseOff || cmd == nil || fmt.Sprintf("%T", cmd()) != "tea.enableMouseCellMotionMsg" {
-		t.Fatalf("m again should restore mouse capture: off=%v msg=%T", m.mouseOff, cmd())
+	if m.mouseOff || cmd == nil || cmd() != tea.EnableMouseCellMotion() {
+		t.Fatalf("m again should restore mouse capture: off=%v", m.mouseOff)
 	}
 }
 
@@ -75,6 +83,15 @@ func TestFreezeKeepsDisplay(t *testing.T) {
 		t.Errorf("r while frozen should show the reset: Snt=%d", s.Snt)
 	}
 
+	// 凍結中改封包大小：與 r 一樣，畫面換成重設後的統計
+	for range 5 {
+		d.UpdateStats(999, true, true)
+	}
+	m = press(m, "p")
+	if s := m.frozen[d]; s.Snt != 0 {
+		t.Errorf("p while frozen should show the reset statistics: Snt=%d", s.Snt)
+	}
+
 	m = press(m, "z")
 	if m.frozen != nil || strings.Contains(m.View(), "FROZEN") {
 		t.Error("z again should resume the live display")
@@ -86,7 +103,7 @@ func TestSortCycle(t *testing.T) {
 	seq := []string{"LOSS50▼", "LOSS50▲", "RTT▼", "RTT▲", "AVG▼", "AVG▲", "JIT▼", "JIT▲"}
 	for _, want := range seq {
 		m = press(m, "s")
-		if v := m.View(); !strings.Contains(v, want) || !strings.Contains(v, "Sort: "+strings.TrimPrefix(want, "")) {
+		if v := m.View(); !strings.Contains(v, want) || !strings.Contains(v, "Sort: "+want) {
 			t.Fatalf("after s: header/footer lack %q:\n%s", want, v)
 		}
 	}
@@ -134,6 +151,81 @@ func TestSortAvgJitAndDirection(t *testing.T) {
 		m.sortAsc = true
 		if got := order(m); len(got) != 3 || got[0] != fast || got[1] != slow || got[2] != none {
 			t.Errorf("%v best first: fast, slow, then no-value target last; got %v", mode, got)
+		}
+	}
+}
+
+// headerOf 回傳表頭那一行（狀態列之後）；頁尾的 "Sort: X▼" 也含標記，所以只看表頭
+func headerOf(view string) string { return strings.Split(view, "\n")[1] }
+
+func TestSortMarkOnHeader(t *testing.T) {
+	m := testModel(t, 160)
+	for _, want := range []string{"LOSS50▼", "LOSS50▲", "RTT▼", "RTT▲", "AVG▼", "AVG▲", "JIT▼", "JIT▲"} {
+		m = press(m, "s")
+		if h := headerOf(m.View()); !strings.Contains(h, want) {
+			t.Fatalf("header %q lacks %q", h, want)
+		}
+	}
+}
+
+func TestReverseSortScrollsToTop(t *testing.T) {
+	m := presetModel(t, 120, 12)
+	m = press(m, "end")
+	if m.offset == 0 {
+		t.Fatal("setup: expected a scrolled list")
+	}
+	if m = press(m, "S"); m.offset != 0 || m.sort != sortJit || !m.sortAsc {
+		t.Errorf("S from config order should go to JIT▲ at the top: offset=%d sort=%v asc=%v", m.offset, m.sort, m.sortAsc)
+	}
+}
+
+func TestFrozenRowsDoNotFlash(t *testing.T) {
+	m := testModel(t, 120)
+	next, _ := m.Update(dataMsg{}) // d[1]、d[3] 第一次結果是失敗 → 開始閃爍
+	m = next.(model)
+	d := m.cfg.Devices[1]
+	if m.flashFor(d, m.clock()) == flashNone {
+		t.Fatal("setup: expected an active flash")
+	}
+	m = press(m, "z")
+	plain := m
+	plain.flashes = nil // 同一個凍結畫面，但沒有任何閃爍
+	if m.View() != plain.View() {
+		t.Error("frozen rows must not flash")
+	}
+}
+
+func TestFrozenIndicatorSurvivesNarrowWidths(t *testing.T) {
+	for w := 20; w <= 200; w++ {
+		v := press(statusModel(t, w), "z").View()
+		if strings.Contains(statusOf(v), "with loss") && !strings.Contains(statusOf(v), "FROZEN") {
+			t.Fatalf("width %d: FROZEN dropped before the counts", w)
+		}
+		if w >= 30 && !strings.Contains(statusOf(v), "FROZEN (z)") {
+			t.Fatalf("width %d: FROZEN (z) missing: %q", w, statusOf(v))
+		}
+	}
+}
+
+func TestHelpListsFreezeMouseSort(t *testing.T) {
+	h := strings.Join(helpLines(200, len(helpKeys)), "\n")
+	for _, k := range []string{"z ", "m ", "s / S", "Input method"} {
+		if !strings.Contains(h, k) {
+			t.Errorf("help lacks %q", k)
+		}
+	}
+}
+
+func TestViewFitsWidthFrozenAndAscending(t *testing.T) {
+	for w := 20; w <= 200; w++ {
+		m := press(testModel(t, w), "z")
+		for range 9 { // 走完整個排序循環，含每欄的 ▲
+			m = press(m, "s")
+			for i, line := range strings.Split(m.View(), "\n") {
+				if lw := lipgloss.Width(line); lw > w {
+					t.Fatalf("width %d sort %v asc %v: line %d is %d cells", w, m.sort, m.sortAsc, i, lw)
+				}
+			}
 		}
 	}
 }

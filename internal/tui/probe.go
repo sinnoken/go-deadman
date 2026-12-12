@@ -48,6 +48,9 @@ func nextStep[T cmp.Ordered](steps []T, cur T, dir int) T {
 func (m *model) setProbe(o monitor.ProbeOptions) {
 	if m.cfg.SetProbe(o) == nil {
 		m.endFlashes()
+		if m.frozen != nil {
+			m.frozen = freeze(m.cfg.Devices) // 與 r 相同：統計已重設，凍結的畫面也要跟著換成新設定
+		}
 	}
 }
 

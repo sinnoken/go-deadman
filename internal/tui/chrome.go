@@ -15,10 +15,12 @@ import (
 // ---------------------------------------------------------
 
 const (
-	appName  = "go-deadman"
-	sepDot   = " · " // 狀態列與頁尾各項之間的分隔
-	minGapW  = 2     // 左右兩區之間至少保留的空白
-	edgeW    = 1     // 右區結尾保留的空白，與左區開頭的空白對稱
+	appName = "go-deadman"
+	// 狀態列與頁尾各項之間的分隔。用 ASCII 的 |：· 屬於東亞寬度不明確的字元，
+	// 在部分 Windows／CJK 終端機會畫成 2 格，與其他平台顯示不同、也會讓欄位錯位
+	sepDot   = " | "
+	minGapW  = 2 // 左右兩區之間至少保留的空白
+	edgeW    = 1 // 右區結尾保留的空白，與左區開頭的空白對稱
 	groupBar = "── "
 )
 
@@ -67,8 +69,21 @@ func (m model) statusLine(rows []row, probe string) string {
 		right = append(right, styledText{"FROZEN (z)", warnStyle.Bold(true)})
 	}
 	avail := m.width - lipgloss.Width(left) - minGapW - edgeW
-	for len(right) > 0 && joinedWidth(right) > avail {
+	keep := 0
+	if m.frozen != nil {
+		keep = 1 // FROZEN 不隨其他項目捨棄
+	}
+	for len(right) > keep && joinedWidth(right) > avail {
 		right = right[1:]
+	}
+	// 只剩 FROZEN 仍放不下時改截短左側（保留程式名稱）；連名稱加 FROZEN 都放不下才省略
+	if len(right) > 0 && joinedWidth(right) > avail {
+		room := m.width - joinedWidth(right) - minGapW - edgeW
+		if room >= lipgloss.Width(" "+appName) {
+			left = truncWidth(left, room)
+		} else {
+			right = nil
+		}
 	}
 
 	left = truncWidth(left, m.width)
