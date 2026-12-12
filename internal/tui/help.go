@@ -18,17 +18,20 @@ var helpKeys = [][2]string{
 	{"q / Ctrl+C", "Quit"},
 	{"Tab", "Cycle name columns: HOSTNAME+ADDRESS, HOSTNAME, ADDRESS"},
 	{"l", "Cycle loss column: LOSS50, LOSS, LOST/SNT"},
-	{"s", "Cycle sort: config order, LOSS (worst first), RTT (slowest first)"},
+	{"s / S", "Next / previous sort: none, LOSS ▼▲, RTT ▼▲, AVG ▼▲, JIT ▼▲ (▼ worst first, ▲ best first)"},
 	{"r", "Reset statistics of all targets"},
 	{"p / P", "Next / previous probe size (resets statistics)"},
 	{"d", "Don't fragment (IPv4): oversized probes fail as FRAG"},
 	{"i / I", "Next / previous probe interval (keeps statistics)"},
 	{"c", "Cycle latency colors: relative, classic, colorblind"},
+	{"z", "Freeze / resume the display (probing continues); handy for copying or screenshots"},
+	{"m", "Mouse capture on / off: off lets the terminal select text, but the wheel stops scrolling"},
 	{"o", "Switch preset: ↑↓ select, Enter switch (statistics restart), Esc close"},
 	{"↑ ↓ / k j", "Scroll one row"},
 	{"PgUp PgDn / b f Space", "Scroll one page"},
 	{"Home End / g G", "Jump to top / bottom"},
 	{"Mouse wheel", "Scroll 3 rows"},
+	{"Input method", "Full-width and Zhuyin keys work; while it is composing, keys do not reach the app (switch to English)"},
 }
 
 // helpLines 回傳最多 rows 行、每行不超過 width 的說明；按鍵欄在補齊寬度後才上色。

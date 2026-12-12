@@ -33,10 +33,15 @@ type model struct {
 	offset   int // 第一個可見資料列的索引
 	cols     colMode
 	loss     lossMode
-	sort     sortMode   // s 切換的排序；非設定順序時隱藏分隔列
+	sort     sortMode   // s 切換的排序欄；非設定順序時隱藏分隔列
+	sortAsc  bool       // 排序方向：false 由差到好（▼），true 由好到差（▲）
 	help     bool       // ? 切換的說明畫面，取代資料列
 	pal      palette    // c 切換的延遲配色；不影響統計
 	menu     presetMenu // o 開啟的 preset 選單（見 menu.go）
+	mouseOff bool       // m 關閉滑鼠捕捉：終端機恢復原生的拖曳選取，滾輪不再捲動
+	// z 凍結畫面：保存按下當下每個目標的 Snapshot，畫面只用它們渲染；探測與統計照常進行。
+	// nil 表示即時畫面
+	frozen   map[*monitor.Device]monitor.Snapshot
 	hostname string
 	version  string
 
@@ -128,7 +133,7 @@ const wheelRows = 3
 // handleKey 處理按鍵。說明畫面開啟時只接受 ?／Esc（關閉）與 q／Ctrl+C（結束），
 // 其他按鍵一律忽略，避免在閱讀說明時誤觸 r 重設統計；preset 選單開啟時按鍵由 menuKey 處理。
 func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	key := msg.String()
+	key := normalizeKey(msg.String())
 	if key == "q" || key == "ctrl+c" {
 		return m, tea.Quit
 	}
@@ -153,10 +158,29 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.loss = (m.loss + 1) % lossModes
 	case "s":
 		// 排序改變後整份清單換了順序，回到頂端才看得到最差的目標
-		m.sort = (m.sort + 1) % sortModes
+		m.sort, m.sortAsc = nextSort(m.sort, m.sortAsc, 1)
+		m.offset = 0
+	case "S":
+		m.sort, m.sortAsc = nextSort(m.sort, m.sortAsc, -1)
 		m.offset = 0
 	case "r":
 		m.resetStats()
+		if m.frozen != nil {
+			m.frozen = freeze(m.cfg.Devices) // 凍結中重設：畫面也要看得到統計已清空
+		}
+	case "m":
+		// 滑鼠捕捉會讓終端機把拖曳交給程式，無法直接選取文字；關掉後可選取複製，但滾輪不再捲動
+		m.mouseOff = !m.mouseOff
+		if m.mouseOff {
+			return m, tea.DisableMouse
+		}
+		return m, tea.EnableMouseCellMotion
+	case "z":
+		if m.frozen == nil {
+			m.frozen = freeze(m.cfg.Devices)
+		} else {
+			m.frozen = nil
+		}
 	case "c":
 		// 只改變上色方式，不重設統計
 		m.pal = (m.pal + 1) % palettes
@@ -258,16 +282,20 @@ func (m model) dashboard(menuList bool) string {
 	probe := probeMode(m.cfg.Devices)
 	s.WriteString(m.statusLine(rows, probe) + "\n")
 
-	lossLabel, rttLabel := m.loss.label(), "RTT"
-	switch m.sort {
+	lossLabel, rttLabel, avgLabel, jitLabel := m.loss.label(), "RTT", "AVG", "JIT"
+	switch mark := m.sortMarkFor(); m.sort {
 	case sortLoss:
-		lossLabel += sortMark
+		lossLabel += mark
 	case sortRTT:
-		rttLabel += sortMark
+		rttLabel += mark
+	case sortAvg:
+		avgLabel += mark
+	case sortJit:
+		jitLabel += mark
 	}
 	header := strings.Repeat(" ", indW) + l.render(rowCells{
 		name: m.cols.label(), addr: "ADDRESS", loss: lossLabel,
-		rtt: rttLabel, avg: "AVG", jit: "JIT",
+		rtt: rttLabel, avg: avgLabel, jit: jitLabel,
 	})
 	if l.hist > 0 {
 		header += strings.Repeat(" ", histGapW) + "HISTORY"
@@ -302,7 +330,11 @@ func (m model) dashboard(menuList bool) string {
 				s.WriteString(separatorLine(r.d.SeparatorLabel(), m.width) + "\n")
 				continue
 			}
-			s.WriteString(renderRow(l, r.ds, m.cols, m.loss, m.pal, m.flashFor(r.d, now), m.spinFrame) + "\n")
+			fl := m.flashFor(r.d, now)
+			if m.frozen != nil {
+				fl = flashNone // 凍結的畫面不閃爍：閃爍代表的是即時的狀態變化
+			}
+			s.WriteString(renderRow(l, r.ds, m.cols, m.loss, m.pal, fl, m.spinFrame) + "\n")
 		}
 	}
 

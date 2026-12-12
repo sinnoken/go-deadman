@@ -62,6 +62,10 @@ func (m model) statusLine(rows []row, probe string) string {
 		{fmt.Sprintf("%d with loss", lossy), lossSt},
 		{fmt.Sprintf("%d down", down), downSt},
 	}
+	// 凍結時放在最後：寬度不夠時最後才被捨棄，不會讓人誤以為畫面是即時的
+	if m.frozen != nil {
+		right = append(right, styledText{"FROZEN (z)", warnStyle.Bold(true)})
+	}
 	avail := m.width - lipgloss.Width(left) - minGapW - edgeW
 	for len(right) > 0 && joinedWidth(right) > avail {
 		right = right[1:]
@@ -157,7 +161,7 @@ func (m model) footer(probe, rowsInfo string) string {
 		{m.pal.name(), 4, false},
 	}
 	if m.sort != sortConfig {
-		items[2].text = "Sort: " + m.sort.label(m.loss)
+		items[2].text = "Sort: " + m.sort.label(m.loss) + m.sortMarkFor()
 	}
 	items = slices.DeleteFunc(items, func(it footerItem) bool { return it.text == "" })
 
