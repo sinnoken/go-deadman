@@ -18,11 +18,44 @@ const (
 	sortConfig sortMode = iota // 設定檔順序（含分隔列）
 	sortLoss                   // 丟包率高者在前（依目前 LOSS 欄模式），同值再依 RTT
 	sortRTT                    // RTT 高者在前；失敗或尚無 RTT 的列最差，排最前
+	sortAvg                    // AVG 高者在前；尚無成功 RTT 的列最差
+	sortJit                    // JIT 高者在前；尚無相鄰成功配對的列最差
 	sortModes
 )
 
-// sortMark 標在排序欄的表頭；lossMode.width 與 numW 都預留了它的寬度
-const sortMark = "▼"
+// 排序欄表頭的標記：▼ 由差到好（預設），▲ 由好到差（S 切換）。
+// lossMode.width 與 numW 都預留了它的寬度
+const (
+	sortMark    = "▼"
+	sortMarkAsc = "▲"
+)
+
+// nextSort 依序循環：不排序 → LOSS▼ → LOSS▲ → RTT▼ → RTT▲ → AVG▼ → AVG▲ → JIT▼ → JIT▲ → 不排序。
+// step 為 1 往後（s）、-1 往前（S）
+func nextSort(s sortMode, asc bool, step int) (sortMode, bool) {
+	// 狀態編號：0 為不排序，之後每欄兩個（▼、▲）
+	idx := 0
+	if s != sortConfig {
+		idx = 1 + (int(s)-1)*2
+		if asc {
+			idx++
+		}
+	}
+	n := 1 + (int(sortModes)-1)*2
+	idx = ((idx+step)%n + n) % n
+	if idx == 0 {
+		return sortConfig, false
+	}
+	return sortMode(1 + (idx-1)/2), (idx-1)%2 == 1
+}
+
+// mark 回傳目前方向的表頭標記
+func (m model) sortMarkFor() string {
+	if m.sortAsc {
+		return sortMarkAsc
+	}
+	return sortMark
+}
 
 // label 是頁尾顯示的排序欄名稱
 func (s sortMode) label(lm lossMode) string {
@@ -31,6 +64,10 @@ func (s sortMode) label(lm lossMode) string {
 		return lm.label()
 	case sortRTT:
 		return "RTT"
+	case sortAvg:
+		return "AVG"
+	case sortJit:
+		return "JIT"
 	default:
 		return "config"
 	}
@@ -66,22 +103,46 @@ func (m model) rows() []row {
 			}
 			continue
 		}
-		out = append(out, row{d: d, ds: d.Snapshot()})
+		out = append(out, row{d: d, ds: m.snapshot(d)})
 	}
 	if m.sort != sortConfig {
-		slices.SortStableFunc(out, func(a, b row) int { return m.sort.compare(a.ds, b.ds, m.loss) })
+		slices.SortStableFunc(out, func(a, b row) int {
+			c := m.sort.compare(a.ds, b.ds, m.loss)
+			if m.sortAsc {
+				return -c // 由好到差：沒有數值的列（最差）自然排到最後
+			}
+			return c
+		})
 	}
 	return out
 }
 
 // compare 回傳負值表示 a 應排在 b 前面（較差者在前）
 func (s sortMode) compare(a, b monitor.Snapshot, lm lossMode) int {
-	if s == sortLoss {
+	switch s {
+	case sortLoss:
 		if c := cmp.Compare(lm.rate(b), lm.rate(a)); c != 0 {
 			return c
 		}
+	case sortAvg:
+		return compareValue(!a.HasRTT, !b.HasRTT, a.AvgRTT, b.AvgRTT)
+	case sortJit:
+		return compareValue(!a.HasJitter, !b.HasJitter, a.Jitter, b.Jitter)
 	}
 	return compareRTT(a, b)
+}
+
+// compareValue：沒有數值的列最差、排最前，其餘數值高者在前（由差到好）
+func compareValue(aNone, bNone bool, a, b float64) int {
+	switch {
+	case aNone && bNone:
+		return 0
+	case aNone:
+		return -1
+	case bNone:
+		return 1
+	}
+	return cmp.Compare(b, a)
 }
 
 // compareRTT：沒有可用 RTT（失敗、DNS 失敗、尚無結果）的列排最前，其餘 RTT 高者在前
@@ -100,4 +161,23 @@ func compareRTT(a, b monitor.Snapshot) int {
 
 func noRTT(ds monitor.Snapshot) bool {
 	return isDown(ds) || !ds.HasRTT
+}
+
+// snapshot 回傳目標要顯示的資料：凍結時用按下 z 當下保存的 Snapshot，否則即時讀取
+func (m model) snapshot(d *monitor.Device) monitor.Snapshot {
+	if ds, ok := m.frozen[d]; ok {
+		return ds
+	}
+	return d.Snapshot()
+}
+
+// freeze 保存所有目標目前的 Snapshot，供 z 凍結畫面使用
+func freeze(devices []*monitor.Device) map[*monitor.Device]monitor.Snapshot {
+	out := make(map[*monitor.Device]monitor.Snapshot, len(devices))
+	for _, d := range devices {
+		if !d.IsSeparator() {
+			out[d] = d.Snapshot()
+		}
+	}
+	return out
 }

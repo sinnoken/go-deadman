@@ -256,7 +256,7 @@ func TestRunPaletteFlag(t *testing.T) {
 			t.Errorf("%s: %+v", c.name, r)
 			continue
 		}
-		if f := footerOf(r.views[0]); !strings.HasSuffix(f, " · "+c.want+" ") {
+		if f := footerOf(r.views[0]); !strings.HasSuffix(f, " | "+c.want+" ") {
 			t.Errorf("%s: footer %q should end with %q", c.name, f, c.want)
 		}
 	}
@@ -291,12 +291,12 @@ func TestRunProbeFlags(t *testing.T) {
 		args []string
 		want string // 頁尾中的封包設定
 	}{
-		{"default", []string{"-config", plain}, " · 56B · "},
-		{"flags", []string{"-config", plain, "-size", "1472", "-df"}, " · 1472B DF · "},
-		{"config", []string{"-config", withProbe}, " · 300B DF · "},
-		{"size 0 keeps config", []string{"-config", withProbe, "-size", "0"}, " · 300B DF · "},
-		{"flags override config", []string{"-config", withProbe, "-size", "128", "-df=false"}, " · 128B · "},
-		{"bounds", []string{"-config", plain, "-size", strconv.Itoa(monitor.MaxSize)}, " · 65500B · "},
+		{"default", []string{"-config", plain}, " | 56B | "},
+		{"flags", []string{"-config", plain, "-size", "1472", "-df"}, " | 1472B DF | "},
+		{"config", []string{"-config", withProbe}, " | 300B DF | "},
+		{"size 0 keeps config", []string{"-config", withProbe, "-size", "0"}, " | 300B DF | "},
+		{"flags override config", []string{"-config", withProbe, "-size", "128", "-df=false"}, " | 128B | "},
+		{"bounds", []string{"-config", plain, "-size", strconv.Itoa(monitor.MaxSize)}, " | 65500B | "},
 	}
 	for _, c := range cases {
 		r := runWith(t, nil, c.args...)

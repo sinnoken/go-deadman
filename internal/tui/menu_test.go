@@ -421,7 +421,7 @@ func TestFooterMenuHint(t *testing.T) {
 	}
 	// 80 欄：先捨棄提示，捲動位置與封包大小保留
 	m.width = 80
-	if f := footerOf(m.View()); strings.Contains(f, "o: presets") || !strings.HasSuffix(f, fmt.Sprintf("Rows 1-%d/%d · 56B ", m.visibleRows(), n)) {
+	if f := footerOf(m.View()); strings.Contains(f, "o: presets") || !strings.HasSuffix(f, fmt.Sprintf("Rows 1-%d/%d | 56B ", m.visibleRows(), n)) {
 		t.Errorf("80-column footer = %q", f)
 	}
 	// 提示比排序與配色重要

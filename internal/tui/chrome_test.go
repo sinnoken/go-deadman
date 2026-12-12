@@ -53,16 +53,16 @@ devices:
 func TestStatusLineCounts(t *testing.T) {
 	m := statusModel(t, 120)
 	line := statusOf(m.View())
-	if !strings.HasPrefix(line, " go-deadman v1.2.3 · test-host · native ") {
+	if !strings.HasPrefix(line, " go-deadman v1.2.3 | test-host | native ") {
 		t.Errorf("left side = %q", line)
 	}
 	// 失敗的目標不重複算進「有丟包」；分隔列不算目標
-	if !strings.HasSuffix(line, "5 targets · 1 with loss · 2 down ") || lipgloss.Width(line) != 120 {
+	if !strings.HasSuffix(line, "5 targets | 1 with loss | 2 down ") || lipgloss.Width(line) != 120 {
 		t.Errorf("right side = %q", line)
 	}
 	// 排序時分隔列被隱藏，計數不變
 	m.sort = sortRTT
-	if line := statusOf(m.View()); !strings.HasSuffix(line, "5 targets · 1 with loss · 2 down ") {
+	if line := statusOf(m.View()); !strings.HasSuffix(line, "5 targets | 1 with loss | 2 down ") {
 		t.Errorf("sorted = %q", line)
 	}
 	// 主機名稱與版本缺少時不留空白欄位
@@ -133,7 +133,7 @@ func TestStatusLineTruncation(t *testing.T) {
 		t.Errorf("60 columns should keep only part of the right side: %q", line)
 	}
 	m.width = 30
-	if line := statusOf(m.View()); line != " go-deadman v1.2.3 · test-ho.." {
+	if line := statusOf(m.View()); line != " go-deadman v1.2.3 | test-ho.." {
 		t.Errorf("30 columns should truncate the left side: %q", line)
 	}
 }

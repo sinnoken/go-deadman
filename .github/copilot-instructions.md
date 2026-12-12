@@ -160,13 +160,24 @@ path is `go-deadman`, so `go install ...@vX` does not work.
     (`flashEndMsg`) are scheduled only while a flash is active, so the
     dashboard stays redraw-on-change otherwise. Tests inject a clock via
     `model.now`.
-  - `sort.go` — `s` cycles config order → LOSS (current loss mode, worst
-    first) → RTT (no-RTT rows first, then slowest); sorting works on
-    Snapshots in `View`, never reorders `cfg.Devices`, and hides separators.
+  - `sort.go` — `s` / `S` step forward / back through config order → LOSS ▼
+    → LOSS ▲ → RTT ▼ → RTT ▲ → AVG ▼ → AVG ▲ → JIT ▼ → JIT ▲ (`nextSort`);
+    `▼` is worst first with no-value rows on top, `▲` best first with those
+    rows last. LOSS uses the current loss mode.
+    Sorting works on Snapshots in `View`, never reorders `cfg.Devices`, and
+    hides separators.
   - `help.go` — `?` replaces the rows with the key list; `?`/Esc close it and
     other keys except quit are ignored while it is open.
   - `spinner.go` — targets resolving or awaiting their first result animate
     `|/-\` at 10 fps; the tick runs only while such a target exists.
+  - `keys.go` — `normalizeKey` maps input-method keys before dispatch:
+    full-width ASCII (U+FF01–FF5E, U+3000) to half-width and single Zhuyin
+    symbols to the Daqian-layout key. Safe because the app has no text input;
+    revisit if a text field (e.g. menu filtering) is added.
+  - `z` freezes the display: `model.frozen` holds each target's Snapshot from
+    the key press and `rows()` renders those (probing continues, flashes are
+    suppressed, the status line shows `FROZEN (z)`). `m` toggles mouse
+    capture with `tea.DisableMouse` / `tea.EnableMouseCellMotion`.
   - `r` calls `monitor.(*Device).ResetStats` on every target; the mouse wheel
     scrolls 3 rows (enabled by `tea.WithMouseCellMotion` in `realUI`).
   - `i` / `I` step through `monitor.IntervalSteps` (500ms 1s 2s 5s 1m 5m) via
