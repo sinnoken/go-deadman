@@ -53,7 +53,9 @@ stays the sentinel `dev` and `resolveVersion` falls back to the module version
 from `runtime/debug` build info: inside a git checkout that is Go's VCS
 pseudo-version (with `+dirty` for uncommitted changes); without VCS info it is
 `(devel)` and the result stays `dev`. Releases need no code change. The module
-path is `go-deadman`, so `go install ...@vX` does not work.
+path is `github.com/sinnoken/go-deadman`, so
+`go install github.com/sinnoken/go-deadman/cmd/go-deadman@latest` works and
+reports the module version from build info.
 
 ## Architecture
 

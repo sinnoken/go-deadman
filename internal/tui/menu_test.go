@@ -11,7 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"go-deadman/internal/monitor"
+	"github.com/sinnoken/go-deadman/internal/monitor"
 )
 
 // ---------------------------------------------------------

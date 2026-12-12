@@ -6,7 +6,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
-	"go-deadman/internal/monitor"
+	"github.com/sinnoken/go-deadman/internal/monitor"
 )
 
 // footerOf 回傳畫面最後一行（頁尾）

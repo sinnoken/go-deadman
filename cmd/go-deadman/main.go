@@ -18,9 +18,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"go-deadman/internal/monitor"
-	"go-deadman/internal/tui"
-	"go-deadman/presets"
+	"github.com/sinnoken/go-deadman/internal/monitor"
+	"github.com/sinnoken/go-deadman/internal/tui"
+	"github.com/sinnoken/go-deadman/presets"
 )
 
 // version 於 CI 建置時以 -ldflags "-X main.version=..." 覆寫為 tag 名稱；

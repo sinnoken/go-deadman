@@ -55,7 +55,7 @@ jobs:
           fail=0
           for gate in internal/monitor:80 internal/tui:90; do
             pkg=${gate%%:*}; min=${gate##*:}
-            pct=$(grep -E "[[:space:]]go-deadman/${pkg}[[:space:]]" test.out | grep -oE '[0-9.]+% of statements' | cut -d% -f1)
+            pct=$(grep -E "[[:space:]]github.com/sinnoken/go-deadman/${pkg}[[:space:]]" test.out | grep -oE '[0-9.]+% of statements' | cut -d% -f1)
             if [ -z "$pct" ]; then echo "::error::${pkg} coverage not found"; fail=1; continue; fi
             echo "${pkg} coverage: ${pct}% (min ${min}%)" | tee -a "$GITHUB_STEP_SUMMARY"
             awk -v p="$pct" -v m="$min" 'BEGIN { exit !(p >= m) }' || { echo "::error::${pkg} coverage ${pct}% < ${min}%"; fail=1; }

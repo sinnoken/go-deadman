@@ -14,8 +14,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"go-deadman/internal/monitor"
-	"go-deadman/presets"
+	"github.com/sinnoken/go-deadman/internal/monitor"
+	"github.com/sinnoken/go-deadman/presets"
 )
 
 func TestChoosePreset(t *testing.T) {

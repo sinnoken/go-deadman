@@ -11,7 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"go-deadman/internal/monitor"
+	"github.com/sinnoken/go-deadman/internal/monitor"
 )
 
 // testModel 建立含各種狀態的目標；給了 probe 時先套用該探測設定（SetProbe 會重設統計，所以要在寫入結果之前）

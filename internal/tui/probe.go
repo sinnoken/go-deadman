@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"time"
 
-	"go-deadman/internal/monitor"
+	"github.com/sinnoken/go-deadman/internal/monitor"
 )
 
 // ---------------------------------------------------------

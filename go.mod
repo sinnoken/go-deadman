@@ -1,4 +1,4 @@
-module go-deadman
+module github.com/sinnoken/go-deadman
 
 go 1.26.0
 

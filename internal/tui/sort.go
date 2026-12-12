@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"slices"
 
-	"go-deadman/internal/monitor"
+	"github.com/sinnoken/go-deadman/internal/monitor"
 )
 
 // ---------------------------------------------------------

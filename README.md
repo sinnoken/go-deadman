@@ -28,7 +28,13 @@ Inspired by [upa/deadman](https://github.com/upa/deadman).
 
 ## 📦 Download
 
-Grab a zip from [Releases](https://github.com/sinnoken/go-deadman/releases):
+Grab a zip from [Releases](https://github.com/sinnoken/go-deadman/releases), or with Go 1.26+ installed:
+
+```bash
+go install github.com/sinnoken/go-deadman/cmd/go-deadman@latest
+```
+
+Release zips:
 
 | Asset | Platform |
 |---|---|
