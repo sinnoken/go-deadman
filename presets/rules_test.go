@@ -12,7 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"go-deadman/internal/monitor"
+	"github.com/sinnoken/go-deadman/internal/monitor"
 )
 
 // 總覽 internet 與區網範本 tasks 沒有單一驗證來源（tasks 的目標在使用者區網內），

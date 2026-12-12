@@ -7,7 +7,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/rivo/uniseg"
 
-	"go-deadman/internal/monitor"
+	"github.com/sinnoken/go-deadman/internal/monitor"
 )
 
 // ---------------------------------------------------------

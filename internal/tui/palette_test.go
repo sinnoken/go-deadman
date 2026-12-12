@@ -9,7 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"go-deadman/internal/monitor"
+	"github.com/sinnoken/go-deadman/internal/monitor"
 )
 
 func TestPaletteOrderMatchesMonitor(t *testing.T) {

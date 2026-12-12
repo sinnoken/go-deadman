@@ -10,7 +10,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 
-	"go-deadman/internal/monitor"
+	"github.com/sinnoken/go-deadman/internal/monitor"
 )
 
 // withANSI 讓 lipgloss 在測試中實際輸出 ANSI 色碼（測試沒有 TTY，預設為 Ascii 而不上色）。

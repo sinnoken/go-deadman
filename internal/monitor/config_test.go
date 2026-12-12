@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"go-deadman/presets"
+	"github.com/sinnoken/go-deadman/presets"
 )
 
 func TestLoadConfigPresets(t *testing.T) {

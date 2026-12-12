@@ -9,7 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 
-	"go-deadman/internal/monitor"
+	"github.com/sinnoken/go-deadman/internal/monitor"
 )
 
 // benchAddr 產生第 i 個文件用位址：依序用完 192.0.2.0/24、198.51.100.0/24、203.0.113.0/24，

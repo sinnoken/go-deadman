@@ -10,7 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"go-deadman/internal/monitor"
+	"github.com/sinnoken/go-deadman/internal/monitor"
 )
 
 // pendingMsg 代表在 cmdWait 內沒有回傳的 cmd（例如 flashDur 的 tick），不等它完成
