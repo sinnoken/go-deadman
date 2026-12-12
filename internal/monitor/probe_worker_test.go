@@ -405,6 +405,7 @@ func TestWorkersRestartWhenChangedBeforeStart(t *testing.T) {
 // 回歸測試：SetProbe 關閉 changed 之後、重設該目標之前，worker 已用新設定重建 session。
 // 舊做法讓 worker 另外讀 Device 的 epoch，拿到舊值，之後所有結果被丟棄，目標停在 Snt=0。
 func TestRebuildBeforeResetStillRecords(t *testing.T) {
+	noStagger(t) // 重建必須發生在 resetForProbe 之前，才重現原本的競態
 	useSessionFactory(t, func(_ string, _ time.Duration, _ ProbeOptions, h echoHandlers) (echoSession, error) {
 		return &scriptedSession{h: h, start: func(h echoHandlers) {
 			h.onSend(0)

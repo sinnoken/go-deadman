@@ -50,13 +50,13 @@ func TestMouseToggle(t *testing.T) {
 	m := testModel(t, 120)
 	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("m")})
 	m = next.(model)
-	if !m.mouseOff || cmd == nil || cmd() != tea.DisableMouse() {
-		t.Fatalf("m should disable mouse capture: off=%v", m.mouseOff)
+	if !m.mouseOn || cmd == nil || cmd() != tea.EnableMouseCellMotion() {
+		t.Fatalf("m should turn mouse capture on (off by default): on=%v", m.mouseOn)
 	}
 	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("m")})
 	m = next.(model)
-	if m.mouseOff || cmd == nil || cmd() != tea.EnableMouseCellMotion() {
-		t.Fatalf("m again should restore mouse capture: off=%v", m.mouseOff)
+	if m.mouseOn || cmd == nil || cmd() != tea.DisableMouse() {
+		t.Fatalf("m again should turn mouse capture off: on=%v", m.mouseOn)
 	}
 }
 

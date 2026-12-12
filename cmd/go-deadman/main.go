@@ -123,8 +123,8 @@ func main() {
 
 // realUI 以全螢幕模式執行畫面，直到使用者離開，回傳結束時的 model
 func realUI(m tea.Model) (tea.Model, error) {
-	// 開啟滑鼠回報以支援滾輪捲動；部分終端機因此需按住 Shift（macOS 為 Option）才能選取文字
-	return tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
+	// 預設不開滑鼠回報，終端機可直接拖曳選取文字；需要滾輪時在畫面中按 m 開啟
+	return tea.NewProgram(m, tea.WithAltScreen()).Run()
 }
 
 // shutdown 等待 worker 停止，最多 timeout；測試替換它以確認每次切換 preset 都有等待

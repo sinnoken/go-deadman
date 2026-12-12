@@ -41,18 +41,19 @@ func anyPending(devices []*monitor.Device) bool {
 	return false
 }
 
-// startSpinner 在有等待中的目標且尚未排程時開始動畫
+// startSpinner 在有等待中的目標且尚未排程時開始動畫；凍結中不動畫
 func (m *model) startSpinner() tea.Cmd {
-	if m.spinning || !anyPending(m.cfg.Devices) {
+	if m.spinning || m.frozen != nil || !anyPending(m.cfg.Devices) {
 		return nil
 	}
 	m.spinning = true
 	return spinTick()
 }
 
-// advanceSpinner 處理 spinMsg：仍有等待中的目標就推進並排下一格，否則停止
+// advanceSpinner 處理 spinMsg：仍有等待中的目標就推進並排下一格，否則停止。
+// 凍結中也停止（畫面停在目前影格），解除凍結時由 startSpinner 重新開始
 func (m *model) advanceSpinner() tea.Cmd {
-	if !anyPending(m.cfg.Devices) {
+	if m.frozen != nil || !anyPending(m.cfg.Devices) {
 		m.spinning = false
 		return nil
 	}

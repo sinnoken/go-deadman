@@ -103,6 +103,10 @@ path is `go-deadman`, so `go install ...@vX` does not work.
     the bubble) and give test devices a `name` (an IP-only device does a real
     reverse lookup). `newEchoSession`, `runPing` and `pingArgs` take the
     current `ProbeOptions`.
+  - Every native (re)build — start-up, SetInterval, SetProbe — and overdue
+    fallback rounds after an interval change first wait a random offset up to
+    min(interval, 1s) (`staggerWait`, seam `staggerDelay`), so targets never
+    fire in one burst.
   - Interval: `Config.SetInterval` changes the probe interval at runtime and
     closes the change channel without bumping the generation, so sessions
     rebuild with the new interval but statistics and in-flight results are
@@ -176,10 +180,11 @@ path is `go-deadman`, so `go install ...@vX` does not work.
     revisit if a text field (e.g. menu filtering) is added.
   - `z` freezes the display: `model.frozen` holds each target's Snapshot from
     the key press and `rows()` renders those (probing continues, flashes are
-    suppressed, the status line shows `FROZEN (z)`). `m` toggles mouse
-    capture with `tea.DisableMouse` / `tea.EnableMouseCellMotion`.
+    suppressed, the spinner stops, the status line shows `FROZEN (z)`). Mouse
+    capture is off by default (`realUI` does not enable it) so text can be
+    selected; `m` toggles it with `tea.EnableMouseCellMotion` / `tea.DisableMouse`.
   - `r` calls `monitor.(*Device).ResetStats` on every target; the mouse wheel
-    scrolls 3 rows (enabled by `tea.WithMouseCellMotion` in `realUI`).
+    scrolls 3 rows (only after `m` turns mouse capture on).
   - `i` / `I` step through `monitor.IntervalSteps` (500ms 1s 2s 5s 1m 5m) via
     `Config.SetInterval`: no stats reset; the footer shows
     `Config.CurrentInterval()`.
