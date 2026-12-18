@@ -272,7 +272,7 @@ func TestFallbackFragNeeded(t *testing.T) {
 				cfg := loadProbeConfig(t, yaml)
 				d := cfg.Devices[0]
 				goWorker(t, func(ctx context.Context) {
-					fallbackWorker(ctx, d, "192.0.2.1", testInterval, 0.1, cfg.probe)
+					fallbackWorker(ctx, d, "192.0.2.1", testInterval, 0.1, cfg.probe, 0)
 				})
 				advance(time.Second)
 				s := d.Snapshot()
@@ -397,8 +397,8 @@ func TestWorkersRestartWhenChangedBeforeStart(t *testing.T) {
 	if got := runNative(context.Background(), &Device{}, "192.0.2.1", testInterval, stale); got != nativeChanged {
 		t.Errorf("runNative = %v, want nativeChanged", got)
 	}
-	if !fallbackWorker(context.Background(), &Device{}, "192.0.2.1", testInterval, 0.1, stale) {
-		t.Error("fallbackWorker should report the change")
+	if got := fallbackWorker(context.Background(), &Device{}, "192.0.2.1", testInterval, 0.1, stale, 0); got != fallbackChanged {
+		t.Errorf("fallbackWorker = %v, want fallbackChanged", got)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/rand"
 	"net"
+	"os"
 	"os/exec"
 	"regexp"
 	"runtime"
@@ -155,23 +156,54 @@ func runDevice(ctx context.Context, d *Device, interval time.Duration, jitter fl
 //
 // interval 只是 probe 為 nil（未經 LoadConfig 建立的 Config）時的間隔；否則一律以
 // probe 目前的間隔為準，在每次建立 session 或 fallback 每一輪重新讀取。
+//
+// native 暫時失敗（nativeFailed，例如開機、VPN 重連或喚醒時網路還沒好，第一個封包就送不出去）時，
+// fallback 跑一段時間後回到這裡重試 native，間隔從 nativeRetryMin 起倍增到 nativeRetryMax（issue #18）；
+// 開不了 socket 等長期無法使用的情況（nativeUnavailable）不重試，直到探測設定變更。
 func deviceWorker(ctx context.Context, d *Device, ip string, interval time.Duration, jitter float64, probe *probeState) {
+	var retry time.Duration // fallback 多久後重試 native；0 表示不重試
 	for {
 		// 起始與每次重建前都錯開（見 staggerWait）
 		if !staggerWait(ctx, probe, interval) {
 			return
 		}
+		started := time.Now()
 		switch runNative(ctx, d, ip, interval, probe) {
 		case nativeCanceled:
 			return
 		case nativeChanged:
+			retry = 0
 			continue
 		case nativeUnavailable:
+			retry = 0
+		case nativeFailed:
+			if time.Since(started) >= nativeRetryMax {
+				retry = 0 // native 曾正常運作一段時間才停，退避從頭開始
+			}
+			retry = nextNativeRetry(retry)
 		}
-		if !fallbackWorker(ctx, d, ip, interval, jitter, probe) {
+		switch fallbackWorker(ctx, d, ip, interval, jitter, probe, retry) {
+		case fallbackCanceled:
 			return
+		case fallbackChanged:
+			retry = 0
+		case fallbackRetryNative:
 		}
 	}
+}
+
+// native 暫時失敗後，fallback 重試 native 的退避範圍。重試的代價只是開一個 socket、送一個封包。
+const (
+	nativeRetryMin = 30 * time.Second
+	nativeRetryMax = 2 * time.Minute
+)
+
+// nextNativeRetry 回傳下一次重試 native 的等待時間：nativeRetryMin 起倍增，上限 nativeRetryMax
+func nextNativeRetry(cur time.Duration) time.Duration {
+	if cur < nativeRetryMin {
+		return nativeRetryMin
+	}
+	return min(cur*2, nativeRetryMax)
 }
 
 // changedNow 判斷設定變更的 channel 是否已關閉（nil 表示永不變更）
@@ -247,7 +279,8 @@ func newProBingSession(ip string, interval time.Duration, opts ProbeOptions, h e
 	p.OnRecv = func(pkt *probing.Packet) { h.onRecv(pkt.Seq, pkt.Rtt) }
 	// 送出失敗也算一次探測：先記為已送出，之後由逾時結算為丟包；
 	// 設了 DF 而核心回報 EMSGSIZE（封包大於本機或已知的路徑 MTU）則立即結算為需要分段。
-	// 第一個封包就失敗時 pro-bing 的 Run 會直接結束，worker 改走系統 ping（同樣支援 DF）。
+	// pro-bing v0.9.1 送出失敗時不遞增序號，下一輪以同一序號重送，由 probeTracker.sent 處理（issue #17）。
+	// 第一個封包就失敗時 pro-bing 的 Run 會直接結束，worker 改走系統 ping（同樣支援 DF），稍後再重試 native。
 	p.OnSendError = func(pkt *probing.Packet, err error) {
 		h.onSend(pkt.Seq)
 		if df && errors.Is(err, syscall.EMSGSIZE) {
@@ -260,16 +293,30 @@ func newProBingSession(ip string, interval time.Duration, opts ProbeOptions, h e
 // probeTracker 以序號追蹤在途探測，確保每個序號最多結算一次：
 // 先回覆的記成功，逾時的記丟包，逾時後才到的回覆直接丟棄。
 // 以 map 為 key，序號在 65535 繞回時也不受影響。
+//
+// pro-bing v0.9.1 送出失敗時（呼叫 OnSendError）不遞增序號，下一輪以同一個序號重送（issue #17）。
+// 若只是覆蓋送出時間，網路斷線期間該序號每一輪都被重新計時、永遠不會逾時，畫面停在最後一次的 RTT，
+// 也不會記任何丟包。所以同一序號再次送出時，前一次若仍在途就立即記為丟包並重新計時。
+// 與前一次相隔不到 resendGap 的重複（ENOBUFS 時 pro-bing 在同一輪內立即重試，或先失敗後成功）
+// 仍是同一次探測，保留原本的送出時間。
 type probeTracker struct {
-	pending map[int]time.Time
+	pending   map[int]time.Time
+	resendGap time.Duration
 }
 
-func newProbeTracker() *probeTracker {
-	return &probeTracker{pending: make(map[int]time.Time)}
+// newProbeTracker 建立追蹤器；resendGap 通常是間隔的一半
+func newProbeTracker(resendGap time.Duration) *probeTracker {
+	return &probeTracker{pending: make(map[int]time.Time), resendGap: resendGap}
 }
 
-func (t *probeTracker) sent(seq int, at time.Time) {
+// sent 記錄序號 seq 於 at 送出；回傳 true 表示同一序號的前一次探測仍在途，應記為一次丟包
+func (t *probeTracker) sent(seq int, at time.Time) bool {
+	prev, ok := t.pending[seq]
+	if ok && at.Sub(prev) < t.resendGap {
+		return false // 同一次探測的重試，保留原本的送出時間
+	}
 	t.pending[seq] = at
+	return ok
 }
 
 // recv 回傳該序號是否仍在途中（true 表示應結算，成功或需要分段皆同）
@@ -305,6 +352,7 @@ type probeEvent struct {
 	seq  int
 	kind eventKind
 	rtt  float64
+	at   time.Time // evSend 的送出時間：在 callback 中取得，不受事件在 channel 中排隊的影響
 }
 
 // nativeExit 是 runNative 結束的原因
@@ -313,8 +361,22 @@ type nativeExit int
 const (
 	nativeCanceled    nativeExit = iota // ctx 取消
 	nativeChanged                       // 探測設定變更，應以新設定重新開始
-	nativeUnavailable                   // native 無法使用，應改用 fallback
+	nativeUnavailable                   // native 長期無法使用（建不了 session、開不了 socket），改用 fallback、不重試
+	nativeFailed                        // native 暫時失敗（例如第一個封包送不出去），改用 fallback、稍後重試
 )
+
+// permanentNativeError 判斷 Run 的錯誤是否代表 native 長期無法使用：開不了 ICMP socket
+// （例如 Linux 不在 ping_group_range、Windows 的 IPv6 沒有系統管理員權限）。x/net/icmp 的 datagram
+// socket 失敗是 socket 的 *os.SyscallError，raw socket 失敗是 listen 的 *net.OpError。
+// 其餘錯誤（例如網路還沒好時第一個封包就送不出去）都當成暫時的，稍後重試。
+func permanentNativeError(err error) bool {
+	var se *os.SyscallError
+	if errors.As(err, &se) && se.Syscall == "socket" {
+		return true
+	}
+	var oe *net.OpError
+	return errors.As(err, &oe) && oe.Op == "listen"
+}
 
 // runNative 以目前的探測設定與間隔跑一個 session，直到 ctx 取消、設定或間隔變更、或 session
 // 無法使用。interval 只在 probe 為 nil 時使用（見 deviceWorker）。
@@ -335,7 +397,7 @@ func runNative(ctx context.Context, d *Device, ip string, interval time.Duration
 	// 送出與回覆走同一個 channel，保證 sent 一定先於對應的 recv 被處理
 	events := make(chan probeEvent, 100)
 	sess, err := newEchoSession(ip, interval, opts, echoHandlers{
-		onSend: func(seq int) { events <- probeEvent{seq: seq, kind: evSend} },
+		onSend: func(seq int) { events <- probeEvent{seq: seq, kind: evSend, at: time.Now()} },
 		onRecv: func(seq int, rtt time.Duration) {
 			events <- probeEvent{seq: seq, kind: evRecv, rtt: float64(rtt) / float64(time.Millisecond)}
 		},
@@ -345,17 +407,21 @@ func runNative(ctx context.Context, d *Device, ip string, interval time.Duration
 		return nativeUnavailable
 	}
 
-	// Run 結束（不論 error 為何）只代表 session 停了；是我們停的或 native 不可用，由呼叫端判斷
+	// Run 結束（不論 error 為何）只代表 session 停了；是我們停的或 native 不可用，由呼叫端判斷。
+	// runErr 在 close(runDone) 之前寫入，收到 runDone 之後才讀取
+	var runErr error
 	runDone := make(chan struct{})
 	go func() {
-		_ = sess.Run()
+		runErr = sess.Run()
 		close(runDone)
 	}()
-	tracker := newProbeTracker()
+	tracker := newProbeTracker(interval / 2)
 	handle := func(ev probeEvent) {
 		switch ev.kind {
 		case evSend:
-			tracker.sent(ev.seq, time.Now())
+			if tracker.sent(ev.seq, ev.at) {
+				d.record(epoch, resultLoss, 0, true) // 同一序號重送（前一次送出失敗）
+			}
 		case evRecv:
 			if tracker.recv(ev.seq) {
 				d.record(epoch, resultOK, ev.rtt, true)
@@ -404,8 +470,11 @@ func runNative(ctx context.Context, d *Device, ip string, interval time.Duration
 			return nativeChanged
 
 		case <-runDone:
-			// 無窮模式下 Run 自行結束即代表 native 無法使用
-			return nativeUnavailable
+			// 無窮模式下 Run 自行結束即代表 native 目前無法使用
+			if permanentNativeError(runErr) {
+				return nativeUnavailable
+			}
+			return nativeFailed
 
 		case ev := <-events:
 			handle(ev)
@@ -488,22 +557,38 @@ func systemPing(ctx context.Context, ip string, timeout time.Duration, opts Prob
 	return out.String()
 }
 
-// fallbackWorker 以系統 ping 逐次探測。回傳 true 表示探測設定已變更（呼叫端應以新設定重新開始），
-// false 表示 ctx 已取消。設定變更時，在途的系統 ping 會被取消，其結果不計入。
+// fallbackExit 是 fallbackWorker 結束的原因
+type fallbackExit int
+
+const (
+	fallbackCanceled    fallbackExit = iota // ctx 取消
+	fallbackChanged                         // 探測設定變更，應以新設定重新開始
+	fallbackRetryNative                     // 已到重試 native 的時間
+)
+
+// fallbackWorker 以系統 ping 逐次探測。回傳 fallbackChanged 表示探測設定已變更（呼叫端應以新設定
+// 重新開始），fallbackCanceled 表示 ctx 已取消。設定變更時，在途的系統 ping 會被取消，其結果不計入。
+//
+// retry > 0 時，從進入起算超過 retry 之後，在下一輪開始、送出之前回傳 fallbackRetryNative，
+// 讓 deviceWorker 重試 native；不會中斷在途的 ping 或等待，所以最多晚一個間隔。retry 為 0 時不重試。
 //
 // 只有間隔變更（SetInterval）時不回傳：在途的系統 ping 照常完成並計入（epoch 不變），
 // 下一輪起以新間隔計算逾時；正在等待下一輪時，改以新間隔從本輪開始的時間重新計算剩餘等待。
 // interval 只在 probe 為 nil 時使用（見 deviceWorker）。
-func fallbackWorker(ctx context.Context, d *Device, ip string, interval time.Duration, jitter float64, probe *probeState) bool {
+func fallbackWorker(ctx context.Context, d *Device, ip string, interval time.Duration, jitter float64, probe *probeState, retry time.Duration) fallbackExit {
 	valid := net.ParseIP(ip) != nil
 	first := probe.snapshot(interval) // 同 runNative：opts、間隔與 epoch 同一版
 	if changedNow(first.changed) {
-		return true
+		return fallbackChanged
 	}
 	opts, epoch := first.opts, first.gen
 	df := effectiveDF(ip, opts)
+	retryAt := time.Now().Add(retry)
 
 	for {
+		if retry > 0 && !time.Now().Before(retryAt) {
+			return fallbackRetryNative
+		}
 		// opts 只會隨 gen 一起變更，每一輪只需要取新的間隔。gen 若在這之後變更，
 		// pingUntilChanged 會取消這次 ping，下面的檢查再回傳 true
 		timeout := opts.timeoutFor(probe.currentInterval(interval))
@@ -517,10 +602,10 @@ func fallbackWorker(ctx context.Context, d *Device, ip string, interval time.Dur
 		if valid {
 			out := pingUntilChanged(ctx, ip, timeout, opts, probe, epoch)
 			if ctx.Err() != nil {
-				return false
+				return fallbackCanceled
 			}
 			if probe.snapshot(interval).gen != epoch {
-				return true
+				return fallbackChanged
 			}
 			res, rtt := parsePing(out, df)
 			// 系統 ping 的 -W／-w 只有秒或毫秒的粗略單位，超過逾時才到的回覆與 native 一樣記為丟包
@@ -536,9 +621,9 @@ func fallbackWorker(ctx context.Context, d *Device, ip string, interval time.Dur
 		factor := 1 + (rand.Float64()*2-1)*jitter
 		switch waitNext(ctx, probe, interval, epoch, start, factor) {
 		case waitCanceled:
-			return false
+			return fallbackCanceled
 		case waitProbeChanged:
-			return true
+			return fallbackChanged
 		case waitDone:
 		}
 	}
