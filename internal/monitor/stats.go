@@ -151,7 +151,7 @@ func (d *Device) setName(name string) {
 	signalUpdate()
 }
 
-// setResolved 記錄名稱解析得到的位址（起始或重新解析後位址改變），並清除 DNSFail。
+// setResolved 記錄目標的位址（設定的 ip、起始解析或重新解析後位址改變），並清除 DNSFail。
 // 統計不重設（見 followAddress）。
 func (d *Device) setResolved(ip string) {
 	d.mu.Lock()

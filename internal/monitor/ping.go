@@ -125,6 +125,7 @@ func runDevice(ctx context.Context, d *Device, interval time.Duration, jitter fl
 	d.mu.RUnlock()
 
 	if ip != "" {
+		d.setResolved(ip) // 位址已知：標記等待第一個回覆（LoadConfig 也已設定，未經它建立的 Device 靠這裡）
 		if name == "" {
 			// 等反解結束才返回，讓 Config.Start 的 wait 涵蓋它；反解有 ctx 與逾時，最多多等 reverseLookupTimeout
 			var wg sync.WaitGroup
