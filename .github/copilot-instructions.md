@@ -42,7 +42,8 @@ a matrix: a matrix job skipped by `if` reports an unexpanded name that never
 matches a required check.
 Pull requests have no `paths-ignore` (a skipped required check would block
 docs-only PRs), concurrency cancels superseded PR runs, and every job sets
-`timeout-minutes`.
+`timeout-minutes`. A weekly `schedule` run on main executes only test, lint
+(govulncheck) and the gate; OS tests, build and release skip it.
 
 On `v*` tags or manual dispatch CI builds one zip per platform (Windows amd64,
 macOS arm64, Linux amd64/arm64; `CGO_ENABLED=0`). Release builds pin an exact
@@ -50,7 +51,10 @@ Go patch version in `setup-go` (test/lint jobs follow `stable`); bump it
 deliberately after CI passes on that version. The tag is injected via
 `-X main.version` and `go-winres make --in winres/winres.json --out
 cmd/go-deadman/rsrc --product-version/--file-version`;
-binaries get a build-provenance attestation. Without ldflags `main.version`
+binaries get a build-provenance attestation only for tags and `main` (dispatch
+from another branch builds without attesting); tags must be reachable from
+`origin/main` or build and release fail. Tag-derived values reach `run:`
+scripts only through `env:`, never `${{ }}` inside the script. Without ldflags `main.version`
 stays the sentinel `dev` and `resolveVersion` falls back to the module version
 from `runtime/debug` build info: inside a git checkout that is Go's VCS
 pseudo-version (with `+dirty` for uncommitted changes); without VCS info it is

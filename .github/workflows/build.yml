@@ -9,11 +9,15 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  # 每週以 main 的依賴跑一次 govulncheck（新公布的漏洞不必等到下次 push 才發現）；
+  # schedule 只跑 test、lint 與 gate，不跑 OS 測試、build、attestation 與 Release
+  schedule:
+    - cron: '23 2 * * 1'   # 每週一 02:23 UTC
 
 permissions:
   contents: read
 
-# PR 的新提交取消同一 PR 的舊執行。其他事件（push、tag、手動觸發）各用 run_id 自成一組：
+# PR 的新提交取消同一 PR 的舊執行。其他事件（push、tag、手動觸發、schedule）各用 run_id 自成一組：
 # 同組的排隊執行會被更新的排隊執行取消（不受 cancel-in-progress 影響），共用 ref 會讓 main 的結果遺失
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -126,6 +130,7 @@ jobs:
   # 以固定名稱的獨立 job 撰寫（不用 matrix）：matrix job 被 if 略過時名稱不會展開，對不上 ruleset 的必要檢查
   test-windows:
     name: Test on windows-latest
+    if: github.event_name != 'schedule'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -143,7 +148,7 @@ jobs:
   # 等 macOS runner 曾讓 v1.17.0 的 Release 卡住數小時
   test-macos:
     name: Test on macos-latest
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'schedule'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -181,7 +186,20 @@ jobs:
       GOARCH: ${{ matrix.goarch }}
       CGO_ENABLED: '0'
     steps:
+      # tag 需要完整歷史才能檢查是否在 main 上；其他情況淺層 clone 即可
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}  # 數字 0 為 falsy，必須寫成字串
+          persist-credentials: false
+
+      # 只對已合併進 main 的 commit 建置並 attest 發版執行檔
+      - name: Tag is on main
+        if: github.ref_type == 'tag'
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::tag ${GITHUB_REF_NAME} ($(git rev-parse HEAD)) is not reachable from origin/main; refusing to build release binaries"
+            exit 1
+          fi
 
       # 發布用的執行檔鎖定 Go 的 patch 版本，同一個 tag 重建會得到相同的二進位；
       # test/lint 仍跟 stable，升級這裡時要刻意改（並確認 CI 在新版本上已通過）
@@ -189,6 +207,7 @@ jobs:
         with:
           go-version: '1.27.4'
 
+      # tag 名稱由推送者決定：先驗證格式，之後的 step 一律經 env 取用（不在 run 內以 ${{ }} 展開，避免 script injection）
       - name: Resolve version
         id: ver
         run: |
@@ -197,28 +216,36 @@ jobs:
           else
             version="v0.0.0-dev+${GITHUB_SHA::7}"
           fi
+          if ! [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
+            echo "::error::version '$version' is not of the form vMAJOR.MINOR.PATCH[-pre][+build]"
+            exit 1
+          fi
           numeric="${version#v}"; numeric="${numeric%%[-+]*}"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "numeric=$numeric" >> "$GITHUB_OUTPUT"
 
       - name: Windows resources (go-winres)
         if: matrix.goos == 'windows'
+        env:
+          NUMERIC: ${{ steps.ver.outputs.numeric }}
         run: |
           GOOS= GOARCH= go install github.com/tc-hib/go-winres@v0.3.3
           go-winres make --in winres/winres.json --out cmd/go-deadman/rsrc \
-            --arch "${{ matrix.goarch }}" \
-            --product-version "${{ steps.ver.outputs.numeric }}" \
-            --file-version "${{ steps.ver.outputs.numeric }}"
+            --arch "$GOARCH" \
+            --product-version "$NUMERIC" \
+            --file-version "$NUMERIC"
 
       - name: Build
         id: build
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
           exe=go-deadman
-          if [ "${{ matrix.goos }}" = "windows" ]; then exe="$exe.exe"; fi
-          pkg="go-deadman-${{ matrix.goos }}-${{ matrix.goarch }}"
+          if [ "$GOOS" = "windows" ]; then exe="$exe.exe"; fi
+          pkg="go-deadman-$GOOS-$GOARCH"
           mkdir -p "stage/$pkg" dist
           go build -trimpath \
-            -ldflags "-s -w -X main.version=${{ steps.ver.outputs.version }}" \
+            -ldflags "-s -w -X main.version=$VERSION" \
             -o "stage/$pkg/$exe" ./cmd/go-deadman
           cp LICENSE README.md "stage/$pkg/"
           (cd stage && zip -qr "../dist/$pkg.zip" "$pkg")
@@ -238,8 +265,10 @@ jobs:
           embedded=$(ls presets/*.yaml | wc -l)
           [ "$listed" -eq "$embedded" ] || { echo "::error::-list-presets shows $listed presets, $embedded embedded"; exit 1; }
 
+      # 只 attest tag（上面已確認在 main 上）與 main 的建置；從其他分支手動觸發時只建置、不 attest，
+      # 否則未經審查的分支產物也能通過 gh attestation verify --repo
       - name: Attest build provenance
-        if: github.event_name != 'pull_request'
+        if: github.ref_type == 'tag' || github.ref == 'refs/heads/main'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
@@ -260,6 +289,19 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # build job 已檢查過；發布前再確認一次，只為 main 上的 commit 建立 Release
+      - name: Tag is on main
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::tag ${GITHUB_REF_NAME} ($(git rev-parse HEAD)) is not reachable from origin/main; refusing to publish a release"
+            exit 1
+          fi
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
