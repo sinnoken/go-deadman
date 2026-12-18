@@ -495,8 +495,8 @@ func TestRunSwitchesPresets(t *testing.T) {
 	steps := []func(tea.Model) (tea.Model, error){
 		func(m tea.Model) (tea.Model, error) {
 			marks = append(marks, markedPreset(t, m))
-			// 執行中改變配色、封包大小、DF 與間隔，切換後應沿用
-			m = keys(m, "c", "P", "d", "i")
+			// 執行中改變配色、封包大小、DF 與間隔，切換後應沿用（P、d 會清空統計，要按兩次）
+			m = keys(m, "c", "P", "P", "d", "d", "i")
 			return pickPreset(t, m, "root-dns"), nil
 		},
 		func(m tea.Model) (tea.Model, error) {

@@ -147,15 +147,23 @@ const menuHint = "  o: presets"
 
 // footer 分成左右兩區：左側是按鍵提示，右側（靠右對齊）是目前的設定與捲動、排序狀態。
 // 寬度不夠時先捨棄右側較不重要的項目，按鍵提示保留到最後才截斷；完整按鍵清單在說明畫面。
+// 等待確認（r、p／P、d 按了一次）時，左側改為醒目的確認提示。
 func (m model) footer(probe, rowsInfo string) string {
 	g := m.glyphs.set()
 	left := " ?: help  q: quit  s: sort  p: size  d: DF  c: colors"
 	hint := menuHint
+	keySt, alert := dimStyle, false
 	switch {
 	case m.menu.open:
 		left, hint = " "+g.up+g.down+": select  Enter: switch  Esc: close", ""
 	case m.help:
 		left, hint = " ?/Esc: close help", ""
+		if rowsInfo != "" {
+			hint = "  " + g.up + g.down + ": scroll"
+		}
+	case m.confirm.key != "":
+		left, hint = " "+m.confirm.prompt, ""
+		keySt, alert = warnStyle.Bold(true), true
 	case m.menu.list == nil:
 		hint = ""
 	}
@@ -193,10 +201,14 @@ func (m model) footer(probe, rowsInfo string) string {
 		keys, right = footerText(left, items)
 	}
 	if right == "" {
-		return dimStyle.Render(truncWidth(keys, m.width))
+		return keySt.Render(truncWidth(keys, m.width))
 	}
 	gap := m.width - lipgloss.Width(keys) - lipgloss.Width(right) - edgeW
-	return dimStyle.Render(keys + strings.Repeat(" ", gap) + right + " ")
+	rest := strings.Repeat(" ", gap) + right + " "
+	if alert {
+		return keySt.Render(keys) + dimStyle.Render(rest)
+	}
+	return dimStyle.Render(keys + rest)
 }
 
 // footerText 回傳左區（按鍵提示加上 key 項）與右區（其餘各項以 sepDot 連接）的文字

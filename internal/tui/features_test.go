@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sinnoken/go-deadman/internal/monitor"
 )
@@ -29,7 +31,7 @@ func TestResetKeyClearsStats(t *testing.T) {
 		t.Fatalf("precondition: d[1] should be flashing: %+v", m.flashes)
 	}
 
-	m = press(m, "r")
+	m = pressTwice(m, "r")
 	for _, i := range []int{0, 1} {
 		ds := d[i].Snapshot()
 		if ds.Snt != 0 || ds.Loss != 0 || ds.HistCount != 0 || ds.HasRTT || ds.HasJitter || ds.LastRTT != 0 {
@@ -330,25 +332,125 @@ func TestHelpToggle(t *testing.T) {
 }
 
 func TestHelpLinesFit(t *testing.T) {
-	for width := 1; width <= 120; width++ {
-		for rows := 1; rows <= len(helpKeys(uni))+2; rows++ {
-			lines := helpLines(width, rows, uni)
-			if len(lines) > rows || len(lines) > len(helpKeys(uni)) {
-				t.Fatalf("width %d rows %d: %d lines", width, rows, len(lines))
+	for _, g := range []*glyphSet{uni, asc} {
+		for width := 1; width <= 200; width++ {
+			lines := helpLines(width, g)
+			if width > indW && len(lines) < len(helpKeys(g)) {
+				t.Fatalf("width %d: %d lines for %d keys", width, len(lines), len(helpKeys(g)))
 			}
+			var text strings.Builder
 			for _, l := range lines {
 				if w := lipgloss.Width(l); w > width {
-					t.Fatalf("width %d rows %d: %q is %d cells", width, rows, l, w)
+					t.Fatalf("width %d: %q is %d cells", width, l, w)
+				}
+				// 不截斷：說明斷行而不是以 .. 結尾（issue #24）
+				if strings.Contains(l, "..") {
+					t.Fatalf("width %d: truncated help line %q", width, l)
+				}
+				text.WriteString(ansi.Strip(l) + "\n")
+			}
+			if width < 30 {
+				continue // 極窄時長單字會被硬切
+			}
+			// 每一項的按鍵與完整說明都在（空白正規化後連續出現）
+			all := strings.Join(strings.Fields(text.String()), " ")
+			for _, k := range helpKeys(g) {
+				for _, part := range k {
+					if want := strings.Join(strings.Fields(part), " "); !strings.Contains(all, want) {
+						t.Fatalf("width %d: help lacks %q", width, want)
+					}
 				}
 			}
 		}
 	}
-	lines := helpLines(120, 3, uni)
-	if want := fmt.Sprintf("... %d more", len(helpKeys(uni))-2); len(lines) != 3 || !strings.Contains(lines[2], want) {
-		t.Errorf("truncated help should say how many keys are hidden: %q", lines)
+	// 寬畫面：按鍵欄之後接說明；80 欄時長說明斷成數行，接續行對齊說明欄
+	lines := helpLines(80, uni)
+	cont := 0
+	for _, l := range lines {
+		if strings.HasPrefix(l, strings.Repeat(" ", indW+helpKeyW+1)) {
+			cont++
+		}
 	}
-	if lines := helpLines(120, len(helpKeys(uni)), uni); strings.Contains(strings.Join(lines, "\n"), "more") {
-		t.Errorf("help that fits should not mention more: %q", lines)
+	if cont == 0 || len(lines) <= len(helpKeys(uni)) {
+		t.Errorf("80 columns should wrap long descriptions onto continuation lines: %q", lines)
+	}
+	if wrapText("", 10) == nil || len(wrapText("abcdefghij", 3)) != 4 || wrapText("中文", 1)[0] != "中" {
+		t.Error("wrapText edge cases")
+	}
+}
+
+// 80x24 時說明可捲動到每一行，頁尾顯示位置與捲動提示（issue #24）
+func TestHelpScrolls(t *testing.T) {
+	m := presetModel(t, 80, 24)
+	m = press(m, "?")
+	all := helpLines(80, m.glyphs.set())
+	rows := m.visibleRows()
+	if len(all) <= rows {
+		t.Fatalf("precondition: help (%d lines) should not fit %d rows", len(all), rows)
+	}
+	body := func(m model) []string {
+		v := m.View()
+		lines := strings.Split(v, "\n")
+		if len(lines) > 24 {
+			t.Fatalf("view is %d lines", len(lines))
+		}
+		for i, l := range lines {
+			if w := lipgloss.Width(l); w > 80 {
+				t.Fatalf("line %d is %d cells", i, w)
+			}
+		}
+		return lines[3 : len(lines)-2]
+	}
+	if f := footerOf(m.View()); !strings.Contains(f, fmt.Sprintf("Lines 1-%d/%d", rows, len(all))) || !strings.Contains(f, "↑↓: scroll") {
+		t.Errorf("footer should show the help position and the scroll hint: %q", f)
+	}
+	seen := map[string]bool{}
+	for range all {
+		for _, l := range body(m) {
+			seen[l] = true
+		}
+		m = press(m, "down")
+	}
+	for _, l := range all {
+		if !seen[l] {
+			t.Errorf("line never shown while scrolling: %q", l)
+		}
+	}
+	last := m.clampHelp(len(all))
+	if m.helpOff != last || !slices.Equal(body(m), all[last:]) {
+		t.Errorf("down should stop at the last page: off %d", m.helpOff)
+	}
+	if f := footerOf(m.View()); !strings.Contains(f, fmt.Sprintf("Lines %d-%d/%d", last+1, len(all), len(all))) {
+		t.Errorf("footer at the end: %q", f)
+	}
+	for _, c := range []struct {
+		key  string
+		from int
+		want int
+	}{
+		{"home", last, 0}, {"g", last, 0}, {"end", 0, last}, {"G", 0, last},
+		{"pgdown", 0, min(rows, last)}, {"f", 0, min(rows, last)}, {" ", 0, min(rows, last)},
+		{"b", last, max(last-rows, 0)}, {"up", 1, 0}, {"k", 1, 0}, {"j", 0, 1}, {"up", 0, 0},
+	} {
+		h := m
+		h.helpOff = c.from
+		if got := press(h, c.key).helpOff; got != c.want {
+			t.Errorf("%q from %d: offset %d, want %d", c.key, c.from, got, c.want)
+		}
+	}
+	// 滾輪捲動說明，不動資料列
+	next, _ := m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress})
+	if h := next.(model); h.helpOff != last-wheelRows || h.offset != 0 {
+		t.Errorf("wheel up in help: help %d rows %d", h.helpOff, h.offset)
+	}
+	// 關閉再開啟回到頂端；放大視窗時位置跟著修正
+	if h := press(press(m, "?"), "?"); h.helpOff != 0 {
+		t.Errorf("reopened help should start at the top: %d", h.helpOff)
+	}
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 200, Height: 80})
+	big := next.(model)
+	if v := big.View(); !strings.Contains(v, "KEYS") || strings.Contains(footerOf(v), "Lines") || !strings.Contains(v, "Quit") {
+		t.Errorf("a window that fits the whole help should not scroll:\n%s", v)
 	}
 }
 
@@ -385,9 +487,9 @@ func TestFooterKeyHintsFirst(t *testing.T) {
 	if f, want := footerOf(m.View()), fmt.Sprintf("Rows 1-%d/%d | 56B ", m.visibleRows(), n); !strings.HasPrefix(f, keys) || !strings.HasSuffix(f, want) {
 		t.Errorf("80-column footer = %q, want suffix %q", f, want)
 	}
-	// 說明畫面：只有關閉提示，不顯示 Rows
+	// 說明畫面：只有關閉與捲動提示；右側是說明的捲動位置，不顯示 Rows
 	m.help = true
-	if f := footerOf(m.View()); !strings.HasPrefix(f, " ?/Esc: close help  ") || strings.Contains(f, "Rows") || !strings.HasSuffix(f, "relative ") {
+	if f := footerOf(m.View()); !strings.HasPrefix(f, " ?/Esc: close help  ↑↓: scroll") || strings.Contains(f, "Rows") || !strings.Contains(f, fmt.Sprintf("Lines 1-%d/", m.visibleRows())) {
 		t.Errorf("help footer = %q", f)
 	}
 }
@@ -648,7 +750,7 @@ func TestResetKeepsDownCountInTitle(t *testing.T) {
 	if m.title != "go-deadman — 2 down" {
 		t.Fatalf("before reset: %q", m.title)
 	}
-	m = press(m, "r")
+	m = pressTwice(m, "r")
 	next, _ = m.Update(dataMsg{})
 	m = next.(model)
 	// d[1] 重設後尚無結果，沿用上次的斷線狀態；d[3] 仍是 DNS 失敗
