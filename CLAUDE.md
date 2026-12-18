@@ -31,7 +31,8 @@ go test ./internal/monitor -run '^TestName$' -count=1
 - 名稱解析經 `ping.go` 的 `preferIPv4` 優先取 IPv4，因為 Windows 一般權限只有 IPv4 有 native 路徑；要測 IPv6 必須在 `ip` 直接寫 IPv6 位址（見 `ipv6` preset）。
 - macOS 的 IPv4 DF 走自己的 `icmp_darwin.go`（一般權限 ICMP datagram socket、`IP_DONTFRAG`），因為 pro-bing 在 macOS 不能設 DF；其他情況仍用 pro-bing。
 - `LoadConfig` 負責驗證與標記分隔列（名稱以 `---` 開頭；`--- Cloud edge` 的群組名稱由 `SeparatorLabel()` 取得，畫面顯示成群組標題）。`isSep` 在 worker 啟動前設定、之後唯讀，所以 `IsSeparator()` 不需加鎖；其他 Device 欄位一律經 `mu` 存取，畫面透過 `Snapshot()` 讀取。
-- 兩條 ping 路徑的結果都只能經 `Device.UpdateStats` 寫入。native 路徑以 `probeTracker` 讓每個序號只結算一次；`OnSend` 與 `OnRecv` 共用同一個 channel，以保證處理順序。
+- 兩條 ping 路徑的結果都只能經 `Device.UpdateStats` 寫入。native 路徑以 `probeTracker` 讓每個序號只結算一次；`OnSend` 與 `OnRecv` 共用同一個 channel，以保證處理順序。pro-bing 送出失敗時不遞增序號、下一輪重送同一序號，所以 `probeTracker.sent` 把仍在途的同序號記為丟包（issue #17）。
+- native 暫時失敗（`Run` 自行結束且不是開不了 socket）時，fallback 依退避（30 秒倍增到 2 分鐘）回到 `deviceWorker` 重試 native；開不了 socket 或建不了 session 則不重試，直到探測設定變更（issue #18）。
 - worker 的生命週期由 `main` 控制：`cfg.Start(ctx)` 啟動，結束時 cancel 並等待（最多 2 秒）。新增任何會等待或阻塞的程式碼，都要能被 ctx 中斷（用 `sleepCtx`、`CommandContext`、`DefaultResolver` 的 ctx 版本）。
 - 封包大小與 DF（`probe.go`）：`Config.SetProbe` 變更後 worker 會重建 session、統計重設，舊設定的結果以 probe epoch 丟棄；DF 只對 IPv4 有效：Linux 由 pro-bing 設定，Windows 與 macOS 用自己的 native session，其他平台（例如 FreeBSD）或 native 無法開啟時改走系統 ping。細節見 copilot-instructions。
 - 測試替換點：`newEchoSession`、`runPing`（皆帶 `ProbeOptions`）、`lookupIP`、`lookupAddr`、`dnsRetryMin/Max`。有計時的 worker 測試在 `testing/synctest` 的假時間中執行；`LoadConfig` 也要在 bubble 內呼叫；替換點要在外層 `t` 上替換，等 `synctest.Test` 結束、所有 goroutine 都退出後才還原（bubble 內的 worker 用 `goWorker` 啟動），否則 CI 的 `-race` 會抓到。覆蓋率門檻：`internal/monitor` ≥ 80%、`internal/tui` ≥ 90%（CI 檢查）；測試以 `-shuffle=on` 執行，不可依賴執行順序。preset 規則（檔頭、未知的鍵、README 表格一致）由 `presets/rules_test.go` 檢查。

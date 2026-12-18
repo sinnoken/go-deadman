@@ -95,7 +95,11 @@ reports the module version from build info.
     IPv4 because Windows non-admin has a native path only for IPv4), then `deviceWorker` runs `runNative`: an
     `echoSession` (pro-bing in infinite mode) whose send/receive callbacks share
     one channel into `probeTracker`, which settles each sequence number exactly
-    once (reply → success, `probeTimeout` → loss, late reply → ignored). On
+    once (reply → success, `probeTimeout` → loss, late reply → ignored). pro-bing
+    v0.9.1 does not advance the sequence after a failed send and re-sends the
+    same seq next round, so `probeTracker.sent` settles a still-pending seq as
+    a loss when it is sent again (a repeat within half an interval is the same
+    probe). On
     Windows, IPv4 sessions use `IcmpSendEcho` (no admin needed, RTT timed with
     `QueryPerformanceCounter`; `icmp_windows.go`). If the
     session can't start or stops on its own, `fallbackWorker` shells out to
@@ -103,7 +107,13 @@ reports the module version from build info.
     `ping` is IPv4-only, so `pingName` picks `ping6` for IPv6 there; it has
     no timeout flag (its `-W`/`-t` are node-information queries), so
     `pingArgs` passes only `-c 1 -s <size>` and `systemPing`'s context
-    timeout (timeout + 500 ms) ends it.
+    timeout (timeout + 500 ms) ends it. When `Run` failed
+    transiently (`nativeFailed`, e.g. the first send fails because the
+    network is not up yet), the fallback returns `fallbackRetryNative` after a
+    backoff (`nextNativeRetry`, 30 s doubling to 2 min, checked at the start of
+    a round) and `deviceWorker` tries native again; failing to open the ICMP
+    socket (`permanentNativeError`) or create the session is not retried until
+    the probe settings change.
   - Seams for tests: `newEchoSession`, `runPing` (defaults to `systemPing`,
     which `ping_system_test.go` runs for real against 127.0.0.1 and a
     blackhole on every CI OS), `lookupIP`, `lookupAddr`,

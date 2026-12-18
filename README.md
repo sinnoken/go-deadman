@@ -106,7 +106,7 @@ The top line shows the version, hostname and probe mode on the left, and on the 
 | **Linux** | Unprivileged ICMP: your group must be in `net.ipv4.ping_group_range` (enabled on most distros; check with `sysctl net.ipv4.ping_group_range`) |
 | **macOS** | Nothing extra |
 
-Without it, each target **falls back** to the OS `ping` command automatically. The top line shows `native`, `fallback` or `mixed (n/m native)`.
+Without it, each target **falls back** to the OS `ping` command automatically. The top line shows `native`, `fallback` or `mixed (n/m native)`. If native ICMP failed only temporarily (for example the network was not up yet at start-up), the target retries native ICMP after 30 s, backing off to every 2 minutes.
 
 ### Probe size and Don't Fragment
 
