@@ -260,11 +260,3 @@ func TestASCIIViewIsASCII(t *testing.T) {
 		t.Errorf("ascii window title = %q", m.title)
 	}
 }
-
-func maxLineWidth(view string) int {
-	w := 0
-	for line := range strings.SplitSeq(view, "\n") {
-		w = max(w, lipgloss.Width(line))
-	}
-	return w
-}
