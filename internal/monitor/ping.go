@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -106,45 +107,119 @@ func nextBackoff(cur time.Duration) time.Duration {
 	return min(cur*2, dnsRetryMax)
 }
 
+// reverseLookupTimeout 是反解補名稱的上限。不少網路對私有網段的 PTR 查詢不回應，
+// 系統解析器要等很久才放棄；反解只影響顯示名稱，不值得等那麼久
+const reverseLookupTimeout = 2 * time.Second
+
+// dnsRefresh 是名稱解析的目標（host 或只寫 name）重新解析的間隔；可於測試替換。
+// 服務類目標靠 DNS 挑最近的節點，CDN／anycast 的紀錄在長時間執行中可能改變（issue #22）。
+var dnsRefresh = 5 * time.Minute
+
+// runDevice 是一個目標的 worker：補齊位址或名稱後交給 deviceWorker，直到 ctx 取消。
+//   - 只寫 ip：立即開始探測；名稱由 fillNameByPTR 在另一個 goroutine 反解，不延遲第一個探測。
+//   - host 或只寫 name：解析成功才開始探測（失敗時以退避重試），之後每 dnsRefresh 重新解析一次，
+//     優先位址（preferIPv4）改變時改探測新位址，見 followAddress。
 func runDevice(ctx context.Context, d *Device, interval time.Duration, jitter float64, probe *probeState) {
 	d.mu.RLock()
 	name, ip, host := d.Name, d.IP, d.Host
 	d.mu.RUnlock()
+
+	if ip != "" {
+		d.setResolved(ip) // 位址已知：標記等待第一個回覆（LoadConfig 也已設定，未經它建立的 Device 靠這裡）
+		if name == "" {
+			// 等反解結束才返回，讓 Config.Start 的 wait 涵蓋它；反解有 ctx 與逾時，最多多等 reverseLookupTimeout
+			var wg sync.WaitGroup
+			wg.Go(func() { fillNameByPTR(ctx, d, ip) })
+			defer wg.Wait()
+		}
+		deviceWorker(ctx, d, ip, interval, jitter, probe)
+		return
+	}
+
 	if host == "" {
 		host = name // 只寫 name 時，name 本身就是要解析的主機名稱
 	}
-
-	if name == "" && ip != "" {
-		if names, err := lookupAddr(ctx, ip); err == nil && len(names) > 0 {
-			name = strings.TrimSuffix(names[0], ".")
-		} else {
-			name = ip
-		}
+	ip, ok := resolveUntilOK(ctx, d, host)
+	if !ok {
+		return
 	}
+	followAddress(ctx, d, host, ip, func(ctx context.Context, ip string) {
+		deviceWorker(ctx, d, ip, interval, jitter, probe)
+	})
+}
 
+// fillNameByPTR 以反解取得只寫 ip 的目標的顯示名稱；失敗或逾時（reverseLookupTimeout）時用 IP 本身。
+// 反解期間名稱為空，畫面顯示 resolving...，探測則已照常進行。
+func fillNameByPTR(ctx context.Context, d *Device, ip string) {
+	lctx, cancel := context.WithTimeout(ctx, reverseLookupTimeout)
+	defer cancel()
+	name := ip
+	if names, err := lookupAddr(lctx, ip); err == nil && len(names) > 0 {
+		name = strings.TrimSuffix(names[0], ".")
+	}
+	d.setName(name)
+}
+
+// resolveUntilOK 解析 host 直到成功，回傳優先的位址；失敗時標記 DNSFail 並以退避重試。
+// ctx 取消時回傳 false。
+func resolveUntilOK(ctx context.Context, d *Device, host string) (string, bool) {
 	var backoff time.Duration
-	for ip == "" {
+	for {
 		if ips, err := lookupIP(ctx, host); err == nil && len(ips) > 0 {
-			ip = preferIPv4(ips).String()
-			break
+			ip := preferIPv4(ips).String()
+			d.setResolved(ip)
+			return ip, true
 		}
-		d.mu.Lock()
-		d.Name, d.IP, d.DNSFail, d.Loading = name, "", true, false
-		d.mu.Unlock()
-		signalUpdate()
+		d.setDNSFail()
 
 		backoff = nextBackoff(backoff)
 		if !sleepCtx(ctx, backoff) {
-			return
+			return "", false
 		}
 	}
+}
 
-	d.mu.Lock()
-	d.Name, d.IP, d.DNSFail, d.Loading = name, ip, false, true
-	d.mu.Unlock()
-	signalUpdate()
+// followAddress 以 run 探測 ip，同時每 dnsRefresh 重新解析 host；優先位址改變時，取消 run、
+// 更新 ADDRESS，再以 run 探測新位址（deviceWorker 會先錯開再建立 session）。
+//
+// 換位址時統計不重設、epoch 不變：同一個服務換了節點仍是同一個目標，RTT 的變化本身就是
+// 使用者想看到的；舊 session 停止時仍在途的探測依 runNative／fallbackWorker 的規則丟棄或計入。
+// 重新解析失敗或沒有結果時繼續探測原本的位址，不標記 DNSFail（位址仍可能有效），下一輪再試。
+// run 只在 ctx 取消時返回；ctx 取消後 followAddress 等 run 結束才返回。
+func followAddress(ctx context.Context, d *Device, host, ip string, run func(ctx context.Context, ip string)) {
+	for {
+		rctx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			run(rctx, ip)
+		}()
+		next := waitAddressChange(ctx, host, ip)
+		cancel()
+		<-done
+		if next == "" {
+			return
+		}
+		ip = next
+		d.setResolved(ip)
+	}
+}
 
-	deviceWorker(ctx, d, ip, interval, jitter, probe)
+// waitAddressChange 每 dnsRefresh 重新解析 host，直到優先位址與 ip 不同時回傳新位址；
+// ctx 取消時回傳空字串
+func waitAddressChange(ctx context.Context, host, ip string) string {
+	for {
+		if !sleepCtx(ctx, dnsRefresh) {
+			return ""
+		}
+		ips, err := lookupIP(ctx, host)
+		if err != nil || len(ips) == 0 {
+			continue
+		}
+		if next := preferIPv4(ips).String(); next != ip {
+			return next
+		}
+	}
 }
 
 // deviceWorker 先試 native，不可用時改走系統 ping。探測設定（SetProbe）變更時，

@@ -103,7 +103,14 @@ reports the module version from build info.
     `HistSize >= WindowSize`); `Updates()` signals data changes.
   - `ping.go` — `runDevice` fills a missing name (reverse DNS) or IP (resolving
     `host`, else `name`, retrying with backoff; `preferIPv4` picks the first
-    IPv4 because Windows non-admin has a native path only for IPv4), then `deviceWorker` runs `runNative`: an
+    IPv4 because Windows non-admin has a native path only for IPv4). An
+    IP-only target starts probing at once; `fillNameByPTR` runs the reverse
+    lookup in its own goroutine, capped by `reverseLookupTimeout` (2 s), and
+    `runDevice` waits for it before returning. Resolved targets are looked up
+    again every `dnsRefresh` (5 min; `followAddress`/`waitAddressChange`): when
+    the preferred address changes, the worker is cancelled and restarted on
+    the new IP (`Device.IP` updated, statistics and epoch kept); a failed
+    re-resolve keeps the old address and does not set `DNSFail`. Then `deviceWorker` runs `runNative`: an
     `echoSession` (pro-bing in infinite mode) whose send/receive callbacks share
     one channel into `probeTracker`, which settles each sequence number exactly
     once (reply → success, `probeTimeout` → loss, late reply → ignored). pro-bing
@@ -128,7 +135,7 @@ reports the module version from build info.
   - Seams for tests: `newEchoSession`, `runPing` (defaults to `systemPing`,
     which `ping_system_test.go` runs for real against 127.0.0.1 and a
     blackhole on every CI OS), `lookupIP`, `lookupAddr`,
-    `dnsRetryMin/Max` are package variables. Timed worker tests run inside
+    `dnsRetryMin/Max`, `dnsRefresh` are package variables. Timed worker tests run inside
     `testing/synctest` (fake time, no sleeps): replace seams on the outer `t`
     so they are restored only after `synctest.Test` returns and every bubble
     goroutine has exited; start workers in the bubble with `goWorker`. Call
@@ -152,7 +159,10 @@ reports the module version from build info.
     a change channel and bumps each device's probe epoch while resetting its
     stats. Workers rebuild their native session (or cancel an in-flight
     system ping) on the change; results go through `Device.record(epoch, …)`
-    so anything measured under the old options is dropped. DF applies to IPv4
+    so anything measured under the old options is dropped. The epoch only
+    moves forward: `resetForProbe` ignores a generation not newer than the
+    device's, so a late reset from an older `SetProbe` cannot strand the
+    target at SNT 0. DF applies to IPv4
     only. pro-bing sets DF on Linux only. Windows uses its own `IcmpSendEcho`
     session and macOS its own unprivileged ICMP datagram session
     (`icmp_darwin.go`, `IP_DONTFRAG`, 256 KiB socket buffers so EMSGSIZE means

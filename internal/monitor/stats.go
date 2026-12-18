@@ -123,11 +123,50 @@ func (d *Device) record(epoch uint64, res probeResult, rtt float64, isNative boo
 
 // resetForProbe 是 SetProbe 用的重設：除了 ResetStats 的內容，也把 epoch 設為新設定的版本，
 // 讓舊設定的在途結果失效；以新設定建立、比重設更早送出結果的 session 也會被暫時拒絕，
-// 重設之後就會被接受
-func (d *Device) resetForProbe(gen uint64) {
+// 重設之後就會被接受。
+//
+// epoch 只會前進：gen 不大於目前的 epoch 時不做事並回傳 false。兩次 SetProbe 交錯時，
+// 較舊版本的重設可能晚於較新版本才到；若照樣把 epoch 設回舊值，worker 以新版本建立的 session
+// 的結果會全被 record 丟棄，該目標就停在 SNT 0（issue #40）。
+func (d *Device) resetForProbe(gen uint64) bool {
 	d.mu.Lock()
+	if gen <= d.probeEpoch {
+		d.mu.Unlock()
+		return false
+	}
 	d.probeEpoch = gen
 	d.resetLocked()
+	d.mu.Unlock()
+	signalUpdate()
+	return true
+}
+
+// setName 填入反解得到的顯示名稱；設定已給名稱時不覆蓋
+func (d *Device) setName(name string) {
+	d.mu.Lock()
+	if d.Name == "" {
+		d.Name = name
+	}
+	d.mu.Unlock()
+	signalUpdate()
+}
+
+// setResolved 記錄目標的位址（設定的 ip、起始解析或重新解析後位址改變），並清除 DNSFail。
+// 統計不重設（見 followAddress）。
+func (d *Device) setResolved(ip string) {
+	d.mu.Lock()
+	d.IP, d.DNSFail = ip, false
+	if d.Snt == 0 {
+		d.Loading = true // 還沒有任何結果：顯示等待第一個回覆的 spinner
+	}
+	d.mu.Unlock()
+	signalUpdate()
+}
+
+// setDNSFail 標記名稱解析失敗；位址清空，畫面顯示 unresolved
+func (d *Device) setDNSFail() {
+	d.mu.Lock()
+	d.IP, d.DNSFail, d.Loading = "", true, false
 	d.mu.Unlock()
 	signalUpdate()
 }

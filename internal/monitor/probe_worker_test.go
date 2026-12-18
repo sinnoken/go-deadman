@@ -139,6 +139,36 @@ func TestRecordDropsStaleEpoch(t *testing.T) {
 	}
 }
 
+// issue #40：兩次 SetProbe 交錯、較舊版本的重設晚到時，epoch 不可倒退，
+// 也不可清掉新版本已記下的結果；否則新 session 的結果全被丟棄，目標停在 SNT 0
+func TestResetForProbeOutOfOrder(t *testing.T) {
+	d := &Device{}
+	if !d.resetForProbe(2) {
+		t.Fatal("newer generation must be applied")
+	}
+	if !d.record(2, resultOK, 5, true) {
+		t.Fatal("result of generation 2 must be recorded")
+	}
+	if d.resetForProbe(1) {
+		t.Error("older generation arriving late must be ignored")
+	}
+	if d.resetForProbe(2) {
+		t.Error("the same generation must not reset twice")
+	}
+	if got := d.epoch(); got != 2 {
+		t.Errorf("epoch = %d, want 2", got)
+	}
+	if s := d.Snapshot(); s.Snt != 1 {
+		t.Errorf("late reset cleared the new generation's stats: Snt=%d", s.Snt)
+	}
+	if !d.record(2, resultOK, 6, true) {
+		t.Error("generation 2 must still be recorded after the late reset")
+	}
+	if d.record(1, resultOK, 6, true) {
+		t.Error("generation 1 must stay stale")
+	}
+}
+
 // native 的需要分段：與回覆一樣每個序號只結算一次，計為丟包並標記 FragNeeded
 func TestNativeFragNeededSettlesOnce(t *testing.T) {
 	useFakeSession(t, func(h echoHandlers) {
