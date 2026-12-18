@@ -119,7 +119,7 @@ var dnsRefresh = 5 * time.Minute
 // runDevice 是一個目標的 worker：補齊位址或名稱後交給 deviceWorker，直到 ctx 取消。
 //   - 只寫 ip：立即開始探測；名稱由 fillNameByPTR 在另一個 goroutine 反解，不延遲第一個探測。
 //   - host 或只寫 name：解析成功才開始探測（失敗時以退避重試），之後每 dnsRefresh 重新解析一次，
-//     優先位址（preferIPv4）改變時改探測新位址，見 followAddress。
+//     目前位址不在答案中（輪替順序不算）時改探測新的優先位址（preferIPv4），見 followAddress。
 func runDevice(ctx context.Context, d *Device, interval time.Duration, jitter float64, probe *probeState) {
 	d.mu.RLock()
 	name, ip, host := d.Name, d.IP, d.Host
