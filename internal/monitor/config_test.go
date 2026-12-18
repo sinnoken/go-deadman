@@ -242,6 +242,27 @@ devices:
 	}
 }
 
+// 執行期欄位（yaml:"-"）不能由設定檔寫入：loss: 之類的鍵視為未知，也不會改到 Device.Loss
+func TestRuntimeFieldsNotConfigurable(t *testing.T) {
+	data := []byte("devices:\n  - name: a\n    ip: 192.0.2.1\n    loss: 5\n    snt: 9\n    history: [1]\n")
+	got := UnknownKeys(data)
+	want := []UnknownKey{
+		{Key: "loss", Line: 4, Device: 1},
+		{Key: "snt", Line: 5, Device: 1},
+		{Key: "history", Line: 6, Device: 1},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("UnknownKeys = %v, want %v", got, want)
+	}
+	cfg, err := LoadConfig(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := cfg.Devices[0]; d.Loss != 0 || d.Snt != 0 || d.HistCount != 0 {
+		t.Errorf("runtime fields were decoded from YAML: loss %d snt %d hist %d", d.Loss, d.Snt, d.HistCount)
+	}
+}
+
 func TestUnknownKeysNone(t *testing.T) {
 	for _, data := range []string{
 		"",

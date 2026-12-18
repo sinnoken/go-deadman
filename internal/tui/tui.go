@@ -47,6 +47,7 @@ type model struct {
 	frozen   map[*monitor.Device]monitor.Snapshot
 	hostname string
 	version  string
+	notice   string // WithNotice 設定的一行提示，整個執行期間釘在狀態列右側
 
 	// 狀態變化提示（見 alert.go）；只在 Update 中修改
 	state   map[*monitor.Device]bool // 每個已有結果的目標是否失敗
@@ -65,6 +66,12 @@ type model struct {
 
 // Option 調整 New 建立的 model
 type Option func(*model)
+
+// WithNotice 在狀態列右側釘上一行提示（純 ASCII），整個執行期間都顯示，不因按鍵消失；
+// 空字串表示沒有提示。用於讓畫面啟動前就發現的設定問題在畫面上也看得到
+func WithNotice(s string) Option {
+	return func(m *model) { m.notice = s }
+}
 
 // New 建立儀表板 model；worker 由呼叫端以 cfg.Start 啟動
 func New(cfg monitor.Config, hostname, version string, opts ...Option) tea.Model {

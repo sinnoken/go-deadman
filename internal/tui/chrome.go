@@ -63,19 +63,22 @@ func (m model) statusLine(rows []row, probe string) string {
 		{fmt.Sprintf("%d with loss", lossy), lossSt},
 		{fmt.Sprintf("%d down", down), downSt},
 	}
+	// 提示與凍結標記不隨其他項目捨棄（見下方 keep）；提示在前，FROZEN 仍在最後
+	keep := 0
+	if m.notice != "" {
+		right = append(right, styledText{m.notice, warnStyle})
+		keep++
+	}
 	// 凍結時放在最後：寬度不夠時最後才被捨棄，不會讓人誤以為畫面是即時的
 	if m.frozen != nil {
 		right = append(right, styledText{"FROZEN (z)", warnStyle.Bold(true)})
+		keep++
 	}
 	avail := m.width - lipgloss.Width(left) - minGapW - edgeW
-	keep := 0
-	if m.frozen != nil {
-		keep = 1 // FROZEN 不隨其他項目捨棄
-	}
 	for len(right) > keep && joinedWidth(right) > avail {
 		right = right[1:]
 	}
-	// 只剩 FROZEN 仍放不下時改截短左側（保留程式名稱）；連名稱加 FROZEN 都放不下才省略
+	// 只剩提示與 FROZEN 仍放不下時改截短左側（保留程式名稱）；連名稱加上它們都放不下才省略
 	if len(right) > 0 && joinedWidth(right) > avail {
 		room := m.width - joinedWidth(right) - minGapW - edgeW
 		if room >= lipgloss.Width(" "+appName) {
