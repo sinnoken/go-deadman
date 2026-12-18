@@ -181,12 +181,17 @@ func TestASCIIGlyphsRendered(t *testing.T) {
 }
 
 // conhostWidth 以傳統 CJK 主控台的算法量出畫面最寬的一行：寬度不明確的字元佔 2 格。
-// 畫面照常以 1 格排版（程式不知道主控台會畫成 2 格，這正是 issue #12），量的時候才改成 2 格
+// 畫面照常以 1 格排版（程式不知道主控台會畫成 2 格，這正是 issue #12），量的時候才改成 2 格。
+// 直接用 uniseg 量：lipgloss.Width（x/ansi >= 0.10.4 改用 displaywidth）不看 EastAsianAmbiguousWidth
 func conhostWidth(view string) int {
 	old := uniseg.EastAsianAmbiguousWidth
 	uniseg.EastAsianAmbiguousWidth = 2
 	defer func() { uniseg.EastAsianAmbiguousWidth = old }()
-	return maxLineWidth(view)
+	w := 0
+	for line := range strings.SplitSeq(view, "\n") {
+		w = max(w, uniseg.StringWidth(ansi.Strip(line)))
+	}
+	return w
 }
 
 // ascii 字元集的每種畫面在每個寬度，於傳統 CJK 主控台都不可超出（issue #12）。

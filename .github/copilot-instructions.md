@@ -177,9 +177,9 @@ reports the module version from build info.
     `GetConsoleOutputCP` is 932/936/949/950; seams `hostOS`, `getenv`,
     `consoleOutputCP`), `tui.New` never detects, and the result carries over
     preset switches. `forEachModeView` enumerates every mode for the width
-    tests, including one that renders normally and measures with
-    `uniseg.EastAsianAmbiguousWidth = 2` (`conhostWidth`); setting it before
-    rendering would make the layout itself count 2 cells and hide the bug.
+    tests, including one that renders normally and measures with `uniseg.StringWidth`
+    at `EastAsianAmbiguousWidth = 2` (`conhostWidth`); `lipgloss.Width` ignores
+    that setting because x/ansi now uses displaywidth.
   - `alert.go` — on each `dataMsg`, `trackStates` compares every target's
     up/down state with the last one: a change (or a first result that is a
     failure) reverses the row for `flashDur` (red going down, green on
