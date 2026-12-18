@@ -180,20 +180,25 @@ func TestASCIIGlyphsRendered(t *testing.T) {
 	}
 }
 
-// 寬度不明確的字元在傳統 CJK 主控台佔 2 格：以 uniseg.EastAsianAmbiguousWidth = 2 模擬，
-// ascii 字元集的每種畫面在每個寬度都不可超出（issue #12）。修改的是全域設定，不可 t.Parallel
-func TestASCIIViewFitsAmbiguousWide(t *testing.T) {
+// conhostWidth 以傳統 CJK 主控台的算法量出畫面最寬的一行：寬度不明確的字元佔 2 格。
+// 畫面照常以 1 格排版（程式不知道主控台會畫成 2 格，這正是 issue #12），量的時候才改成 2 格
+func conhostWidth(view string) int {
 	old := uniseg.EastAsianAmbiguousWidth
 	uniseg.EastAsianAmbiguousWidth = 2
-	t.Cleanup(func() { uniseg.EastAsianAmbiguousWidth = old })
+	defer func() { uniseg.EastAsianAmbiguousWidth = old }()
+	return maxLineWidth(view)
+}
 
+// ascii 字元集的每種畫面在每個寬度，於傳統 CJK 主控台都不可超出（issue #12）。
+// conhostWidth 暫時修改全域設定，不可 t.Parallel
+func TestASCIIViewFitsAmbiguousWide(t *testing.T) {
 	// 確認模擬有效：unicode 字元集在寬畫面（有 HISTORY）會超出，這正是要修正的問題
-	if m := testModel(t, 160); maxLineWidth(m.View()) <= m.width {
+	if m := testModel(t, 160); conhostWidth(m.View()) <= m.width {
 		t.Fatal("ambiguous = 2 should make the unicode view overflow; the simulation is not in effect")
 	}
 	forEachModeView(t, glyphASCII, func(m model, what string) {
 		t.Helper()
-		if w := maxLineWidth(m.View()); w > m.width {
+		if w := conhostWidth(m.View()); w > m.width {
 			t.Fatalf("ascii %s width %d: a line is %d cells with ambiguous = 2", what, m.width, w)
 		}
 	})
