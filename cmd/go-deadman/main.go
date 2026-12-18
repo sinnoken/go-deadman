@@ -182,7 +182,6 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 			warning = formatUnknownKeys(path, keys)
 			notice = unknownKeysNotice(len(keys))
 			_, _ = fmt.Fprint(stderr, warning)
-			warning = "" // 切換到 preset 後設定檔已不在使用，不再重印
 		}
 		if err := applyProbeFlags(cfg, fs, *sizeFlag, *dfFlag, *timeoutFlag); err != nil {
 			return cfg, err
