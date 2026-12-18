@@ -205,7 +205,7 @@ jobs:
       # test/lint 仍跟 stable，升級這裡時要刻意改（並確認 CI 在新版本上已通過）
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
 
       # tag 名稱由推送者決定：先驗證格式，之後的 step 一律經 env 取用（不在 run 內以 ${{ }} 展開，避免 script injection）
       - name: Resolve version
