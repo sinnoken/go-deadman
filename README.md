@@ -68,12 +68,15 @@ go-deadman                     # embedded "internet" preset
 go-deadman -preset tasks       # another embedded preset
 go-deadman -list-presets       # name, target count, description
 go-deadman -config my.yaml     # an external config instead
+go-deadman my.yaml             # same: a single .yaml/.yml argument is the config file
 go-deadman -size 1472 -df      # probe size in bytes and Don't Fragment (override size:/df: in the config)
 go-deadman -palette classic    # latency colors: relative (default), classic, colorblind (overrides palette:)
 go-deadman -timeout 2s         # fixed probe timeout, 100ms-60s (default clamp(interval, 1s, 5s); overrides timeout:)
 go-deadman -glyphs ascii       # screen glyphs: auto (default), unicode, ascii (overrides glyphs:; see Windows below)
 go-deadman -version
 ```
+
+Any other positional argument (for example an IP address) is rejected with exit code 2 rather than ignored; ad-hoc targets go in a config file.
 
 Without `-preset`, a binary renamed to `go-deadman-<preset>` (e.g. `go-deadman-tasks.exe`) starts with that preset, which is handy for double-clicking on Windows.
 
@@ -199,7 +202,7 @@ devices:
 
 Each entry under `devices` needs at least one of `name`, `ip` or `host`; `ip` and `host` are mutually exclusive. When a hostname resolves to several addresses, the first **IPv4** address is used, because Windows has a non-admin native path only for IPv4. To monitor IPv6, write the IPv6 address in `ip` (as the `ipv6` preset does).
 
-The file is validated at startup (interval, jitter range, size range, each entry has a name, host or valid IP). Invalid files exit with a message; unknown keys are ignored.
+The file is validated at startup (interval, jitter range, size range, each entry has a name, host or valid IP). Invalid files exit with a message. Unknown keys (for example a misspelt `intervall:` or `hostname:`) are ignored, but for a `-config` file they are listed in a warning on stderr, with line numbers, before the screen starts (it is visible again after you quit).
 
 ---
 

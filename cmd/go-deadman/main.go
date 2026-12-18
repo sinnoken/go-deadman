@@ -135,9 +135,13 @@ var shutdown = waitTimeout
 // ui 負責執行畫面並阻塞到結束，回傳結束時的 model；shutdownTimeout 是每次停止 worker 時等待的上限。
 // 使用者在畫面中選了另一個 preset 時，停止目前的 worker、載入該 preset 後再次執行 ui。
 func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model) (tea.Model, error), shutdownTimeout time.Duration) int {
-	// 參數說明與畫面、README 一致使用英文；錯誤訊息維持中文
+	// 參數說明、錯誤與警告訊息都與畫面、README 一致使用英文
 	fs := flag.NewFlagSet(exe, flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		_, _ = fmt.Fprintf(fs.Output(), "Usage of %s:\n  %s [flags] [config.yaml]\n", fs.Name(), fs.Name())
+		fs.PrintDefaults()
+	}
 	presetFlag := fs.String("preset", "", "built-in target list ("+strings.Join(presets.Names(), ", ")+"); default "+presets.Default)
 	configPath := fs.String("config", "", "path to an external YAML config; overrides -preset")
 	listPresets := fs.Bool("list-presets", false, "list the built-in presets and exit")
@@ -147,12 +151,8 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 	timeoutFlag := fs.Duration("timeout", 0, "probe timeout before a probe counts as lost, 100ms-60s; 0 keeps the config's timeout (default clamp(interval, 1s, 5s))")
 	paletteFlag := fs.String("palette", "", "latency colors ("+strings.Join(monitor.Palettes, ", ")+"); overrides palette: in the config (default "+monitor.DefaultPalette+")")
 	glyphsFlag := fs.String("glyphs", "", "screen glyphs ("+strings.Join(monitor.GlyphModes, ", ")+"); auto uses ascii in a legacy Windows console with a CJK code page; overrides glyphs: in the config (default "+monitor.DefaultGlyphs+")")
-	if err := fs.Parse(args); err != nil {
-		// 與 flag.ExitOnError 相同：-h 結束代碼 0，其餘參數錯誤為 2（說明已由 fs 印出）
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
+	if code, ok := parseArgs(fs, args, configPath, stderr); !ok {
+		return code
 	}
 	version = resolveVersion(version, buildInfoVersion())
 
@@ -171,7 +171,7 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 	// 每次載入（含執行中切換 preset）都重新套用命令列的 -size／-df／-palette／-glyphs，
 	// 並把 glyphs 的 auto 解析成具體的字元集
 	load := func(path, preset string) (monitor.Config, error) {
-		cfg, err := loadConfig(path, preset)
+		cfg, err := loadConfig(path, preset, stderr)
 		if err != nil {
 			return cfg, err
 		}
@@ -210,7 +210,7 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 		shutdown(wait, shutdownTimeout)
 
 		if runErr != nil {
-			_, _ = fmt.Fprintf(stderr, "畫面執行失敗：%v\n", runErr)
+			_, _ = fmt.Fprintf(stderr, "UI error: %v\n", runErr)
 			return 1
 		}
 		next, ok := tui.NextPreset(final)
@@ -230,15 +230,75 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 	}
 }
 
-// loadConfig 讀取 path 指定的設定檔，path 為空時讀取內嵌的 preset，並驗證內容
-func loadConfig(path, preset string) (monitor.Config, error) {
+// parseArgs 解析命令列；ok 為 false 時 run 應以 code 結束。
+// 與 flag.ExitOnError 相同：-h 結束代碼 0，其餘參數錯誤為 2（說明已由 fs 印出）。
+// 剩下的參數只接受一個 .yaml／.yml 檔，視同 -config（沿用 upa/deadman 以位置參數給設定檔的習慣）；
+// flag 遇到第一個非旗標參數就停止解析，所以檔名之後的旗標（go-deadman my.yaml -size 128）再解析一次。
+// 其他剩餘參數一律拒絕，以免悄悄改跑預設 preset
+func parseArgs(fs *flag.FlagSet, args []string, configPath *string, stderr io.Writer) (code int, ok bool) {
+	parse := func(args []string) bool {
+		err := fs.Parse(args)
+		if errors.Is(err, flag.ErrHelp) {
+			code = 0
+		} else if err != nil {
+			code = 2
+		}
+		return err == nil
+	}
+	if !parse(args) {
+		return code, false
+	}
+	positional := ""
+	if rest := fs.Args(); len(rest) > 0 && isConfigFile(rest[0]) {
+		positional = rest[0]
+		if !parse(rest[1:]) {
+			return code, false
+		}
+	}
+	if rest := fs.Args(); len(rest) > 0 {
+		_, _ = fmt.Fprintf(stderr, "unexpected argument %q: the only positional argument is a .yaml/.yml config file (run with -h for usage)\n", rest[0])
+		return 2, false
+	}
+	if positional != "" {
+		if *configPath != "" {
+			_, _ = fmt.Fprintf(stderr, "config file given twice (-config %s and %s); use one\n", *configPath, positional)
+			return 2, false
+		}
+		*configPath = positional
+	}
+	return 0, true
+}
+
+// isConfigFile 判斷位置參數是否為 YAML 設定檔（副檔名不分大小寫）
+func isConfigFile(arg string) bool {
+	ext := strings.ToLower(filepath.Ext(arg))
+	return ext == ".yaml" || ext == ".yml"
+}
+
+// warnUnknownKeys 列出使用者設定檔中 LoadConfig 會忽略的鍵（例如拼錯的 intervall:）
+func warnUnknownKeys(w io.Writer, path string, data []byte) {
+	keys := monitor.UnknownKeys(data)
+	if len(keys) == 0 {
+		return
+	}
+	list := make([]string, len(keys))
+	for i, k := range keys {
+		list[i] = k.String()
+	}
+	_, _ = fmt.Fprintf(w, "warning: %s: ignoring unknown keys: %s\n", path, strings.Join(list, ", "))
+}
+
+// loadConfig 讀取 path 指定的設定檔，path 為空時讀取內嵌的 preset，並驗證內容。
+// 使用者的設定檔驗證通過後，把不認得的鍵以警告寫到 warn（在畫面啟動前，畫面結束後仍留在終端機上）；
+// 內嵌 preset 由 presets/rules_test.go 嚴格檢查，不警告
+func loadConfig(path, preset string, warn io.Writer) (monitor.Config, error) {
 	var data []byte
 	source := path
 	if path != "" {
 		// #nosec G304 G703 -- 路徑由執行者以 -config 明確指定，讀取使用者指定的檔案正是此參數的用途
 		b, err := os.ReadFile(path)
 		if err != nil {
-			return monitor.Config{}, fmt.Errorf("讀取設定檔 %s 失敗：%w", path, err)
+			return monitor.Config{}, fmt.Errorf("cannot read config file %s: %w", path, err)
 		}
 		data = b
 	} else {
@@ -250,7 +310,10 @@ func loadConfig(path, preset string) (monitor.Config, error) {
 	}
 	cfg, err := monitor.LoadConfig(data)
 	if err != nil {
-		return cfg, fmt.Errorf("設定檔（%s）無效：%w", source, err)
+		return cfg, fmt.Errorf("invalid config (%s): %w", source, err)
+	}
+	if path != "" {
+		warnUnknownKeys(warn, path, data)
 	}
 	return cfg, nil
 }
@@ -272,10 +335,10 @@ func (s runtimeSettings) apply(cfg *monitor.Config) error {
 		cfg.Glyphs = s.glyphs
 	}
 	if err := cfg.SetProbe(s.probe); err != nil {
-		return fmt.Errorf("無法沿用探測設定：%w", err)
+		return fmt.Errorf("cannot keep the probe settings: %w", err)
 	}
 	if err := cfg.SetInterval(s.interval); err != nil {
-		return fmt.Errorf("無法沿用探測間隔：%w", err)
+		return fmt.Errorf("cannot keep the probe interval: %w", err)
 	}
 	return nil
 }
@@ -290,7 +353,7 @@ func applyProbeFlags(cfg monitor.Config, fs *flag.FlagSet, size int, df bool, ti
 	if timeout != 0 {
 		o.Timeout = timeout
 		if err := (monitor.ProbeOptions{Size: monitor.DefaultSize, Timeout: timeout}).Validate(); err != nil {
-			return fmt.Errorf("-timeout %s 無效：%w", timeout, err)
+			return fmt.Errorf("invalid -timeout %s: %w", timeout, err)
 		}
 	}
 	fs.Visit(func(f *flag.Flag) {
@@ -299,10 +362,10 @@ func applyProbeFlags(cfg monitor.Config, fs *flag.FlagSet, size int, df bool, ti
 		}
 	})
 	if o.Size < monitor.MinSize || o.Size > monitor.MaxSize {
-		return fmt.Errorf("-size %d 無效：必須介於 %d 與 %d 之間", size, monitor.MinSize, monitor.MaxSize)
+		return fmt.Errorf("invalid -size %d: must be between %d and %d", size, monitor.MinSize, monitor.MaxSize)
 	}
 	if err := cfg.SetProbe(o); err != nil {
-		return fmt.Errorf("無法套用 -size／-df／-timeout：%w", err)
+		return fmt.Errorf("cannot apply -size/-df/-timeout: %w", err)
 	}
 	return nil
 }
@@ -318,7 +381,7 @@ func applyPaletteFlag(cfg *monitor.Config, fs *flag.FlagSet, palette string) err
 		return nil
 	}
 	if !slices.Contains(monitor.Palettes, palette) {
-		return fmt.Errorf("-palette %q 無效：必須是 %s 之一", palette, strings.Join(monitor.Palettes, "、"))
+		return fmt.Errorf("invalid -palette %q: must be one of %s", palette, strings.Join(monitor.Palettes, ", "))
 	}
 	cfg.Palette = palette
 	return nil
@@ -334,7 +397,7 @@ func applyGlyphsFlag(cfg *monitor.Config, fs *flag.FlagSet, glyphs string) error
 		return nil
 	}
 	if !slices.Contains(monitor.GlyphModes, glyphs) {
-		return fmt.Errorf("-glyphs %q 無效：必須是 %s 之一", glyphs, strings.Join(monitor.GlyphModes, "、"))
+		return fmt.Errorf("invalid -glyphs %q: must be one of %s", glyphs, strings.Join(monitor.GlyphModes, ", "))
 	}
 	cfg.Glyphs = glyphs
 	return nil

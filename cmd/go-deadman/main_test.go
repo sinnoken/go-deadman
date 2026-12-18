@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -161,7 +162,7 @@ func TestRunListPresets(t *testing.T) {
 func TestRunConfigMissing(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "missing.yaml")
 	r := runWith(t, nil, "-config", p)
-	if r.code != 1 || !strings.Contains(r.stderr, "讀取設定檔 "+p+" 失敗：") || r.views != nil {
+	if r.code != 1 || !strings.Contains(r.stderr, "cannot read config file "+p+": ") || r.views != nil {
 		t.Errorf("%+v", r)
 	}
 }
@@ -169,11 +170,11 @@ func TestRunConfigMissing(t *testing.T) {
 func TestRunConfigInvalid(t *testing.T) {
 	p := writeConfig(t, "devices: [")
 	r := runWith(t, nil, "-config", p)
-	if r.code != 1 || !strings.Contains(r.stderr, "設定檔（"+p+"）無效：") || r.views != nil {
+	if r.code != 1 || !strings.Contains(r.stderr, "invalid config ("+p+"): ") || r.views != nil {
 		t.Errorf("%+v", r)
 	}
 	p = writeConfig(t, "devices: []\n")
-	if r := runWith(t, nil, "-config", p); r.code != 1 || !strings.Contains(r.stderr, "設定檔（"+p+"）無效：") {
+	if r := runWith(t, nil, "-config", p); r.code != 1 || !strings.Contains(r.stderr, "invalid config ("+p+"): ") {
 		t.Errorf("empty devices: %+v", r)
 	}
 }
@@ -187,6 +188,91 @@ func TestRunConfigOverridesPreset(t *testing.T) {
 	}
 	if v := r.views[0]; !strings.Contains(v, "doc-target") || !strings.Contains(v, "192.0.2.1") {
 		t.Errorf("ui did not receive the config:\n%s", v)
+	}
+}
+
+// 位置參數：單一 .yaml／.yml 檔視同 -config，之後的旗標照常生效；其他剩餘參數一律以結束代碼 2 拒絕（issue #20）
+func TestRunPositionalConfig(t *testing.T) {
+	p := writeConfig(t, testConfig)
+	for _, args := range [][]string{{p}, {p, "-size", "128"}, {"-size", "128", p}, {"--", p}} {
+		r := runWith(t, nil, args...)
+		if r.code != 0 || r.stderr != "" || len(r.views) != 1 || !strings.Contains(r.views[0], "doc-target") {
+			t.Errorf("%v: %+v", args, r)
+		}
+	}
+	if r := runWith(t, nil, p, "-size", "128"); len(r.views) != 1 || !strings.Contains(footerOf(r.views[0]), " | 128B | ") {
+		t.Errorf("flags after the config file must still apply: %+v", r)
+	}
+
+	yml := filepath.Join(t.TempDir(), "Targets.YML")
+	if err := os.WriteFile(yml, []byte(testConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := runWith(t, nil, yml); r.code != 0 || len(r.views) != 1 {
+		t.Errorf(".YML: %+v", r)
+	}
+
+	// 找不到的檔案照 -config 的方式回報，而不是改跑預設 preset
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	if r := runWith(t, nil, missing); r.code != 1 || !strings.Contains(r.stderr, "cannot read config file "+missing) || r.views != nil {
+		t.Errorf("missing: %+v", r)
+	}
+}
+
+func TestRunRejectsLeftoverArgs(t *testing.T) {
+	p := writeConfig(t, testConfig)
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"1.1.1.1"}, `unexpected argument "1.1.1.1"`},
+		{[]string{"1.1.1.1", "8.8.8.8"}, `unexpected argument "1.1.1.1"`},
+		{[]string{"-preset", "dns", "extra"}, `unexpected argument "extra"`},
+		{[]string{p, "other.yaml"}, `unexpected argument "other.yaml"`},
+		{[]string{p, "-size", "128", "x"}, `unexpected argument "x"`},
+		{[]string{"-config", p, p}, "config file given twice"},
+		{[]string{p, "-config", p}, "config file given twice"},
+	}
+	for _, c := range cases {
+		r := runWith(t, nil, c.args...)
+		if r.code != 2 || !strings.Contains(r.stderr, c.want) || r.views != nil {
+			t.Errorf("%v: %+v, want code 2 and %q", c.args, r, c.want)
+		}
+	}
+	if r := runWith(t, nil, "x"); !strings.Contains(r.stderr, "-h") {
+		t.Errorf("leftover argument error should point at -h: %q", r.stderr)
+	}
+	// 設定檔之後的旗標錯誤仍與一般旗標錯誤相同
+	if r := runWith(t, nil, p, "-no-such-flag"); r.code != 2 || !strings.Contains(r.stderr, "-no-such-flag") || r.views != nil {
+		t.Errorf("bad flag after the config file: %+v", r)
+	}
+	if r := runWith(t, nil, p, "-h"); r.code != 0 || !strings.Contains(r.stderr, "[config.yaml]") || r.views != nil {
+		t.Errorf("-h after the config file: %+v", r)
+	}
+}
+
+// 使用者設定檔中不認得的鍵：照常載入，但在畫面啟動前於 stderr 警告（issue #25）
+func TestRunWarnsUnknownKeys(t *testing.T) {
+	p := writeConfig(t, "intervall: 5s\ndevices:\n  - name: doc-target\n    ip: \"192.0.2.1\"\n    hostname: x\n")
+	var stderrAtUI string
+	var errOut strings.Builder
+	ui := func(m tea.Model) (tea.Model, error) {
+		stderrAtUI = errOut.String()
+		return m, nil
+	}
+	if code := run([]string{"-config", p}, "go-deadman", io.Discard, &errOut, ui, 10*time.Second); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errOut.String())
+	}
+	want := "warning: " + p + ": ignoring unknown keys: intervall (line 1), hostname (device 1, line 5)\n"
+	if stderrAtUI != want {
+		t.Errorf("stderr before the UI = %q, want %q", stderrAtUI, want)
+	}
+	// 內嵌 preset 不警告；沒有未知鍵的設定檔也不警告
+	if r := runWith(t, nil, "-preset", "dns"); r.code != 0 || r.stderr != "" {
+		t.Errorf("preset: %+v", r)
+	}
+	if r := runWith(t, nil, "-config", writeConfig(t, testConfig)); r.code != 0 || r.stderr != "" {
+		t.Errorf("clean config: %+v", r)
 	}
 }
 
@@ -216,7 +302,7 @@ func TestRunBadFlag(t *testing.T) {
 func TestRunUIError(t *testing.T) {
 	p := writeConfig(t, testConfig)
 	r := runWith(t, errors.New("no tty"), "-config", p)
-	if r.code != 1 || r.stderr != "畫面執行失敗：no tty\n" || len(r.views) != 1 {
+	if r.code != 1 || r.stderr != "UI error: no tty\n" || len(r.views) != 1 {
 		t.Errorf("%+v", r)
 	}
 }
@@ -266,7 +352,7 @@ func TestRunPaletteInvalid(t *testing.T) {
 	p := writeConfig(t, "palette: classic\n"+testConfig)
 	for _, v := range []string{"rainbow", "", "Classic"} {
 		r := runWith(t, nil, "-config", p, "-palette", v)
-		want := fmt.Sprintf("-palette %q 無效：必須是 %s 之一\n", v, strings.Join(monitor.Palettes, "、"))
+		want := fmt.Sprintf("invalid -palette %q: must be one of %s\n", v, strings.Join(monitor.Palettes, ", "))
 		if r.code != 1 || r.stderr != want || r.views != nil {
 			t.Errorf("-palette %q: %+v, want stderr %q", v, r, want)
 		}
@@ -314,7 +400,7 @@ func TestRunSizeInvalid(t *testing.T) {
 	p := writeConfig(t, testConfig)
 	for _, size := range []int{-1, monitor.MinSize - 1, monitor.MaxSize + 1} {
 		r := runWith(t, nil, "-config", p, "-size", strconv.Itoa(size))
-		want := fmt.Sprintf("-size %d 無效：必須介於 %d 與 %d 之間\n", size, monitor.MinSize, monitor.MaxSize)
+		want := fmt.Sprintf("invalid -size %d: must be between %d and %d\n", size, monitor.MinSize, monitor.MaxSize)
 		if r.code != 1 || r.stderr != want || r.views != nil {
 			t.Errorf("-size %d: %+v, want stderr %q", size, r, want)
 		}
@@ -328,7 +414,7 @@ func TestRunSizeInvalid(t *testing.T) {
 func TestApplyProbeFlagsSetProbeError(t *testing.T) {
 	// 未經 LoadConfig 的 Config：大小合法但 SetProbe 失敗
 	fs := flag.NewFlagSet("x", flag.ContinueOnError)
-	if err := applyProbeFlags(monitor.Config{}, fs, 128, false, 0); err == nil || !strings.Contains(err.Error(), "無法套用 -size／-df／-timeout：") {
+	if err := applyProbeFlags(monitor.Config{}, fs, 128, false, 0); err == nil || !strings.Contains(err.Error(), "cannot apply -size/-df/-timeout: ") {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -488,7 +574,7 @@ func TestRunSwitchUIError(t *testing.T) {
 		func(m tea.Model) (tea.Model, error) { return m, errors.New("no tty") },
 	}
 	code, stderr, views, waits := switchRun(t, steps, "-preset", "dns")
-	if code != 1 || stderr != "畫面執行失敗：no tty\n" || len(views) != 2 || len(waits) != 2 {
+	if code != 1 || stderr != "UI error: no tty\n" || len(views) != 2 || len(waits) != 2 {
 		t.Errorf("code %d stderr %q views %d waits %v", code, stderr, len(views), waits)
 	}
 }
@@ -498,10 +584,10 @@ func TestRuntimeSettingsApplyErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := (runtimeSettings{probe: monitor.ProbeOptions{Size: 1}, interval: time.Second}).apply(&cfg); err == nil || !strings.Contains(err.Error(), "無法沿用探測設定：") {
+	if err := (runtimeSettings{probe: monitor.ProbeOptions{Size: 1}, interval: time.Second}).apply(&cfg); err == nil || !strings.Contains(err.Error(), "cannot keep the probe settings: ") {
 		t.Errorf("bad probe: %v", err)
 	}
-	if err := (runtimeSettings{probe: monitor.ProbeOptions{Size: 56}, interval: time.Nanosecond}).apply(&cfg); err == nil || !strings.Contains(err.Error(), "無法沿用探測間隔：") {
+	if err := (runtimeSettings{probe: monitor.ProbeOptions{Size: 56}, interval: time.Nanosecond}).apply(&cfg); err == nil || !strings.Contains(err.Error(), "cannot keep the probe interval: ") {
 		t.Errorf("bad interval: %v", err)
 	}
 	s := runtimeSettings{palette: "classic", glyphs: "ascii", probe: monitor.ProbeOptions{Size: 128, DF: true}, interval: 2 * time.Second}
@@ -529,7 +615,7 @@ func TestTimeoutFlag(t *testing.T) {
 	}
 	for _, bad := range []string{"50ms", "2m"} {
 		r := runWith(t, nil, "-config", p, "-timeout", bad)
-		if r.code != 1 || !strings.Contains(r.stderr, "-timeout") || !strings.Contains(r.stderr, "無效：") || r.views != nil {
+		if r.code != 1 || !strings.Contains(r.stderr, "invalid -timeout ") || r.views != nil {
 			t.Errorf("-timeout %s: %+v", bad, r)
 		}
 	}
@@ -603,7 +689,7 @@ func TestRunGlyphsInvalid(t *testing.T) {
 	p := writeConfig(t, "glyphs: ascii\n"+testConfig)
 	for _, v := range []string{"emoji", "", "ASCII"} {
 		r := runWith(t, nil, "-config", p, "-glyphs", v)
-		want := fmt.Sprintf("-glyphs %q 無效：必須是 %s 之一\n", v, strings.Join(monitor.GlyphModes, "、"))
+		want := fmt.Sprintf("invalid -glyphs %q: must be one of %s\n", v, strings.Join(monitor.GlyphModes, ", "))
 		if r.code != 1 || r.stderr != want || r.views != nil {
 			t.Errorf("-glyphs %q: %+v, want stderr %q", v, r, want)
 		}

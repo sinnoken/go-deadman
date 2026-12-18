@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -203,5 +204,67 @@ func TestGlyphsSetting(t *testing.T) {
 	}
 	if _, err := LoadConfig([]byte("glyphs: emoji\n" + devs)); err == nil || !strings.Contains(err.Error(), "glyphs") {
 		t.Errorf("unknown glyphs must fail, got %v", err)
+	}
+}
+
+func TestUnknownKeys(t *testing.T) {
+	data := []byte(`
+description: test
+intervall: 5s
+time-out: 2s
+devices:
+  - name: a
+    hostname: example.com
+  - ip: 192.0.2.1
+  - {name: "---"}
+  - name: b
+    host: example.org
+    ipp: 192.0.2.2
+`)
+	if _, err := LoadConfig(data); err != nil {
+		t.Fatalf("unknown keys must not stop LoadConfig: %v", err)
+	}
+	got := UnknownKeys(data)
+	want := []UnknownKey{
+		{Key: "intervall", Line: 3},
+		{Key: "time-out", Line: 4},
+		{Key: "hostname", Line: 7, Device: 1},
+		{Key: "ipp", Line: 12, Device: 4},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("UnknownKeys = %v, want %v", got, want)
+	}
+	if s := want[0].String(); s != "intervall (line 3)" {
+		t.Errorf("String() = %q", s)
+	}
+	if s := want[2].String(); s != "hostname (device 1, line 7)" {
+		t.Errorf("String() = %q", s)
+	}
+}
+
+func TestUnknownKeysNone(t *testing.T) {
+	for _, data := range []string{
+		"",
+		"devices: [",
+		"- just a list",
+		"devices: not-a-list",
+		"interval: 2s\njitter: 0.2\npalette: classic\nglyphs: ascii\ntimeout: 1s\nsize: 64\ndf: true\ndevices:\n  - {name: a, ip: 192.0.2.1}\n  - {name: b, host: example.com}\n",
+		"devices:\n  - &d {name: a}\n  - <<: *d\n    ip: 192.0.2.1\n",
+	} {
+		if got := UnknownKeys([]byte(data)); len(got) != 0 {
+			t.Errorf("%q: UnknownKeys = %v, want none", data, got)
+		}
+	}
+}
+
+func TestUnknownKeysPresetsClean(t *testing.T) {
+	for _, name := range presets.Names() {
+		data, err := presets.Get(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := UnknownKeys(data); len(got) != 0 {
+			t.Errorf("preset %s: unknown keys %v", name, got)
+		}
 	}
 }

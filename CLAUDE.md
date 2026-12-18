@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-go-deadman 是以 Bubble Tea 製作的 TUI，持續對一組目標發送 ICMP ping（pro-bing），顯示每個目標的丟包率、RTT、移動平均、jitter 與 sparkline 歷史。程式註解與錯誤訊息以繁體中文為主；README、畫面文字與命令列參數說明（`-h`）為英文。
+go-deadman 是以 Bubble Tea 製作的 TUI，持續對一組目標發送 ICMP ping（pro-bing），顯示每個目標的丟包率、RTT、移動平均、jitter 與 sparkline 歷史。程式註解以繁體中文為主；README、畫面文字、命令列參數說明（`-h`）以及使用者會看到的錯誤與警告訊息（命令列與設定檔驗證）為英文。
 
 完整的建置／測試指令、各套件職責與慣例都寫在 [.github/copilot-instructions.md](.github/copilot-instructions.md)，修改前先讀那份。以下只列出容易踩到的重點。
 
@@ -27,7 +27,8 @@ go test ./internal/monitor -run '^TestName$' -count=1
 
 - 結構：`cmd/go-deadman`（進入點）、`internal/monitor`（設定、worker、統計）、`internal/tui`（畫面）、`presets`（內嵌所有 YAML，執行時以 `-preset` 選擇；執行檔名為 `go-deadman-<preset>` 時自動選該 preset）。
 - Windows 的 IPv4 native 走 `icmp_windows.go` 的 `IcmpSendEcho`（不需系統管理員），RTT 用 `QueryPerformanceCounter` 計時，因為 Windows 上 `time.Now` 的解析度不足以量 loopback／區網。這段只有在 Windows 上才會編譯與測試（本機與 CI 的 windows-latest）。`IcmpSendEcho` 會阻塞到逾時且無法中斷，所以每次呼叫放在獨立 goroutine，`Stop` 時 `Run` 立即返回，handle 由該 goroutine 在呼叫結束後關閉。系統 `ping` 的輸出在非英文 Windows 是主控台代碼頁（非 UTF-8），`parseRTT` 只比對 ASCII（見 copilot-instructions）。
-- 設定：頂層可選 `description`（`-list-presets` 顯示「名稱、目標數、說明」）；device 可寫 `name`、`ip`、`host` 任一，`host` 是要解析的主機名稱（此時 `name` 只當顯示名稱），與 `ip` 擇一；只寫 `name` 時解析 `name`，只寫 `ip` 時以反解補名稱。
+- 命令列：剩下的位置參數只接受一個 `.yaml`／`.yml` 檔，視同 `-config`（檔名後的旗標再解析一次）；其他位置參數、或同時給 `-config`，以結束代碼 2 拒絕（`parseArgs`）。
+- 設定：`-config` 檔中不認得的鍵（頂層與 device 下）由 `monitor.UnknownKeys` 列出，在畫面啟動前印成 stderr 警告、檔案照常載入；認得的鍵取自 `Config`／`Device` 的 yaml 標籤。內嵌 preset 不警告，由 `presets/rules_test.go` 嚴格檢查。頂層可選 `description`（`-list-presets` 顯示「名稱、目標數、說明」）；device 可寫 `name`、`ip`、`host` 任一，`host` 是要解析的主機名稱（此時 `name` 只當顯示名稱），與 `ip` 擇一；只寫 `name` 時解析 `name`，只寫 `ip` 時以反解補名稱。
 - 名稱解析經 `ping.go` 的 `preferIPv4` 優先取 IPv4，因為 Windows 一般權限只有 IPv4 有 native 路徑；要測 IPv6 必須在 `ip` 直接寫 IPv6 位址（見 `ipv6` preset）。
 - macOS 的 IPv4 DF 走自己的 `icmp_darwin.go`（一般權限 ICMP datagram socket、`IP_DONTFRAG`），因為 pro-bing 在 macOS 不能設 DF；其他情況仍用 pro-bing。
 - `LoadConfig` 負責驗證與標記分隔列（名稱以 `---` 開頭；`--- Cloud edge` 的群組名稱由 `SeparatorLabel()` 取得，畫面顯示成群組標題）。`isSep` 在 worker 啟動前設定、之後唯讀，所以 `IsSeparator()` 不需加鎖；其他 Device 欄位一律經 `mu` 存取，畫面透過 `Snapshot()` 讀取。
