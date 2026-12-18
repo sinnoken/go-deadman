@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -205,7 +206,8 @@ func followAddress(ctx context.Context, d *Device, host, ip string, run func(ctx
 	}
 }
 
-// waitAddressChange 每 dnsRefresh 重新解析 host，直到優先位址與 ip 不同時回傳新位址；
+// waitAddressChange 每 dnsRefresh 重新解析 host，直到目前的 ip 不在答案中時回傳新的優先位址
+// （解析器會輪替多筆 A 記錄，只是順序變動不算位址改變）；
 // ctx 取消時回傳空字串
 func waitAddressChange(ctx context.Context, host, ip string) string {
 	for {
@@ -216,9 +218,10 @@ func waitAddressChange(ctx context.Context, host, ip string) string {
 		if err != nil || len(ips) == 0 {
 			continue
 		}
-		if next := preferIPv4(ips).String(); next != ip {
-			return next
+		if slices.ContainsFunc(ips, func(a net.IP) bool { return a.String() == ip }) {
+			continue
 		}
+		return preferIPv4(ips).String()
 	}
 }
 

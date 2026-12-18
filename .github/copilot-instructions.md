@@ -111,7 +111,8 @@ reports the module version from build info.
     lookup in its own goroutine, capped by `reverseLookupTimeout` (2 s), and
     `runDevice` waits for it before returning. Resolved targets are looked up
     again every `dnsRefresh` (5 min; `followAddress`/`waitAddressChange`): when
-    the preferred address changes, the worker is cancelled and restarted on
+    the current address is no longer anywhere in the answer (a rotated
+    multi-A answer is not a change), the worker is cancelled and restarted on
     the new IP (`Device.IP` updated, statistics and epoch kept); a failed
     re-resolve keeps the old address and does not set `DNSFail`. Then `deviceWorker` runs `runNative`: an
     `echoSession` (pro-bing in infinite mode) whose send/receive callbacks share
