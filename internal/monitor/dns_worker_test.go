@@ -83,7 +83,7 @@ func TestHostReResolvedOnAddressChange(t *testing.T) {
 	useDNSRefresh(t, time.Second)
 
 	var mu sync.Mutex
-	answer, failing := "192.0.2.10", false
+	answer, failing := []string{"2001:db8::1", "192.0.2.10"}, false
 	var asked []string
 	useLookupIP(t, func(_ context.Context, host string) ([]net.IP, error) {
 		mu.Lock()
@@ -92,7 +92,11 @@ func TestHostReResolvedOnAddressChange(t *testing.T) {
 		if failing {
 			return nil, errors.New("i/o timeout")
 		}
-		return []net.IP{net.ParseIP("2001:db8::1"), net.ParseIP(answer)}, nil
+		var ips []net.IP
+		for _, a := range answer {
+			ips = append(ips, net.ParseIP(a))
+		}
+		return ips, nil
 	})
 	var sessions []string
 	useSessionFactory(t, func(ip string, _ time.Duration, _ ProbeOptions, h echoHandlers) (echoSession, error) {
@@ -104,9 +108,9 @@ func TestHostReResolvedOnAddressChange(t *testing.T) {
 			h.onRecv(0, time.Millisecond)
 		}, stop: make(chan struct{})}, nil
 	})
-	setAnswer := func(ip string, fail bool) {
+	setAnswer := func(fail bool, ips ...string) {
 		mu.Lock()
-		answer, failing = ip, fail
+		answer, failing = ips, fail
 		mu.Unlock()
 	}
 	created := func() []string {
@@ -129,7 +133,7 @@ func TestHostReResolvedOnAddressChange(t *testing.T) {
 			t.Errorf("unchanged answer rebuilt the session: %v", got)
 		}
 
-		setAnswer("", true)
+		setAnswer(true)
 		advance(time.Second) // 第 2 秒重新解析失敗
 		if s := d.Snapshot(); s.IP != "192.0.2.10" || s.DNSFail {
 			t.Errorf("failed re-resolve: IP=%q DNSFail=%v, want to keep 192.0.2.10", s.IP, s.DNSFail)
@@ -138,13 +142,34 @@ func TestHostReResolvedOnAddressChange(t *testing.T) {
 			t.Errorf("failed re-resolve rebuilt the session: %v", got)
 		}
 
-		setAnswer("192.0.2.20", false)
+		setAnswer(false, "2001:db8::1", "192.0.2.20")
 		advance(time.Second) // 第 3 秒重新解析，位址改變
 		if got := created(); !slices.Equal(got, []string{"192.0.2.10", "192.0.2.20"}) {
-			t.Errorf("sessions = %v, want a rebuild on 192.0.2.20", got)
+			t.Errorf("sessions = %v, want a rebuild on 192.0.2.20 (old address gone)", got)
 		}
 		if s := d.Snapshot(); s.IP != "192.0.2.20" || s.Name != "Store" || s.Snt != 2 {
 			t.Errorf("after the change: IP=%q Name=%q Snt=%d, want 192.0.2.20, Store, 2 (stats continue)", s.IP, s.Name, s.Snt)
+		}
+
+		// 輪替：舊位址仍在答案中（排到後面）就不重建
+		setAnswer(false, "192.0.2.30", "192.0.2.20")
+		advance(time.Second)
+		if got := created(); len(got) != 2 {
+			t.Errorf("rotated answer rebuilt the session: %v", got)
+		}
+
+		// 答案多了 IPv6 位址、舊 IPv4 仍在：不重建
+		setAnswer(false, "2001:db8::2", "2001:db8::3", "192.0.2.20")
+		advance(time.Second)
+		if got := created(); len(got) != 2 {
+			t.Errorf("added IPv6 rebuilt the session: %v", got)
+		}
+
+		// 舊位址消失才切換到優先的 IPv4
+		setAnswer(false, "2001:db8::2", "192.0.2.40")
+		advance(time.Second)
+		if got := created(); !slices.Equal(got, []string{"192.0.2.10", "192.0.2.20", "192.0.2.40"}) {
+			t.Errorf("sessions = %v, want a rebuild on 192.0.2.40", got)
 		}
 	})
 
@@ -155,8 +180,8 @@ func TestHostReResolvedOnAddressChange(t *testing.T) {
 			t.Errorf("resolved %q, want the host", h)
 		}
 	}
-	if len(asked) != 4 {
-		t.Errorf("lookups = %d, want 4 (start + 3 refreshes)", len(asked))
+	if len(asked) != 7 {
+		t.Errorf("lookups = %d, want 7 (start + 6 refreshes)", len(asked))
 	}
 }
 
