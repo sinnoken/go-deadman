@@ -127,6 +127,26 @@ func TestPingArgs(t *testing.T) {
 	}
 }
 
+// macOS 的 ping 只支援 IPv4，IPv6 要用 ping6（issue #19）；其他系統一律用 ping
+func TestPingName(t *testing.T) {
+	cases := []struct {
+		goos, ip, want string
+	}{
+		{"darwin", "192.0.2.1", "ping"},
+		{"darwin", "::ffff:192.0.2.1", "ping"},
+		{"darwin", "::1", "ping6"},
+		{"darwin", "2001:db8::1", "ping6"},
+		{"linux", "2001:db8::1", "ping"},
+		{"windows", "::1", "ping"},
+		{"freebsd", "192.0.2.1", "ping"},
+	}
+	for _, c := range cases {
+		if got := pingName(c.goos, c.ip); got != c.want {
+			t.Errorf("pingName(%q, %q) = %q, want %q", c.goos, c.ip, got, c.want)
+		}
+	}
+}
+
 func TestPingArgsSizeAndDF(t *testing.T) {
 	v4, v6 := "192.0.2.1", "2001:db8::1"
 	big := ProbeOptions{Size: 1472, DF: true}
@@ -144,7 +164,11 @@ func TestPingArgsSizeAndDF(t *testing.T) {
 		{"linux", v4, ProbeOptions{Size: 512}, []string{"-c", "1", "-W", "1", "-s", "512", v4}},
 		// IPv6 忽略 DF（-f／-D 只支援 IPv4）
 		{"windows", v6, big, []string{"-n", "1", "-w", "1000", "-l", "1472", v6}},
-		{"darwin", v6, big, []string{"-c", "1", "-W", "1000", "-t", "1", "-s", "1472", v6}},
+		// macOS 的 IPv6 走 ping6：沒有逾時參數（-W／-t 在 ping6 是節點資訊查詢），也不帶 -D
+		{"darwin", v6, big, []string{"-c", "1", "-s", "1472", v6}},
+		{"darwin", "::1", ProbeOptions{Size: DefaultSize}, []string{"-c", "1", "-s", "56", "::1"}},
+		// IPv4-mapped IPv6 視為 IPv4，仍走 ping
+		{"darwin", "::ffff:192.0.2.1", ProbeOptions{Size: DefaultSize}, []string{"-c", "1", "-W", "1000", "-t", "1", "-s", "56", "::ffff:192.0.2.1"}},
 		{"linux", v6, big, []string{"-c", "1", "-W", "1", "-s", "1472", v6}},
 	}
 	for _, c := range cases {

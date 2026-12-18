@@ -171,6 +171,31 @@ func TestParseRTTUnixFullOutput(t *testing.T) {
 		{"macos timeout", "PING 192.0.2.1 (192.0.2.1): 56 data bytes\n\n" +
 			"--- 192.0.2.1 ping statistics ---\n" +
 			"1 packets transmitted, 0 packets received, 100.0% packet loss\n", 0, false},
+		// macOS ping6 的實際輸出（macOS 26）：回覆行沒有 TTL，只有 hlim=；統計列的
+		// std-dev 可能是 nan，數字後接 / 而不是 ms
+		{"macos ping6 success", "PING6(56=40+8+8 bytes) ::1 --> ::1\n" +
+			"16 bytes from ::1, icmp_seq=0 hlim=64 time=0.112 ms\n\n" +
+			"--- ::1 ping6 statistics ---\n" +
+			"1 packets transmitted, 1 packets received, 0.0% packet loss\n" +
+			"round-trip min/avg/max/std-dev = 0.112/0.112/0.112/0.000 ms\n", 0.112, true},
+		{"macos ping6 sized", "PING6(1520=40+8+1472 bytes) ::1 --> ::1\n" +
+			"1480 bytes from ::1, icmp_seq=0 hlim=64 time=0.064 ms\n\n" +
+			"--- ::1 ping6 statistics ---\n" +
+			"1 packets transmitted, 1 packets received, 0.0% packet loss\n" +
+			"round-trip min/avg/max/std-dev = 0.064/0.064/0.064/nan ms\n", 0.064, true},
+		{"macos ping6 link-local", "PING6(56=40+8+8 bytes) fe80::1%lo0 --> fe80::1%lo0\n" +
+			"16 bytes from fe80::1%lo0, icmp_seq=0 hlim=64 time=0.219 ms\n", 0.219, true},
+		{"macos ping6 timeout", "PING6(56=40+8+8 bytes) 2001:db8:1::2 --> 2001:db8::1\n\n" +
+			"--- 2001:db8::1 ping6 statistics ---\n" +
+			"1 packets transmitted, 0 packets received, 100.0% packet loss\n", 0, false},
+		// systemPing 在逾時時結束 ping6，只剩標頭
+		{"macos ping6 killed", "PING6(56=40+8+8 bytes) 2001:db8:1::2 --> 2001:db8::1\n", 0, false},
+		{"macos ping6 too big", "ping6: you need -b to increase socket buffer size\n" +
+			"ping6: sendmsg: Message too long\n" +
+			"PING6(9048=40+8+9000 bytes) ::1 --> ::1\n" +
+			"ping6: wrote ::1 9008 chars, ret=-1\n\n" +
+			"--- ::1 ping6 statistics ---\n" +
+			"1 packets transmitted, 0 packets received, 100.0% packet loss\n", 0, false},
 	}
 	for _, c := range cases {
 		rtt, ok := parseRTT(c.out)
@@ -204,6 +229,8 @@ func TestParsePing(t *testing.T) {
 
 		// 沒設 DF：同樣的訊息只是封包超過系統上限，記為丟包
 		{"macos too big no df", "ping: sendto: Message too long", false, resultLoss, 0},
+		// IPv6 不設 DF（effectiveDF），ping6 的 Message too long 一律是丟包
+		{"macos ping6 too big", "ping6: you need -b to increase socket buffer size\nping6: sendmsg: Message too long\nPING6(9048=40+8+9000 bytes) ::1 --> ::1\n", false, resultLoss, 0},
 		{"linux no df", "ping: local error: message too long, mtu=1500", false, resultLoss, 0},
 
 		// 有回覆一律成功，即使同一份輸出也有分段訊息（例如第一包失敗、之後成功）
