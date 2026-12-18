@@ -30,7 +30,7 @@ go-deadman 是以 Bubble Tea 製作的 TUI，持續對一組目標發送 ICMP pi
 - 畫面上的非 ASCII 符號（東亞寬度不明確）一律經 `glyphSet`，不可直接寫字元；新增符號要兩個字元集都加，並讓 `forEachModeView` 涵蓋。
 - 文字寬度用 `lipgloss.Width`／`truncWidth`／`fitWidth`（CJK 佔 2 格），不用 `len`。
 - 按鍵先經 `normalizeKey`（全形、注音轉英文鍵）；程式沒有文字輸入，日後加入文字欄位時要排除。
-- 測試替換點（`newEchoSession`、`runPing`、`lookupIP`、`lookupAddr`、`dnsRetryMin/Max`）要在外層 `t` 替換；計時測試用 `testing/synctest`，`LoadConfig` 在 bubble 內呼叫，worker 用 `goWorker` 啟動。
+- 測試替換點（`newEchoSession`、`runPing`、`lookupIP`、`lookupAddr`、`dnsRetryMin/Max`、`dnsRefresh`）要在外層 `t` 替換；計時測試用 `testing/synctest`，`LoadConfig` 在 bubble 內呼叫，worker 用 `goWorker` 啟動。
 - 覆蓋率門檻：`internal/monitor` ≥ 80%、`internal/tui` ≥ 90%；測試以 `-shuffle=on` 執行，不可依賴順序。
 - 改指標（LOSS、RTT、AVG、JIT、HISTORY 等）要同步更新 README 的「Columns」與測試。
 
