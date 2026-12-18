@@ -9,10 +9,11 @@ import (
 )
 
 // ---------------------------------------------------------
-// 探測設定：p／P 切換大小、d 切換 DF、i／I 切換間隔
+// 探測設定：p／P 切換大小、d 切換 DF（兩者都要按兩次，見 confirm.go）、i／I 切換間隔
 // ---------------------------------------------------------
 
-// nextSize 回傳 monitor.SizeSteps 中比 cur 大（dir > 0）或小（dir < 0）的最近一階，超出兩端時繞回。
+// nextSize 回傳 monitor.SizeSteps 中比 cur 大（dir > 0）或小（dir < 0）的最近一階；
+// 已在該方向的盡頭時回傳 cur（不繞回，issue #21）。
 // cur 不在 SizeSteps 中（例如 -size 300）時同樣取下一個較大／較小的階，不必先對齊。
 func nextSize(cur, dir int) int {
 	return nextStep(monitor.SizeSteps, cur, dir)
@@ -24,7 +25,8 @@ func nextInterval(cur time.Duration, dir int) time.Duration {
 	return nextStep(monitor.IntervalSteps, cur, dir)
 }
 
-// nextStep 回傳遞增排列的 steps 中比 cur 大（dir > 0）或小（dir < 0）的最近一階，超出兩端時繞回
+// nextStep 回傳遞增排列的 steps 中比 cur 大（dir > 0）或小（dir < 0）的最近一階；
+// 該方向沒有下一階時回傳 cur：連按 I 停在最短間隔，不會跳到 5 分鐘
 func nextStep[T cmp.Ordered](steps []T, cur T, dir int) T {
 	if dir > 0 {
 		for _, s := range steps {
@@ -32,14 +34,14 @@ func nextStep[T cmp.Ordered](steps []T, cur T, dir int) T {
 				return s
 			}
 		}
-		return steps[0]
+		return cur
 	}
 	for i := len(steps) - 1; i >= 0; i-- {
 		if steps[i] < cur {
 			return steps[i]
 		}
 	}
-	return steps[len(steps)-1]
+	return cur
 }
 
 // setProbe 套用新的探測設定。cfg.SetProbe 會重設所有目標的統計，

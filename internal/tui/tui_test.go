@@ -157,6 +157,11 @@ func press(m model, key string) model {
 	return next.(model)
 }
 
+// pressTwice 連按兩次同一個鍵：會清空統計的按鍵（r、p／P、d）要按兩次才生效
+func pressTwice(m model, key string) model {
+	return press(press(m, key), key)
+}
+
 func TestViewFitsHeight(t *testing.T) {
 	for height := 8; height <= 60; height++ {
 		m := presetModel(t, 120, height)
@@ -249,7 +254,7 @@ func TestViewFitsWidthAllModes(t *testing.T) {
 
 // forEachModeView 以字元集 g 建立涵蓋每種畫面模式的 model（寬度 20–200），交給 fn 檢查：
 // 每個 colMode × lossMode × 排序（兩個方向）、每種配色與群組標題、DF 大封包與 FRAG、
-// 說明畫面、等待中的目標、凍結畫面與 preset 選單
+// 說明畫面（含捲動到中間與結尾）、等待確認的頁尾提示、等待中的目標、凍結畫面與 preset 選單
 func forEachModeView(t *testing.T, g glyphMode, fn func(m model, what string)) {
 	t.Helper()
 	for cols := range colModes {
@@ -296,6 +301,17 @@ func forEachModeView(t *testing.T, g glyphMode, fn func(m model, what string)) {
 		m.glyphs = g
 		m.help = true
 		fn(m, "help")
+		// 24 列的說明可捲動：中間與結尾（頁尾有 Lines 與捲動提示）
+		h := presetModel(t, width, 24)
+		h.glyphs = g
+		h = press(press(h, "?"), "j")
+		fn(h, "help scrolled")
+		fn(press(h, "end"), "help end")
+		// 按了一次 d、p 等待確認：頁尾換成提示
+		c := testModel(t, width)
+		c.glyphs = g
+		fn(press(c, "d"), "confirm DF")
+		fn(press(c, "p"), "confirm size")
 		p := presetModel(t, width, 20)
 		p.glyphs = g
 		p.spinFrame = 3

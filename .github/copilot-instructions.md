@@ -220,7 +220,19 @@ reports the module version from build info.
     Sorting works on Snapshots in `View`, never reorders `cfg.Devices`, and
     hides separators.
   - `help.go` — `?` replaces the rows with the key list; `?`/Esc close it and
-    other keys except quit are ignored while it is open.
+    other keys except quit and the scroll keys are ignored while it is open.
+    `helpLines` wraps descriptions (`wrapText`) onto continuation lines aligned
+    with the description column, never truncating; below ~45 columns the key
+    sits on its own line. The help scrolls by `model.helpOff` with the same
+    keys as the rows (`scrollTo`, shared with the menu cursor) and the footer
+    shows `Lines a-b/n` (issue #24). `forEachModeView` covers the scrolled help.
+  - `confirm.go` — keys that wipe statistics (`destructiveKeys`: `r`, `p`,
+    `P`, `d`) need a second press of the same key within `confirmWindow`
+    (2 s): the first press stores `model.confirm` and the footer shows the
+    prompt (e.g. `Press p again for 256B (resets statistics)`); any other key
+    cancels. One `confirmEndMsg` tick (matched by `seq`) is scheduled per
+    prompt, so nothing redraws on a timer otherwise. A step key already at the
+    end of its list does nothing and does not prompt (issue #21).
   - `spinner.go` — targets resolving or awaiting their first result animate
     `|/-\` at 10 fps; the tick runs only while such a target exists.
   - `syncout.go` — `NewSyncOutput` wraps stdout for `realUI`: every Write
@@ -240,11 +252,14 @@ reports the module version from build info.
     suppressed, the spinner stops, the status line shows `FROZEN (z)`). Mouse
     capture is off by default (`realUI` does not enable it) so text can be
     selected; `m` toggles it with `tea.EnableMouseCellMotion` / `tea.DisableMouse`.
-  - `r` calls `monitor.(*Device).ResetStats` on every target; the mouse wheel
-    scrolls 3 rows (only after `m` turns mouse capture on).
+  - `r` (pressed twice, see `confirm.go`) calls `monitor.(*Device).ResetStats`
+    on every target; the mouse wheel scrolls 3 rows (only after `m` turns
+    mouse capture on).
   - `i` / `I` step through `monitor.IntervalSteps` (500ms 1s 2s 5s 1m 5m) via
     `Config.SetInterval`: no stats reset; the footer shows
-    `Config.CurrentInterval()`.
+    `Config.CurrentInterval()`. `p` / `P` (`SizeSteps`) and `i` / `I` clamp at
+    the ends of their lists (`nextStep` returns the current value) instead of
+    wrapping around.
   - `menu.go` — `o` opens a centered "Presets" box drawn over the dimmed
     dashboard (`overlay` cuts lines with `charmbracelet/x/ansi`, so colours
     and CJK widths survive); below 50 columns or 12 rows it falls back to a

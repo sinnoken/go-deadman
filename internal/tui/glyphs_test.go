@@ -161,7 +161,7 @@ func TestASCIIGlyphsRendered(t *testing.T) {
 	if got := ansi.Strip(separatorLine("Cloud edge", 30, asc)); got != "  -- Cloud edge "+strings.Repeat("-", 14) {
 		t.Errorf("ascii group header = %q", got)
 	}
-	help := ansi.Strip(strings.Join(helpLines(200, 100, asc), "\n"))
+	help := ansi.Strip(strings.Join(helpLines(200, asc), "\n"))
 	if !strings.Contains(help, "LOSS v^") || !strings.Contains(help, "^ v / k j") {
 		t.Errorf("ascii help:\n%s", help)
 	}

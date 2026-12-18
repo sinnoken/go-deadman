@@ -115,18 +115,8 @@ func (m model) menuKey(key string) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		return m, nil
-	case "up", "k":
-		cur--
-	case "down", "j":
-		cur++
-	case "pgup", "b":
-		cur -= page
-	case "pgdown", "f", " ":
-		cur += page
-	case "home", "g":
-		cur = 0
-	case "end", "G":
-		cur = n - 1
+	default:
+		cur, _ = scrollTo(key, cur, page, n-1)
 	}
 	m.menu.cursor = max(min(cur, n-1), 0)
 	m.menu.offset = keepVisible(m.menu.offset, m.menu.cursor, page, n)

@@ -18,14 +18,14 @@ func TestNextSize(t *testing.T) {
 	cases := []struct{ cur, dir, want int }{
 		{56, 1, 128},
 		{1400, 1, 1472},
-		{last, 1, first}, // 繞回
-		{56, -1, last},   // 繞回
+		{last, 1, last}, // 停在兩端，不繞回
+		{first, -1, first},
 		{1024, -1, 512},
 		{300, 1, 512},  // 不在 SizeSteps：下一個較大的階
 		{300, -1, 256}, // 不在 SizeSteps：下一個較小的階
 		{monitor.MinSize, 1, first},
-		{monitor.MinSize, -1, last},
-		{monitor.MaxSize, 1, first},
+		{monitor.MinSize, -1, monitor.MinSize},
+		{monitor.MaxSize, 1, monitor.MaxSize},
 		{monitor.MaxSize, -1, last},
 	}
 	for _, c := range cases {
@@ -35,20 +35,33 @@ func TestNextSize(t *testing.T) {
 	}
 }
 
-func TestSizeKeysCycle(t *testing.T) {
+func TestSizeKeysStepAndClamp(t *testing.T) {
 	m := testModel(t, 120)
 	steps := monitor.SizeSteps
-	for i := 1; i <= len(steps); i++ {
-		m = press(m, "p")
-		if got, want := m.cfg.Probe().Size, steps[i%len(steps)]; got != want {
-			t.Fatalf("p #%d: size %d, want %d", i, got, want)
+	for i := 1; i < len(steps); i++ {
+		m = pressTwice(m, "p")
+		if got := m.cfg.Probe().Size; got != steps[i] {
+			t.Fatalf("p #%d: size %d, want %d", i, got, steps[i])
 		}
 	}
-	for i := len(steps) - 1; i >= 0; i-- {
-		m = press(m, "P")
+	// 最大一階再按 p：停住，不提示、不重設統計（issue #21）
+	d := m.cfg.Devices[0]
+	d.UpdateStats(1, true, true)
+	snt := d.Snapshot().Snt
+	if m = press(m, "p"); m.confirm.key != "" {
+		t.Errorf("p at the largest size should not ask for confirmation: %+v", m.confirm)
+	}
+	if m = pressTwice(m, "p"); m.cfg.Probe().Size != steps[len(steps)-1] || d.Snapshot().Snt != snt {
+		t.Errorf("p at the largest size should stay there without a reset: size %d snt %d", m.cfg.Probe().Size, d.Snapshot().Snt)
+	}
+	for i := len(steps) - 2; i >= 0; i-- {
+		m = pressTwice(m, "P")
 		if got, want := m.cfg.Probe().Size, steps[i]; got != want {
 			t.Fatalf("P: size %d, want %d", got, want)
 		}
+	}
+	if m = pressTwice(m, "P"); m.cfg.Probe().Size != steps[0] || m.confirm.key != "" {
+		t.Errorf("P at the smallest size should stay there: size %d", m.cfg.Probe().Size)
 	}
 	if m.cfg.Probe().DF {
 		t.Error("p/P must not change DF")
@@ -57,7 +70,7 @@ func TestSizeKeysCycle(t *testing.T) {
 	// 由設定檔或 -size 給的非階梯大小
 	for key, want := range map[string]int{"p": 512, "P": 256} {
 		m := testModel(t, 120, monitor.ProbeOptions{Size: 300, DF: true})
-		m = press(m, key)
+		m = pressTwice(m, key)
 		if o := m.cfg.Probe(); o.Size != want || !o.DF {
 			t.Errorf("%s from 300: %+v, want size %d with DF kept", key, o, want)
 		}
@@ -73,14 +86,14 @@ func TestDFKeyToggles(t *testing.T) {
 	if f := footer(m); !strings.Contains(f, sepDot+"56B"+sepDot) {
 		t.Fatalf("footer should show the size without DF: %q", f)
 	}
-	m = press(m, "d")
+	m = pressTwice(m, "d")
 	if o := m.cfg.Probe(); !o.DF || o.Size != monitor.DefaultSize {
 		t.Fatalf("d should turn DF on and keep the size: %+v", o)
 	}
 	if f := footer(m); !strings.Contains(f, sepDot+"56B DF"+sepDot) {
 		t.Errorf("footer should show DF: %q", f)
 	}
-	m = press(m, "d")
+	m = pressTwice(m, "d")
 	if m.cfg.Probe().DF {
 		t.Fatal("second d should turn DF off")
 	}
@@ -91,7 +104,13 @@ func TestDFKeyToggles(t *testing.T) {
 
 func TestProbeKeysResetStats(t *testing.T) {
 	for _, key := range []string{"p", "P", "d"} {
-		m := testModel(t, 120)
+		m := testModel(t, 120, monitor.ProbeOptions{Size: 128}) // P 在最小一階時不動作，從第二階開始
+		if key == "d" {
+			// 第一次按下只提示，不重設
+			if pm := press(m, key); pm.cfg.Devices[0].Snapshot().Snt == 0 || pm.cfg.Probe().DF {
+				t.Fatal("a single d must not change the probe or reset statistics")
+			}
+		}
 		now := time.Unix(1_000_000, 0)
 		m.now = func() time.Time { return now }
 		d := m.cfg.Devices
@@ -101,7 +120,7 @@ func TestProbeKeysResetStats(t *testing.T) {
 			t.Fatalf("precondition: d[1] should be flashing: %+v", m.flashes)
 		}
 
-		m = press(m, key)
+		m = pressTwice(m, key)
 		for _, i := range []int{0, 1} {
 			if ds := d[i].Snapshot(); ds.Snt != 0 || ds.HistCount != 0 || ds.HasRTT {
 				t.Errorf("%s: d[%d] not reset: %+v", key, i, ds)
@@ -126,7 +145,7 @@ func TestProbeKeysWithoutLoadConfig(t *testing.T) {
 	// 未經 LoadConfig 的 Config 無法變更設定：按鍵不改變任何狀態，也不清除閃爍
 	m := model{width: 120, height: 40, flashes: map[*monitor.Device]flash{nil: {kind: flashDown}}}
 	for _, key := range []string{"p", "P", "d"} {
-		m = press(m, key)
+		m = pressTwice(m, key)
 	}
 	if o := m.cfg.Probe(); o != (monitor.ProbeOptions{Size: monitor.DefaultSize}) {
 		t.Errorf("probe changed: %+v", o)
@@ -207,13 +226,13 @@ func TestNextInterval(t *testing.T) {
 	}{
 		{steps[1], 1, steps[2]},
 		{steps[1], -1, steps[0]},
-		{last, 1, first},    // 繞回
-		{first, -1, last},   // 繞回
+		{last, 1, last},     // 停在兩端，不繞回
+		{first, -1, first},  // 停在兩端，不繞回
 		{mid, 1, steps[2]},  // 下一個較長的階
 		{mid, -1, steps[1]}, // 下一個較短的階
 		{first / 2, 1, first},
-		{first / 2, -1, last},
-		{last * 2, 1, first},
+		{first / 2, -1, first / 2},
+		{last * 2, 1, last * 2},
 		{last * 2, -1, last},
 	}
 	for _, c := range cases {
@@ -223,33 +242,40 @@ func TestNextInterval(t *testing.T) {
 	}
 }
 
-func TestIntervalKeysCycle(t *testing.T) {
+func TestIntervalKeysStepAndClamp(t *testing.T) {
 	m := testModel(t, 200)
 	before := m.cfg.Devices[0].Snapshot()
 	m.flashes = map[*monitor.Device]flash{m.cfg.Devices[0]: {}}
 	steps := monitor.IntervalSteps
-	// 設定檔的 1s 不一定在階梯上：先由 i 進入階梯，之後應逐階循環
+	// 設定檔的 1s 不一定在階梯上：先由 i 進入階梯，之後逐階往上
 	m = press(m, "i")
 	start := slices.Index(steps, m.cfg.CurrentInterval())
 	if start < 0 || m.cfg.CurrentInterval() != nextInterval(time.Second, 1) {
 		t.Fatalf("i from 1s: %v", m.cfg.CurrentInterval())
 	}
-	for i := 1; i <= len(steps); i++ {
+	for i := start + 1; i < len(steps); i++ {
 		m = press(m, "i")
-		want := steps[(start+i)%len(steps)]
-		if got := m.cfg.CurrentInterval(); got != want {
-			t.Fatalf("i #%d: interval %v, want %v", i, got, want)
+		if got := m.cfg.CurrentInterval(); got != steps[i] {
+			t.Fatalf("i to step %d: interval %v, want %v", i, got, steps[i])
 		}
 		// testModel 的結果不是 native，頁尾附上 fallback 的 jitter
-		if f := footerOf(m.View()); !strings.Contains(f, " "+want.String()+" ±10%"+sepDot) {
-			t.Fatalf("i #%d: footer should show %v: %q", i, want, f)
+		if f := footerOf(m.View()); !strings.Contains(f, " "+steps[i].String()+" ±10%"+sepDot) {
+			t.Fatalf("i to step %d: footer should show %v: %q", i, steps[i], f)
 		}
 	}
-	for i := len(steps) - 1; i >= 0; i-- {
+	// 最長的間隔再按 i：停住（issue #21）
+	if m = press(m, "i"); m.cfg.CurrentInterval() != steps[len(steps)-1] {
+		t.Errorf("i at the longest interval should stay there: %v", m.cfg.CurrentInterval())
+	}
+	for i := len(steps) - 2; i >= 0; i-- {
 		m = press(m, "I")
-		if got, want := m.cfg.CurrentInterval(), steps[(start+i)%len(steps)]; got != want {
-			t.Fatalf("I: interval %v, want %v", got, want)
+		if got := m.cfg.CurrentInterval(); got != steps[i] {
+			t.Fatalf("I: interval %v, want %v", got, steps[i])
 		}
+	}
+	// 最短的間隔再按 I：停住，不會跳到最長的間隔
+	if m = press(m, "I"); m.cfg.CurrentInterval() != steps[0] {
+		t.Errorf("I at the shortest interval should stay there: %v", m.cfg.CurrentInterval())
 	}
 	after := m.cfg.Devices[0].Snapshot()
 	if after.Snt != before.Snt || after.History != before.History {

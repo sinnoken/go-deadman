@@ -78,7 +78,7 @@ func TestFreezeKeepsDisplay(t *testing.T) {
 	}
 
 	// 凍結中按 r：統計清空，畫面也要反映
-	m = press(m, "r")
+	m = pressTwice(m, "r")
 	if s := m.frozen[d]; s.Snt != 0 {
 		t.Errorf("r while frozen should show the reset: Snt=%d", s.Snt)
 	}
@@ -87,7 +87,7 @@ func TestFreezeKeepsDisplay(t *testing.T) {
 	for range 5 {
 		d.UpdateStats(999, true, true)
 	}
-	m = press(m, "p")
+	m = pressTwice(m, "p")
 	if s := m.frozen[d]; s.Snt != 0 {
 		t.Errorf("p while frozen should show the reset statistics: Snt=%d", s.Snt)
 	}
@@ -208,7 +208,7 @@ func TestFrozenIndicatorSurvivesNarrowWidths(t *testing.T) {
 }
 
 func TestHelpListsFreezeMouseSort(t *testing.T) {
-	h := strings.Join(helpLines(200, len(helpKeys(uni)), uni), "\n")
+	h := strings.Join(helpLines(200, uni), "\n")
 	for _, k := range []string{"z ", "m ", "s / S", "Input method"} {
 		if !strings.Contains(h, k) {
 			t.Errorf("help lacks %q", k)

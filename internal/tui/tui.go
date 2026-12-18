@@ -3,6 +3,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,6 +37,7 @@ type model struct {
 	sort    sortMode   // s 切換的排序欄；非設定順序時隱藏分隔列
 	sortAsc bool       // 排序方向：false 由差到好（▼／v），true 由好到差（▲／^）
 	help    bool       // ? 切換的說明畫面，取代資料列
+	helpOff int        // 說明畫面第一個可見行的索引；繪製時依行數再修正
 	pal     palette    // c 切換的延遲配色；不影響統計
 	glyphs  glyphMode  // 畫面字元集（unicode／ascii，見 glyphs.go）；啟動時決定
 	menu    presetMenu // o 開啟的 preset 選單（見 menu.go）
@@ -51,6 +53,10 @@ type model struct {
 	flashes map[*monitor.Device]flash
 	title   string           // 最近一次設定的分頁標題
 	now     func() time.Time // 測試用時鐘；nil 時用 time.Now
+
+	// r、p／P、d 等待第二次按下的確認（見 confirm.go）
+	confirm    confirmState
+	confirmSeq int
 
 	// 等待第一筆結果的轉圈動畫（見 spinner.go）
 	spinning  bool // 已排程 spinMsg；避免重複排出多條 tick 鏈
@@ -107,15 +113,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	case tea.MouseMsg:
-		if m.help || m.menu.open {
+		if m.menu.open {
 			break
 		}
+		step := 0
 		switch msg.Button {
 		case tea.MouseButtonWheelUp:
-			m.offset = m.clampOffset(m.offset - wheelRows)
+			step = -wheelRows
 		case tea.MouseButtonWheelDown:
-			m.offset = m.clampOffset(m.offset + wheelRows)
+			step = wheelRows
 		}
+		if m.help {
+			m.helpOff = m.clampHelp(m.helpOff + step)
+		} else {
+			m.offset = m.clampOffset(m.offset + step)
+		}
+	case confirmEndMsg:
+		m.endConfirm(msg)
 	case dataMsg:
 		// 本次已重繪；等一個 frame 再接收下一批更新
 		alert := m.trackStates(m.clock())
@@ -137,27 +151,40 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // wheelRows 是滑鼠滾輪每一格捲動的列數
 const wheelRows = 3
 
-// handleKey 處理按鍵。說明畫面開啟時只接受 ?／Esc（關閉）與 q／Ctrl+C（結束），
+// handleKey 處理按鍵。說明畫面開啟時只接受 ?／Esc（關閉）、捲動鍵與 q／Ctrl+C（結束），
 // 其他按鍵一律忽略，避免在閱讀說明時誤觸 r 重設統計；preset 選單開啟時按鍵由 menuKey 處理。
+// 會清空統計的按鍵（destructiveKeys）要在 confirmWindow 內按兩次（見 confirm.go），
+// 其他任何按鍵都會取消等待中的確認。
 func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := normalizeKey(msg.String())
 	if key == "q" || key == "ctrl+c" {
 		return m, tea.Quit
 	}
+	armed := m.confirm
+	m.confirm = confirmState{}
 	if m.menu.open {
 		return m.menuKey(key)
 	}
 	if key == "?" {
 		m.help = !m.help
+		m.helpOff = 0
 		return m, nil
 	}
 	if m.help {
 		if key == "esc" {
 			m.help = false
+		} else if off, ok := scrollTo(key, m.helpOff, m.visibleRows(), m.helpLineCount()); ok {
+			m.helpOff = m.clampHelp(off)
 		}
 		return m, nil
 	}
-	page := m.visibleRows()
+	if off, ok := scrollTo(key, m.offset, m.visibleRows(), len(m.cfg.Devices)); ok {
+		m.offset = m.clampOffset(off)
+		return m, nil
+	}
+	if slices.Contains(destructiveKeys, key) {
+		return m.guard(key, armed)
+	}
 	switch key {
 	case "tab":
 		m.cols = (m.cols + 1) % colModes
@@ -170,11 +197,6 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "S":
 		m.sort, m.sortAsc = nextSort(m.sort, m.sortAsc, -1)
 		m.offset = 0
-	case "r":
-		m.resetStats()
-		if m.frozen != nil {
-			m.frozen = freeze(m.cfg.Devices) // 凍結中重設：畫面也要看得到統計已清空
-		}
 	case "m":
 		// 預設不捕捉滑鼠：能直接選取複製比滾輪重要。開啟後滾輪可捲動，但拖曳選取需按修飾鍵
 		m.mouseOn = !m.mouseOn
@@ -194,21 +216,8 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "c":
 		// 只改變上色方式，不重設統計
 		m.pal = (m.pal + 1) % palettes
-	case "p", "P":
-		// p 往大、P 往小；SetProbe 會重設統計
-		o := m.cfg.Probe()
-		dir := 1
-		if key == "P" {
-			dir = -1
-		}
-		o.Size = nextSize(o.Size, dir)
-		m.setProbe(o)
-	case "d":
-		o := m.cfg.Probe()
-		o.DF = !o.DF
-		m.setProbe(o)
 	case "i", "I":
-		// i 往長、I 往短；不重設統計
+		// i 往長、I 往短，到兩端時停住；不重設統計
 		dir := 1
 		if key == "I" {
 			dir = -1
@@ -216,20 +225,28 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.setInterval(nextInterval(m.cfg.CurrentInterval(), dir))
 	case "o":
 		m.openMenu()
-	case "up", "k":
-		m.offset = m.clampOffset(m.offset - 1)
-	case "down", "j":
-		m.offset = m.clampOffset(m.offset + 1)
-	case "pgup", "b":
-		m.offset = m.clampOffset(m.offset - page)
-	case "pgdown", "f", " ":
-		m.offset = m.clampOffset(m.offset + page)
-	case "home", "g":
-		m.offset = 0
-	case "end", "G":
-		m.offset = m.clampOffset(len(m.cfg.Devices))
 	}
 	return m, nil
+}
+
+// scrollTo 回傳捲動鍵移動後、尚未修正範圍的位置（page 是一頁的行數，last 是 End 的目標）；
+// 不是捲動鍵時 ok 為 false。資料列、說明畫面與 preset 選單的游標共用同一組按鍵
+func scrollTo(key string, off, page, last int) (int, bool) {
+	switch key {
+	case "up", "k":
+		return off - 1, true
+	case "down", "j":
+		return off + 1, true
+	case "pgup", "b":
+		return off - page, true
+	case "pgdown", "f", " ":
+		return off + page, true
+	case "home", "g":
+		return 0, true
+	case "end", "G":
+		return last, true
+	}
+	return off, false
 }
 
 // resetStats 清除所有目標的統計並結束進行中的閃爍
@@ -332,8 +349,14 @@ func (m model) dashboard(menuList bool) string {
 		}
 		rowsInfo = info
 	case m.help:
-		for _, line := range helpLines(m.width, m.visibleRows(), g) {
+		lines := helpLines(m.width, g)
+		hOff := m.clampHelp(m.helpOff)
+		hEnd := min(hOff+m.visibleRows(), len(lines))
+		for _, line := range lines[hOff:hEnd] {
 			s.WriteString(line + "\n")
+		}
+		if hOff > 0 || hEnd < len(lines) {
+			rowsInfo = fmt.Sprintf("Lines %d-%d/%d", hOff+1, hEnd, len(lines))
 		}
 	default:
 		for _, r := range rows[off:end] {
