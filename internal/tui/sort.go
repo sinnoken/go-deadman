@@ -23,12 +23,9 @@ const (
 	sortModes
 )
 
-// 排序欄表頭的標記：▼ 由差到好（預設），▲ 由好到差（S 切換）。
-// lossMode.width 與 numW 都預留了它的寬度
-const (
-	sortMark    = "▼"
-	sortMarkAsc = "▲"
-)
+// 排序欄表頭的標記寬度：▼／v 由差到好（預設），▲／^ 由好到差（S 切換），符號由字元集決定。
+// lossMode.width 與 numW 都預留了這個寬度
+const sortMarkW = 1
 
 // nextSort 依序循環：不排序 → LOSS▼ → LOSS▲ → RTT▼ → RTT▲ → AVG▼ → AVG▲ → JIT▼ → JIT▲ → 不排序。
 // step 為 1 往後（s）、-1 往前（S）
@@ -51,10 +48,11 @@ func nextSort(s sortMode, asc bool, step int) (sortMode, bool) {
 
 // mark 回傳目前方向的表頭標記
 func (m model) sortMarkFor() string {
+	g := m.glyphs.set()
 	if m.sortAsc {
-		return sortMarkAsc
+		return g.sortAsc
 	}
-	return sortMark
+	return g.sortDesc
 }
 
 // label 是頁尾顯示的排序欄名稱

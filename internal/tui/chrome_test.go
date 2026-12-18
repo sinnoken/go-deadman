@@ -148,15 +148,15 @@ func TestStatusLineTitleStyleWhenTruncated(t *testing.T) {
 }
 
 func TestSeparatorLine(t *testing.T) {
-	if got, want := separatorLine("Cloud edge", 30), "  ── Cloud edge "+strings.Repeat("─", 14); got != want {
+	if got, want := separatorLine("Cloud edge", 30, uni), "  ── Cloud edge "+strings.Repeat("─", 14); got != want {
 		t.Errorf("labelled = %q, want %q", got, want)
 	}
-	if got, want := separatorLine("", 12), "  ----------"; got != want {
+	if got, want := separatorLine("", 12, uni), "  ----------"; got != want {
 		t.Errorf("plain = %q, want %q", got, want)
 	}
 	for width := range 41 {
 		for _, label := range []string{"", "X", "Cloud edge", "中華電信骨幹群組", "evil\x1b[2J"} {
-			line := separatorLine(label, width)
+			line := separatorLine(label, width, uni)
 			if w := lipgloss.Width(line); w > width || (width > 0 && w != width) {
 				t.Errorf("width %d label %q: %d cells: %q", width, label, w, line)
 			}
@@ -166,14 +166,14 @@ func TestSeparatorLine(t *testing.T) {
 		}
 	}
 	// 放不下名稱時退回未命名的虛線
-	if got := separatorLine("Cloud edge", 7); got != "  -----" {
+	if got := separatorLine("Cloud edge", 7, uni); got != "  -----" {
 		t.Errorf("too narrow = %q", got)
 	}
 }
 
 func TestSeparatorLineColours(t *testing.T) {
 	withANSI(t)
-	line := separatorLine("Cloud edge", 40)
+	line := separatorLine("Cloud edge", 40, uni)
 	if p := styleAt(t, line, "Cloud edge"); !has256(p, "250") {
 		t.Errorf("label style %v, want 250", p)
 	}
@@ -183,7 +183,7 @@ func TestSeparatorLineColours(t *testing.T) {
 	if p := styleAt(t, line, " ─"); !has256(p, "245") {
 		t.Errorf("tail style %v, want dim 245", p)
 	}
-	if p := styleAt(t, separatorLine("", 40), "---"); !has256(p, "245") {
+	if p := styleAt(t, separatorLine("", 40, uni), "---"); !has256(p, "245") {
 		t.Errorf("plain separator style %v, want dim 245", p)
 	}
 }

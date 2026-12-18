@@ -71,6 +71,7 @@ go-deadman -config my.yaml     # an external config instead
 go-deadman -size 1472 -df      # probe size in bytes and Don't Fragment (override size:/df: in the config)
 go-deadman -palette classic    # latency colors: relative (default), classic, colorblind (overrides palette:)
 go-deadman -timeout 2s         # fixed probe timeout, 100ms-60s (default clamp(interval, 1s, 5s); overrides timeout:)
+go-deadman -glyphs ascii       # screen glyphs: auto (default), unicode, ascii (overrides glyphs:; see Windows below)
 go-deadman -version
 ```
 
@@ -84,7 +85,7 @@ Without `-preset`, a binary renamed to `go-deadman-<preset>` (e.g. `go-deadman-t
 | Mouse wheel | Scroll three rows per notch, once `m` has turned mouse capture on |
 | `Tab` | Cycle name columns: HOSTNAME + ADDRESS → HOSTNAME only → ADDRESS only (frees width for HISTORY) |
 | `l` | Cycle the loss column: `LOSS50` (last 50 probes) → `LOSS` (since start) → `LOST/SNT` (counts) |
-| `s` / `S` | Next / previous sort: config order → LOSS `▼` → LOSS `▲` → RTT `▼` → RTT `▲` → AVG `▼` → AVG `▲` → JIT `▼` → JIT `▲` → config order. `▼` is worst first (highest value first; for RTT, AVG and JIT, failed or not-yet-measured targets on top), `▲` best first (those targets at the bottom). LOSS follows the current loss column; a target with no probes yet counts as 0% loss. Ties are broken by AVG (by loss when sorting by AVG), in the same direction as the sort; AVG changes slowly, so the many 0%-loss rows do not reshuffle every second. Remaining ties keep config order. The marker sits on the sorted column's header, and separator rows are hidden while sorted |
+| `s` / `S` | Next / previous sort: config order → LOSS `▼` → LOSS `▲` → RTT `▼` → RTT `▲` → AVG `▼` → AVG `▲` → JIT `▼` → JIT `▲` → config order. `▼` is worst first (highest value first; for RTT, AVG and JIT, failed or not-yet-measured targets on top), `▲` best first (those targets at the bottom). LOSS follows the current loss column; a target with no probes yet counts as 0% loss. Ties are broken by AVG (by loss when sorting by AVG), in the same direction as the sort; AVG changes slowly, so the many 0%-loss rows do not reshuffle every second. Remaining ties keep config order. The marker sits on the sorted column's header (`v` / `^` with ASCII glyphs), and separator rows are hidden while sorted |
 | `r` | Reset the statistics of every target (loss, SNT, RTT, AVG, JIT, HISTORY); names, addresses and the probe mode stay |
 | `p` / `P` | Next / previous probe size: 56 → 128 → 256 → 512 → 1024 → 1400 → 1472 bytes, wrapping around; from a size not in this list (e.g. `-size 300`) it moves to the next larger / smaller step. Resets the statistics, since results of different sizes do not mix |
 | `d` | Toggle Don't Fragment (IPv4): oversized probes fail as `FRAG`. Resets the statistics |
@@ -96,7 +97,7 @@ Without `-preset`, a binary renamed to `go-deadman-<preset>` (e.g. `go-deadman-t
 | `?` | Show the help screen in place of the target list; `?` or `Esc` closes it, and other keys except `q` are ignored while it is open |
 | `q` / `Ctrl+C` | Quit (stops all probes and `ping` child processes) |
 
-The top line shows the version, hostname and probe mode on the left, and on the right how many targets there are, how many have loss in the last 50 probes (yellow when non-zero) and how many are down (red when non-zero). The footer has the main keys on the left and the current settings on the right: interval, probe size (`56B`, or `1472B DF` with Don't Fragment on), `window 50`, the unit `ms` and the color palette; the list scrolls when it is taller than the terminal, and the footer then also shows `Rows a-b/n` (and `Sort: …` while sorted). On narrow terminals the settings are dropped, least important first, before the keys are cut. Mouse capture is off by default, so you can select and copy text with a plain drag; press `z` to freeze the display while you select, and `m` if you prefer scrolling with the mouse wheel. Keys also work with a Chinese input method on: full-width letters, and Zhuyin symbols on the Daqian layout, are mapped back to the key they sit on (except `q`, `r`, `p` and `d`, so another Zhuyin layout can never quit or reset by accident); while the input method is composing, though, it does not pass keys to the program, so switch to English. A target that is still resolving or waiting for its first reply shows a small spinner at the start of its row. When a target goes down its row flashes red for a second (green when it recovers), and the terminal tab title shows `go-deadman — N down`, so a background tab still tells you something is wrong. Targets whose hostname fails to resolve show `unresolved` as the address and `DNS RESOLVE FAILED, retrying` in HISTORY, and are retried with backoff (5 s doubling to 60 s), so they start pinging on their own once DNS works.
+The top line shows the version, hostname and probe mode on the left, and on the right how many targets there are, how many have loss in the last 50 probes (yellow when non-zero) and how many are down (red when non-zero). The footer has the main keys on the left and the current settings on the right: interval, probe size (`56B`, or `1472B DF` with Don't Fragment on), `window 50`, the unit `ms` and the color palette; the list scrolls when it is taller than the terminal, and the footer then also shows `Rows a-b/n` (and `Sort: …` while sorted). On narrow terminals the settings are dropped, least important first, before the keys are cut. Mouse capture is off by default, so you can select and copy text with a plain drag; press `z` to freeze the display while you select, and `m` if you prefer scrolling with the mouse wheel. Keys also work with a Chinese input method on: full-width letters, and Zhuyin symbols on the Daqian layout, are mapped back to the key they sit on (except `q`, `r`, `p` and `d`, so another Zhuyin layout can never quit or reset by accident); while the input method is composing, though, it does not pass keys to the program, so switch to English. A target that is still resolving or waiting for its first reply shows a small spinner at the start of its row. When a target goes down its row flashes red for a second (green when it recovers), and the terminal tab title shows `go-deadman — N down`, so a background tab still tells you something is wrong (`go-deadman - N down` with ASCII glyphs). Targets whose hostname fails to resolve show `unresolved` as the address and `DNS RESOLVE FAILED, retrying` in HISTORY, and are retried with backoff (5 s doubling to 60 s), so they start pinging on their own once DNS works.
 
 ### Native ICMP vs fallback
 
@@ -107,6 +108,10 @@ The top line shows the version, hostname and probe mode on the left, and on the 
 | **macOS** | Nothing extra |
 
 Without it, each target **falls back** to the OS `ping` command automatically. The top line shows `native`, `fallback` or `mixed (n/m native)`. If native ICMP failed only temporarily (for example the network was not up yet at start-up), the target retries native ICMP after 30 s, backing off to every 2 minutes.
+
+### Windows console and CJK code pages
+
+Windows Terminal (the default on Windows 11) is recommended. The legacy console window (conhost) with a Chinese, Japanese or Korean code page (`chcp` 950, 936, 932 or 949) and its default CJK font draws line, block and arrow characters such as `─ ▇ █ ▼ ↑` two cells wide, which pushes every line past the window edge. go-deadman detects that case (Windows, not inside Windows Terminal or VS Code, CJK console code page) and switches to ASCII glyphs: `-` and `|` lines, `+` box corners, `v` / `^` sort markers, and a `_ . : - = + *` HISTORY ramp with `X` for a lost probe. Force either style with `-glyphs unicode` / `-glyphs ascii` or `glyphs:` in the config.
 
 ### Probe size and Don't Fragment
 
@@ -160,7 +165,7 @@ cdn           12  CDN providers (nearest edge as resolved from your network)
 transpacific   9  Trans-Pacific path: East Asia, Pacific and US West (Vultr ping endpoints)
 ```
 
-You can also switch presets while running: press `o`, pick one and press `Enter`. The probes of the old list stop and the new list starts with fresh statistics; the palette, probe size, Don't Fragment, timeout and interval in use (including changes made with `c`, `p`/`P`, `d` and `i`/`I`) carry over, so `-size`, `-df`, `-timeout` and `-palette` keep applying. When started with `-config`, switching replaces the file's targets with the preset.
+You can also switch presets while running: press `o`, pick one and press `Enter`. The probes of the old list stop and the new list starts with fresh statistics; the palette, glyphs, probe size, Don't Fragment, timeout and interval in use (including changes made with `c`, `p`/`P`, `d` and `i`/`I`) carry over, so `-size`, `-df`, `-timeout`, `-palette` and `-glyphs` keep applying. When started with `-config`, switching replaces the file's targets with the preset.
 
 ![preset menu](docs/screenshot-menu.png)
 
@@ -180,6 +185,7 @@ timeout: 2s        # optional: probe timeout, 100ms-60s (default clamp(interval,
 size: 56           # ICMP payload in bytes, 24-65500 (default 56); -size overrides it
 df: false          # Don't Fragment on IPv4 probes (default false); -df overrides it
 palette: relative  # latency colors: relative, classic or colorblind (default relative); -palette overrides it
+glyphs: auto       # screen glyphs: auto, unicode or ascii (default auto: ascii only in a legacy Windows CJK console); -glyphs overrides it
 devices:
   - name: "--- Public DNS"  # group header "── Public DNS ───"
   - name: "Cloudflare"
@@ -205,7 +211,7 @@ The file is validated at startup (interval, jitter range, size range, each entry
 | **RTT** | Most recent successful RTT, colored like HISTORY (see the palettes below); **`FAIL`** (row in red) when the latest probe failed, or **`FRAG`** (same red row) when it failed because Don't Fragment was set and the probe is larger than the path MTU |
 | **AVG** | Mean of the last 50 successful RTTs |
 | **JIT** | Mean absolute difference between RTTs of *adjacent successful* probes (last 50 pairs); a lost probe breaks the pair, and JIT shows `-` until there is a pair. Same rule in native and fallback mode |
-| **HISTORY** | Newest on the left. Bar height is log-scaled RTT (`▁` ≈ 1 ms … `▇` ≥ ~190 ms); color follows the palette below. A full red block `█` is a lost probe |
+| **HISTORY** | Newest on the left. Bar height is log-scaled RTT (`▁` ≈ 1 ms … `▇` ≥ ~190 ms); color follows the palette below. A full red block `█` is a lost probe. With ASCII glyphs the seven heights are `_ . : - = + *` and a lost probe is a red `X` |
 
 RTT and HISTORY colors depend on the palette (`palette:` in the config, `-palette`, or `c` at runtime); loss, `FAIL` and `FRAG` are red in every palette:
 
