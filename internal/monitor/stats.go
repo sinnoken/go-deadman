@@ -31,32 +31,32 @@ type Device struct {
 	isSep    bool   // 分隔列；由 LoadConfig 在 worker 啟動前設定，之後不再變動
 	sepLabel string // 分隔列的群組名稱（可為空）；同 isSep 只在啟動前寫入
 
-	Loss     int
-	Snt      int // 已結算（成功或逾時）的探測數，也是 LossRate 的分母
-	LossRate float64
+	Loss     int     `yaml:"-"`
+	Snt      int     `yaml:"-"` // 已結算（成功或逾時）的探測數，也是 LossRate 的分母
+	LossRate float64 `yaml:"-"`
 
-	LastRTT float64 // 最近一次「成功」的 RTT
-	LastOK  bool    // 最近一次探測是否成功
+	LastRTT float64 `yaml:"-"` // 最近一次「成功」的 RTT
+	LastOK  bool    `yaml:"-"` // 最近一次探測是否成功
 
-	Window    []float64 // 最近 WindowSize 筆成功 RTT
-	WindowSum float64   // 增量維護，AvgRTT 為 O(1)
-	AvgRTT    float64
+	Window    []float64 `yaml:"-"` // 最近 WindowSize 筆成功 RTT
+	WindowSum float64   `yaml:"-"` // 增量維護，AvgRTT 為 O(1)
+	AvgRTT    float64   `yaml:"-"`
 
-	JitWindow []float64 // 最近 WindowSize 筆相鄰成功 RTT 差值
-	JitSum    float64
-	Jitter    float64
+	JitWindow []float64 `yaml:"-"` // 最近 WindowSize 筆相鄰成功 RTT 差值
+	JitSum    float64   `yaml:"-"`
+	Jitter    float64   `yaml:"-"`
 	prevRTT   float64
 	prevOK    bool
 
-	History   [HistSize]Heartbeat
-	HistIdx   int
-	HistCount int
+	History   [HistSize]Heartbeat `yaml:"-"`
+	HistIdx   int                 `yaml:"-"`
+	HistCount int                 `yaml:"-"`
 
-	Loading bool
-	Native  bool
-	DNSFail bool
+	Loading bool `yaml:"-"`
+	Native  bool `yaml:"-"`
+	DNSFail bool `yaml:"-"`
 
-	FragNeeded bool // 最近一次探測因 DF 且封包過大而失敗（需要分段）
+	FragNeeded bool `yaml:"-"` // 最近一次探測因 DF 且封包過大而失敗（需要分段）
 
 	// probeEpoch 在 SetProbe 重設統計時遞增（經 mu 存取）。worker 在建立 session 前讀取，
 	// 結算時經 record 比對：不同代表這筆結果屬於變更前的設定，直接丟棄。

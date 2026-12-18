@@ -1,0 +1,36 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+)
+
+func TestWithNotice(t *testing.T) {
+	const text = "warning: 2 unknown config keys (listed on exit)"
+	m := statusModel(t, 140)
+	if strings.Contains(m.View(), "unknown config") {
+		t.Fatal("notice shown without WithNotice")
+	}
+	WithNotice(text)(&m)
+	if !strings.Contains(ansi.Strip(m.View()), text) {
+		t.Errorf("notice missing from the status line:\n%s", m.View())
+	}
+	// 按鍵之後仍在（釘在整個執行期間）
+	if !strings.Contains(ansi.Strip(press(m, "l").View()), text) {
+		t.Error("notice should stay after a key press")
+	}
+	// 凍結時兩者並存
+	if v := ansi.Strip(press(m, "z").View()); !strings.Contains(v, text) || !strings.Contains(v, "FROZEN") {
+		t.Errorf("notice and FROZEN should both show:\n%s", v)
+	}
+	// New 套用選項；空字串等於沒有
+	if nm := New(m.cfg, "h", "v", WithNotice(text)).(model); nm.notice != text {
+		t.Errorf("New did not apply WithNotice: %q", nm.notice)
+	}
+	WithNotice("")(&m)
+	if strings.Contains(m.View(), "unknown config") {
+		t.Error("empty notice should show nothing")
+	}
+}

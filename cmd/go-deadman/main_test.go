@@ -14,6 +14,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sinnoken/go-deadman/internal/monitor"
 	"github.com/sinnoken/go-deadman/presets"
@@ -254,10 +255,12 @@ func TestRunRejectsLeftoverArgs(t *testing.T) {
 // 使用者設定檔中不認得的鍵：照常載入，但在畫面啟動前於 stderr 警告（issue #25）
 func TestRunWarnsUnknownKeys(t *testing.T) {
 	p := writeConfig(t, "intervall: 5s\ndevices:\n  - name: doc-target\n    ip: \"192.0.2.1\"\n    hostname: x\n")
-	var stderrAtUI string
+	var stderrAtUI, viewAtUI string
 	var errOut strings.Builder
 	ui := func(m tea.Model) (tea.Model, error) {
 		stderrAtUI = errOut.String()
+		sized, _ := m.Update(tea.WindowSizeMsg{Width: 160, Height: 30})
+		viewAtUI = ansi.Strip(sized.View())
 		return m, nil
 	}
 	if code := run([]string{"-config", p}, "go-deadman", io.Discard, &errOut, ui, 10*time.Second); code != 0 {
@@ -266,6 +269,16 @@ func TestRunWarnsUnknownKeys(t *testing.T) {
 	want := "warning: " + p + ": ignoring unknown keys: intervall (line 1), hostname (device 1, line 5)\n"
 	if stderrAtUI != want {
 		t.Errorf("stderr before the UI = %q, want %q", stderrAtUI, want)
+	}
+	// 畫面結束後再印一次；狀態列上有簡短提示
+	if got := errOut.String(); got != want+want {
+		t.Errorf("stderr after exit = %q, want the warning twice", got)
+	}
+	if !strings.Contains(viewAtUI, "2 unknown config keys") {
+		t.Errorf("notice missing from the view: %q", viewAtUI)
+	}
+	if unknownKeysNotice(1) != "warning: 1 unknown config key (listed on exit)" {
+		t.Errorf("singular notice = %q", unknownKeysNotice(1))
 	}
 	// 內嵌 preset 不警告；沒有未知鍵的設定檔也不警告
 	if r := runWith(t, nil, "-preset", "dns"); r.code != 0 || r.stderr != "" {

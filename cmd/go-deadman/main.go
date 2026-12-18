@@ -170,10 +170,18 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 
 	// 每次載入（含執行中切換 preset）都重新套用命令列的 -size／-df／-palette／-glyphs，
 	// 並把 glyphs 的 auto 解析成具體的字元集
+	// 未知鍵的警告：載入時印在 stderr、顯示在畫面狀態列（notice），畫面結束後再印一次，
+	// 因為全螢幕畫面關閉後 stderr 的第一次輸出早已被捲走
+	var warning, notice string
 	load := func(path, preset string) (monitor.Config, error) {
-		cfg, err := loadConfig(path, preset, stderr)
+		cfg, keys, err := loadConfig(path, preset)
 		if err != nil {
 			return cfg, err
+		}
+		if len(keys) > 0 {
+			warning = formatUnknownKeys(path, keys)
+			notice = unknownKeysNotice(len(keys))
+			_, _ = fmt.Fprint(stderr, warning)
 		}
 		if err := applyProbeFlags(cfg, fs, *sizeFlag, *dfFlag, *timeoutFlag); err != nil {
 			return cfg, err
@@ -203,7 +211,11 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 		ctx, cancel := context.WithCancel(context.Background())
 		wait := cfg.Start(ctx)
 
-		final, runErr := ui(tui.New(cfg, hostname, version, tui.WithPresets(presetInfos, preset)))
+		final, runErr := ui(tui.New(cfg, hostname, version, tui.WithPresets(presetInfos, preset), tui.WithNotice(notice)))
+		notice = "" // 只對 -config 檔有意義；切換到 preset 後不再顯示
+		if warning != "" {
+			_, _ = fmt.Fprint(stderr, warning)
+		}
 
 		// 停止所有 worker（含 pinger 與 ping 子行程）；最多等 shutdownTimeout
 		cancel()
@@ -275,47 +287,51 @@ func isConfigFile(arg string) bool {
 	return ext == ".yaml" || ext == ".yml"
 }
 
-// warnUnknownKeys 列出使用者設定檔中 LoadConfig 會忽略的鍵（例如拼錯的 intervall:）
-func warnUnknownKeys(w io.Writer, path string, data []byte) {
-	keys := monitor.UnknownKeys(data)
-	if len(keys) == 0 {
-		return
-	}
+// formatUnknownKeys 組出未知鍵的警告（含結尾換行），例如 "warning: my.yaml: ignoring unknown keys: intervall (line 2)"
+func formatUnknownKeys(path string, keys []monitor.UnknownKey) string {
 	list := make([]string, len(keys))
 	for i, k := range keys {
 		list[i] = k.String()
 	}
-	_, _ = fmt.Fprintf(w, "warning: %s: ignoring unknown keys: %s\n", path, strings.Join(list, ", "))
+	return fmt.Sprintf("warning: %s: ignoring unknown keys: %s\n", path, strings.Join(list, ", "))
+}
+
+// unknownKeysNotice 是畫面狀態列上的簡短提示（純 ASCII，兩種字元集都安全）；完整清單在結束後的 stderr
+func unknownKeysNotice(n int) string {
+	if n == 1 {
+		return "warning: 1 unknown config key (listed on exit)"
+	}
+	return fmt.Sprintf("warning: %d unknown config keys (listed on exit)", n)
 }
 
 // loadConfig 讀取 path 指定的設定檔，path 為空時讀取內嵌的 preset，並驗證內容。
-// 使用者的設定檔驗證通過後，把不認得的鍵以警告寫到 warn（在畫面啟動前，畫面結束後仍留在終端機上）；
-// 內嵌 preset 由 presets/rules_test.go 嚴格檢查，不警告
-func loadConfig(path, preset string, warn io.Writer) (monitor.Config, error) {
+// 使用者的設定檔驗證通過後，一併回傳它不認得的鍵，由呼叫端警告（stderr、畫面狀態列、結束後再印一次）；
+// 內嵌 preset 由 presets/rules_test.go 嚴格檢查，不回報
+func loadConfig(path, preset string) (monitor.Config, []monitor.UnknownKey, error) {
 	var data []byte
 	source := path
 	if path != "" {
 		// #nosec G304 G703 -- 路徑由執行者以 -config 明確指定，讀取使用者指定的檔案正是此參數的用途
 		b, err := os.ReadFile(path)
 		if err != nil {
-			return monitor.Config{}, fmt.Errorf("cannot read config file %s: %w", path, err)
+			return monitor.Config{}, nil, fmt.Errorf("cannot read config file %s: %w", path, err)
 		}
 		data = b
 	} else {
 		b, err := presets.Get(preset)
 		if err != nil {
-			return monitor.Config{}, err
+			return monitor.Config{}, nil, err
 		}
 		data, source = b, "preset "+preset
 	}
 	cfg, err := monitor.LoadConfig(data)
 	if err != nil {
-		return cfg, fmt.Errorf("invalid config (%s): %w", source, err)
+		return cfg, nil, fmt.Errorf("invalid config (%s): %w", source, err)
 	}
 	if path != "" {
-		warnUnknownKeys(warn, path, data)
+		return cfg, monitor.UnknownKeys(data), nil
 	}
-	return cfg, nil
+	return cfg, nil, nil
 }
 
 // runtimeSettings 是執行中可在畫面上改變、切換 preset 時沿用的設定

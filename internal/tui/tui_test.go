@@ -281,6 +281,9 @@ func forEachModeView(t *testing.T, g glyphMode, fn func(m model, what string)) {
 			m.sort = sortLoss
 			fn(m, "sorted palette "+p.name())
 			fn(press(m, "z"), "frozen palette "+p.name())
+			m.notice = "warning: 12 unknown config keys (listed on exit)"
+			fn(m, "notice palette "+p.name())
+			fn(press(m, "z"), "notice frozen palette "+p.name())
 		}
 	}
 	// DF 開啟且封包很大時頁尾最長；最近一次失敗為 FRAG 的列；fallback 的 jitter（±／+/-）也在頁尾
