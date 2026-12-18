@@ -17,7 +17,7 @@ go test -count=1 ./...
 go test ./internal/monitor -run '^TestName$' -count=1
 ```
 
-- 使用者本機可能沒有安裝 Go，平常靠 GitHub Actions 編譯與驗證。若需要在本機驗證，就在 scratchpad 放一份免安裝的 Go 來跑，不要裝到系統上。
+- 本機不安裝、也不下載 Go：改動推到分支，由 GitHub Actions 編譯與驗證。
 - `-race` 需要 cgo；本機沒有 cgo（例如 Windows）就交給 CI 跑。CI 的 race 測試與 `internal/monitor` 覆蓋率門檻是同一次 `go test`。
 - CI 會執行 `go mod tidy -diff` 與 `gofmt -l .`，go.mod 沒 tidy 或沒跑 gofmt 都會失敗。
 - CI 的 action 都鎖 commit SHA、工具都鎖版本；更新時一併更新註解中的版本號。golangci-lint 的 linter 設定在 `.golangci.yml`。
@@ -46,7 +46,7 @@ go test ./internal/monitor -run '^TestName$' -count=1
 - 新增目標前必須從使用者的網路實際 ping 過，3 次全部回應才可加入；會限制 ICMP 速率（時有時無）的目標一律不收。GitHub runner 擋 ICMP，CI 無法檢查可達性，只能靠人工驗證。
 - 基礎設施類目標（DNS、骨幹、IX、根伺服器等）優先寫 `ip`；服務類目標（SaaS、遊戲、串流等）用 `name` + `host`，讓 DNS 解析到最近的節點。
 - 專題 preset 每份 1–16 個目標，總覽 `internet` 與區網範本 `tasks` 除外；由 `internal/monitor/config_test.go` 的 `checkPresetContent` 檢查（也會擋缺 `description` 與重複目標）。
-- 每份 YAML 開頭要有中文說明註解、驗證日期註解（例如 `# 驗證：2026-10-26，自台灣 HiNet ……`），以及 `description:`。
+- 每份 YAML 開頭要有中文說明註解、驗證日期註解（例如 `# 驗證：2026-10-26，自台灣 HiNet ……`），以及 `description:`。總覽 `internet` 與區網範本 `tasks` 免除檔頭註解與驗證日期（見 `presets/rules_test.go` 的 `headerExempt`）。
 - 新增或刪除 preset 時，同步更新 README 的「Presets」表格。
 
 ## 指標定義

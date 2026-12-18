@@ -34,8 +34,9 @@ windows-latest" and "Test on
 macos-latest". The gate job "Test, lint and security scan" aggregates the first
 two; it and "Test on windows-latest" are the required checks in the `main`
 ruleset, so change the ruleset before renaming either. The macOS test is a
-separate job that skips pull requests (macOS runners queue for a long time and
-there is no macOS-specific code); it runs on pushes to main, tags and manual
+separate job that skips pull requests (macOS runners queue for a long time);
+macOS-specific code (`icmp_darwin.go`) is checked on pull requests by the lint
+job with GOOS=darwin. The macOS test runs on pushes to main, tags and manual
 dispatch, and release builds do not wait for it (darwin binaries are
 cross-compiled on ubuntu; waiting once held a release for hours). OS tests are separate named jobs, not
 a matrix: a matrix job skipped by `if` reports an unexpanded name that never
@@ -251,7 +252,11 @@ reports the module version from build info.
 - Metric definitions are fixed (see README "Columns"; update it and the tests
   together): non-zero loss never renders as `0%` nor rounds up to `100%`;
   non-zero loss is yellow < 5%, red ≥ 5%; RTT is colored by latency like HISTORY
-  (< 50 ms green, < 150 ms yellow, else red); a failed latest probe shows
+  (default `relative` palette: compared with the target's own usual RTT, the
+  median of successful RTTs in History; slow = more than 1.5x that and more than
+  max(3x jitter, 10 ms) over it, yellow, else green; `colorblind` uses the same
+  rule in teal/violet; `classic` uses absolute < 50 ms green, < 150 ms yellow,
+  else red); a failed latest probe shows
   `FAIL`; RTT/AVG/JIT use 3/2/1/0 decimals below 1/10/100 ms and above
   (`numW` = 6); jitter pairs only adjacent successful probes; SNT counts
   settled probes and appears only in `LOST/SNT`.

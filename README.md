@@ -17,7 +17,7 @@ Inspired by [upa/deadman](https://github.com/upa/deadman).
 - **Responsive TUI** (Bubble Tea + Lipgloss) — columns adapt to the terminal width, CJK-aware, never overflow
 - **Socket-reuse ping engine** (`pro-bing`, infinite-send mode) — every probe tracked by sequence number
 - **Metrics** — loss % (recent window or total, `l` to switch), last RTT, moving-average RTT, jitter, sparkline history
-- **Sort, reset and help** — sort by loss or RTT (`s`), reset all statistics (`r`), list every key (`?`); mouse-wheel scrolling
+- **Sort, reset and help** — sort by LOSS, RTT, AVG or JIT in either direction (`s`/`S` cycle through the orders), reset all statistics (`r`), list every key (`?`); mouse-wheel scrolling
 - **Latency colors relative to each target** — a bar turns yellow when a target is slower than *its own* usual RTT, so red means loss; `c` switches to absolute (`classic`) or colorblind-friendly colors
 - **Fallback** to the OS `ping` command when raw ICMP is unavailable
 - **DNS resolution** — give a hostname, an IP, or a display name plus `host`; hostnames prefer IPv4
@@ -158,7 +158,7 @@ go-deadman -list-presets        # see what is available
 
 ```text
 $ go-deadman -list-presets
-asia-pacific  12  Major Asia-Pacific carriers (their public DNS / core hosts)
+asia-pacific  11  Major Asia-Pacific carriers (their public DNS / core hosts)
 backbone      11  Tier-1 and major international backbone carriers
 cdn           12  CDN providers (nearest edge as resolved from your network)
 ...
