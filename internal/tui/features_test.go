@@ -162,7 +162,7 @@ func TestSortKeyCycles(t *testing.T) {
 			t.Errorf("sort %d: separator shown = %v", c.sort, hasSep)
 		}
 		if c.header == "" {
-			if strings.Contains(v, sortMark) || strings.Contains(v, "Sort:") {
+			if strings.Contains(v, uni.sortDesc) || strings.Contains(v, "Sort:") {
 				t.Errorf("config order should not mark a column:\n%s", v)
 			}
 		} else if !strings.Contains(v, c.header) || !strings.Contains(v, c.footer) {
@@ -331,9 +331,9 @@ func TestHelpToggle(t *testing.T) {
 
 func TestHelpLinesFit(t *testing.T) {
 	for width := 1; width <= 120; width++ {
-		for rows := 1; rows <= len(helpKeys)+2; rows++ {
-			lines := helpLines(width, rows)
-			if len(lines) > rows || len(lines) > len(helpKeys) {
+		for rows := 1; rows <= len(helpKeys(uni))+2; rows++ {
+			lines := helpLines(width, rows, uni)
+			if len(lines) > rows || len(lines) > len(helpKeys(uni)) {
 				t.Fatalf("width %d rows %d: %d lines", width, rows, len(lines))
 			}
 			for _, l := range lines {
@@ -343,11 +343,11 @@ func TestHelpLinesFit(t *testing.T) {
 			}
 		}
 	}
-	lines := helpLines(120, 3)
-	if want := fmt.Sprintf("... %d more", len(helpKeys)-2); len(lines) != 3 || !strings.Contains(lines[2], want) {
+	lines := helpLines(120, 3, uni)
+	if want := fmt.Sprintf("... %d more", len(helpKeys(uni))-2); len(lines) != 3 || !strings.Contains(lines[2], want) {
 		t.Errorf("truncated help should say how many keys are hidden: %q", lines)
 	}
-	if lines := helpLines(120, len(helpKeys)); strings.Contains(strings.Join(lines, "\n"), "more") {
+	if lines := helpLines(120, len(helpKeys(uni)), uni); strings.Contains(strings.Join(lines, "\n"), "more") {
 		t.Errorf("help that fits should not mention more: %q", lines)
 	}
 }

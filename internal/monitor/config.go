@@ -23,10 +23,16 @@ const (
 
 	// DefaultPalette 是未指定 palette 時的延遲配色
 	DefaultPalette = "relative"
+
+	// DefaultGlyphs 是未指定 glyphs 時的字元集：自動判斷
+	DefaultGlyphs = "auto"
 )
 
 // Palettes 是可用的延遲配色，依畫面上 c 鍵循環的順序排列
 var Palettes = []string{"relative", "classic", "colorblind"}
+
+// GlyphModes 是可用的字元集：auto 在傳統 Windows CJK 主控台改用 ascii，其他情況用 unicode
+var GlyphModes = []string{"auto", "unicode", "ascii"}
 
 // Config 是一份 preset 或 -config 檔的內容；由 LoadConfig 解析並驗證
 type Config struct {
@@ -34,6 +40,7 @@ type Config struct {
 	Interval    string    `yaml:"interval"`
 	Jitter      float64   `yaml:"jitter"`
 	Palette     string    `yaml:"palette"` // 延遲配色：relative（預設）、classic、colorblind
+	Glyphs      string    `yaml:"glyphs"`  // 畫面字元集：auto（預設）、unicode、ascii
 	Timeout     string    `yaml:"timeout"` // 判定丟包的逾時；空白表示 clamp(interval, 1s, 5s)
 	Size        int       `yaml:"size"`    // ICMP payload 位元組數；0 表示 DefaultSize
 	DF          bool      `yaml:"df"`      // 不可分段
@@ -75,6 +82,13 @@ func LoadConfig(data []byte) (Config, error) {
 	}
 	if !slices.Contains(Palettes, cfg.Palette) {
 		return cfg, fmt.Errorf("palette %q 必須是 %s 之一", cfg.Palette, strings.Join(Palettes, "、"))
+	}
+
+	if cfg.Glyphs == "" {
+		cfg.Glyphs = DefaultGlyphs
+	}
+	if !slices.Contains(GlyphModes, cfg.Glyphs) {
+		return cfg, fmt.Errorf("glyphs %q 必須是 %s 之一", cfg.Glyphs, strings.Join(GlyphModes, "、"))
 	}
 
 	if cfg.Size == 0 {

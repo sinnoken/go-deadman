@@ -39,9 +39,9 @@ func (lm lossMode) label() string {
 // 因此切換排序時欄寬不變
 func (lm lossMode) width() int {
 	if lm == lossCount {
-		return max(lossCntW, lipgloss.Width(lm.label()+sortMark))
+		return max(lossCntW, lipgloss.Width(lm.label())+sortMarkW)
 	}
-	return max(lossW, lipgloss.Width(lm.label()+sortMark))
+	return max(lossW, lipgloss.Width(lm.label())+sortMarkW)
 }
 
 // rate 是用來上色的丟包率；次數模式以累計丟包率為準

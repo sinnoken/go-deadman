@@ -77,7 +77,8 @@ reports the module version from build info.
     whose name starts with `---` as separators (`"--- Cloud edge"` carries the
     group name returned by `SeparatorLabel`; `presets/rules_test.go` requires
     labels to be short printable ASCII, unique, and all-or-none per preset).
-    `palette:` is `relative` (default), `classic` or `colorblind`. Optional top-level `description`; a device needs
+    `palette:` is `relative` (default), `classic` or `colorblind`; `glyphs:` is
+    `auto` (default), `unicode` or `ascii`. Optional top-level `description`; a device needs
     `name`, `ip` or `host` (`host` = hostname to resolve, `name` then is only
     the label; `ip` and `host` are mutually exclusive). `Config.Start(ctx)` launches one worker per target
     and returns a `wait` func. `main` cancels the context on quit, which stops
@@ -165,6 +166,18 @@ reports the module version from build info.
     teal (73)/violet (177). `classic` keeps absolute <50/<150 ms
     green/yellow/red. Loss, FAIL and FRAG are red in every palette. The
     baseline is computed once per row per frame (`paintFor`).
+  - `glyphs.go` — every non-ASCII glyph on screen (`▁…█`, `─│╭╮╰╯`, `▼▲`,
+    `↑↓`, `±`, `—`) is East Asian Ambiguous width, which legacy conhost with
+    a CJK code page draws 2 cells wide (issue #12), so it comes from a
+    `glyphSet` (`unicode` or `ascii`; never write these runes directly).
+    `ascii`: `-` `|` `+` rules and corners, `v`/`^` sort marks and arrows,
+    `+/-`, `-`, HISTORY `_ . : - = + *` with a red `X` for loss. `-glyphs` /
+    `glyphs:` (flag wins); `main` resolves `auto` with `tui.ResolveGlyphs`
+    (ascii on Windows without `WT_SESSION`/`TERM_PROGRAM` when
+    `GetConsoleOutputCP` is 932/936/949/950; seams `hostOS`, `getenv`,
+    `consoleOutputCP`), `tui.New` never detects, and the result carries over
+    preset switches. `forEachModeView` enumerates every mode for the width
+    tests, including one with `uniseg.EastAsianAmbiguousWidth = 2`.
   - `alert.go` — on each `dataMsg`, `trackStates` compares every target's
     up/down state with the last one: a change (or a first result that is a
     failure) reverses the row for `flashDur` (red going down, green on
@@ -211,8 +224,8 @@ reports the module version from build info.
     and CJK widths survive); below 50 columns or 12 rows it falls back to a
     full-screen list. Enter on another preset quits the program with
     `tui.NextPreset`; `cmd/go-deadman` `run` then loops: cancel + 2 s wait,
-    load the next preset, re-apply `-size/-df/-timeout/-palette`, carry over
-    the runtime palette, size/DF and interval, start again. `tui.New` takes
+    load the next preset, re-apply `-size/-df/-timeout/-palette/-glyphs`, carry over
+    the runtime palette, glyphs, size/DF and interval, start again. `tui.New` takes
     `WithPresets(list, current)`.
 
 ## Conventions
@@ -228,7 +241,7 @@ reports the module version from build info.
   settled probes and appears only in `LOST/SNT`.
 - Measure text with `lipgloss.Width` / `truncWidth` / `fitWidth`, not `len`, so
   CJK names lay out correctly (`TestViewFitsWidth` checks widths 20–200,
-  `TestViewFitsWidthAllModes` every `colMode` × `lossMode`).
+  `TestViewFitsWidthAllModes` every `colMode` × `lossMode` in both glyph sets).
 - Keep presets on the same schema; `TestLoadConfigPresets` validates every one
   and `checkPresetContent` requires a `description`, no duplicate targets and
   1–16 targets per themed preset (`internet` and `tasks` exempt).

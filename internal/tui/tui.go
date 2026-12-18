@@ -34,9 +34,10 @@ type model struct {
 	cols    colMode
 	loss    lossMode
 	sort    sortMode   // s 切換的排序欄；非設定順序時隱藏分隔列
-	sortAsc bool       // 排序方向：false 由差到好（▼），true 由好到差（▲）
+	sortAsc bool       // 排序方向：false 由差到好（▼／v），true 由好到差（▲／^）
 	help    bool       // ? 切換的說明畫面，取代資料列
 	pal     palette    // c 切換的延遲配色；不影響統計
+	glyphs  glyphMode  // 畫面字元集（unicode／ascii，見 glyphs.go）；啟動時決定
 	menu    presetMenu // o 開啟的 preset 選單（見 menu.go）
 	mouseOn bool       // m 開啟滑鼠捕捉以支援滾輪捲動；預設關閉，讓終端機可直接拖曳選取文字
 	// z 凍結畫面：保存按下當下每個目標的 Snapshot，畫面只用它們渲染；探測與統計照常進行。
@@ -63,7 +64,7 @@ type Option func(*model)
 func New(cfg monitor.Config, hostname, version string, opts ...Option) tea.Model {
 	// Init 已設定分頁標題，這裡同步記下，避免第一個 dataMsg 重送相同標題
 	// spinning 與 Init 是否排程 spinMsg 一致，之後由 Update 維護
-	m := model{cfg: cfg, hostname: hostname, version: version, pal: paletteNamed(cfg.Palette), title: appTitle, spinning: anyPending(cfg.Devices)}
+	m := model{cfg: cfg, hostname: hostname, version: version, pal: paletteNamed(cfg.Palette), glyphs: glyphModeNamed(cfg.Glyphs), title: appTitle, spinning: anyPending(cfg.Devices)}
 	for _, o := range opts {
 		o(&m)
 	}
@@ -285,6 +286,7 @@ func (m model) View() string {
 // dashboard 畫出狀態列、表頭、資料列與頁尾；menuList 為 true 時以 preset 清單取代資料列
 func (m model) dashboard(menuList bool) string {
 	l := computeLayout(m.width, m.cols, m.loss.width())
+	g := m.glyphs.set()
 	var s strings.Builder
 
 	rows := m.rows()
@@ -316,7 +318,7 @@ func (m model) dashboard(menuList bool) string {
 		header = strings.Repeat(" ", indW) + "KEYS"
 	}
 	s.WriteString(headerStyle.Render(truncWidth(header, m.width)) + "\n")
-	s.WriteString(dimStyle.Render(strings.Repeat("─", m.width)) + "\n")
+	s.WriteString(dimStyle.Render(strings.Repeat(g.hRule, m.width)) + "\n")
 
 	now := m.clock()
 	off := m.clampOffset(m.offset)
@@ -330,20 +332,20 @@ func (m model) dashboard(menuList bool) string {
 		}
 		rowsInfo = info
 	case m.help:
-		for _, line := range helpLines(m.width, m.visibleRows()) {
+		for _, line := range helpLines(m.width, m.visibleRows(), g) {
 			s.WriteString(line + "\n")
 		}
 	default:
 		for _, r := range rows[off:end] {
 			if r.d.IsSeparator() {
-				s.WriteString(separatorLine(r.d.SeparatorLabel(), m.width) + "\n")
+				s.WriteString(separatorLine(r.d.SeparatorLabel(), m.width, g) + "\n")
 				continue
 			}
 			fl := m.flashFor(r.d, now)
 			if m.frozen != nil {
 				fl = flashNone // 凍結的畫面不閃爍：閃爍代表的是即時的狀態變化
 			}
-			s.WriteString(renderRow(l, r.ds, m.cols, m.loss, m.pal, fl, m.spinFrame) + "\n")
+			s.WriteString(renderRow(l, r.ds, m.cols, m.loss, m.pal, fl, m.spinFrame, g) + "\n")
 		}
 	}
 
@@ -388,7 +390,7 @@ var (
 	flashUpStyle   = upStyle.Bold(true).Reverse(true)
 )
 
-func renderRow(l layout, ds monitor.Snapshot, cols colMode, lm lossMode, pal palette, fl flashKind, frame int) string {
+func renderRow(l layout, ds monitor.Snapshot, cols colMode, lm lossMode, pal palette, fl flashKind, frame int, g *glyphSet) string {
 	indicator := rowIndicator(ds, frame)
 
 	name, ip := ds.Name, ds.IP
@@ -440,7 +442,7 @@ func renderRow(l layout, ds monitor.Snapshot, cols colMode, lm lossMode, pal pal
 		if ds.DNSFail {
 			hist.WriteString(downStyle.Render(truncWidth("DNS RESOLVE FAILED, retrying", l.hist)))
 		} else {
-			hist.WriteString(renderHistory(ds, l.hist, paint))
+			hist.WriteString(renderHistory(ds, l.hist, paint, g))
 		}
 	}
 

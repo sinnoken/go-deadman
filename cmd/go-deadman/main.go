@@ -146,6 +146,7 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 	dfFlag := fs.Bool("df", false, "set Don't Fragment on IPv4 probes (oversized probes show FRAG); -df=false overrides df: true in the config")
 	timeoutFlag := fs.Duration("timeout", 0, "probe timeout before a probe counts as lost, 100ms-60s; 0 keeps the config's timeout (default clamp(interval, 1s, 5s))")
 	paletteFlag := fs.String("palette", "", "latency colors ("+strings.Join(monitor.Palettes, ", ")+"); overrides palette: in the config (default "+monitor.DefaultPalette+")")
+	glyphsFlag := fs.String("glyphs", "", "screen glyphs ("+strings.Join(monitor.GlyphModes, ", ")+"); auto uses ascii in a legacy Windows console with a CJK code page; overrides glyphs: in the config (default "+monitor.DefaultGlyphs+")")
 	if err := fs.Parse(args); err != nil {
 		// 與 flag.ExitOnError 相同：-h 結束代碼 0，其餘參數錯誤為 2（說明已由 fs 印出）
 		if errors.Is(err, flag.ErrHelp) {
@@ -167,7 +168,8 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 		return 0
 	}
 
-	// 每次載入（含執行中切換 preset）都重新套用命令列的 -size／-df／-palette
+	// 每次載入（含執行中切換 preset）都重新套用命令列的 -size／-df／-palette／-glyphs，
+	// 並把 glyphs 的 auto 解析成具體的字元集
 	load := func(path, preset string) (monitor.Config, error) {
 		cfg, err := loadConfig(path, preset)
 		if err != nil {
@@ -176,7 +178,14 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 		if err := applyProbeFlags(cfg, fs, *sizeFlag, *dfFlag, *timeoutFlag); err != nil {
 			return cfg, err
 		}
-		return cfg, applyPaletteFlag(&cfg, fs, *paletteFlag)
+		if err := applyPaletteFlag(&cfg, fs, *paletteFlag); err != nil {
+			return cfg, err
+		}
+		if err := applyGlyphsFlag(&cfg, fs, *glyphsFlag); err != nil {
+			return cfg, err
+		}
+		cfg.Glyphs = resolveGlyphs(cfg.Glyphs)
+		return cfg, nil
 	}
 
 	preset := ""
@@ -209,7 +218,7 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 			return 0
 		}
 		// 執行中以 c、p／P／d、i／I 改變的設定沿用到新的 preset；統計從頭開始
-		keep := runtimeSettings{palette: tui.Palette(final), probe: cfg.Probe(), interval: cfg.CurrentInterval()}
+		keep := runtimeSettings{palette: tui.Palette(final), glyphs: tui.Glyphs(final), probe: cfg.Probe(), interval: cfg.CurrentInterval()}
 		preset = next
 		if cfg, err = load("", preset); err == nil {
 			err = keep.apply(&cfg)
@@ -249,14 +258,18 @@ func loadConfig(path, preset string) (monitor.Config, error) {
 // runtimeSettings 是執行中可在畫面上改變、切換 preset 時沿用的設定
 type runtimeSettings struct {
 	palette  string
+	glyphs   string // 啟動時解析出的字元集；新的 preset 沿用，不重新偵測
 	probe    monitor.ProbeOptions
 	interval time.Duration
 }
 
-// apply 把沿用的設定套到新載入、尚未啟動的 cfg；覆寫新 preset 自己的 palette:、size:、df:、interval:
+// apply 把沿用的設定套到新載入、尚未啟動的 cfg；覆寫新 preset 自己的 palette:、glyphs:、size:、df:、interval:
 func (s runtimeSettings) apply(cfg *monitor.Config) error {
 	if s.palette != "" {
 		cfg.Palette = s.palette
+	}
+	if s.glyphs != "" {
+		cfg.Glyphs = s.glyphs
 	}
 	if err := cfg.SetProbe(s.probe); err != nil {
 		return fmt.Errorf("無法沿用探測設定：%w", err)
@@ -310,6 +323,25 @@ func applyPaletteFlag(cfg *monitor.Config, fs *flag.FlagSet, palette string) err
 	cfg.Palette = palette
 	return nil
 }
+
+// applyGlyphsFlag 以 -glyphs 覆寫設定檔的 glyphs:；與 -palette 相同，只有在命令列明確給出時才覆寫
+func applyGlyphsFlag(cfg *monitor.Config, fs *flag.FlagSet, glyphs string) error {
+	set := false
+	fs.Visit(func(f *flag.Flag) {
+		set = set || f.Name == "glyphs"
+	})
+	if !set {
+		return nil
+	}
+	if !slices.Contains(monitor.GlyphModes, glyphs) {
+		return fmt.Errorf("-glyphs %q 無效：必須是 %s 之一", glyphs, strings.Join(monitor.GlyphModes, "、"))
+	}
+	cfg.Glyphs = glyphs
+	return nil
+}
+
+// resolveGlyphs 把 auto 解析成 unicode 或 ascii（偵測終端機）；測試替換它以免結果隨執行環境改變
+var resolveGlyphs = tui.ResolveGlyphs
 
 // waitTimeout 等待 wait 返回，最多等 timeout；回傳是否在時限內完成。
 // 逾時時 wait 仍在背景執行，程式隨即結束，不再等待

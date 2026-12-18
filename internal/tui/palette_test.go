@@ -124,7 +124,7 @@ func TestPaletteColoursRTTCell(t *testing.T) {
 	for _, c := range cases {
 		ds := snapshotOf(c.results...)
 		for p := range palettes {
-			row := renderRow(wideLayout, ds, colsBoth, lossWindow, p, flashNone, 0)
+			row := renderRow(wideLayout, ds, colsBoth, lossWindow, p, flashNone, 0, uni)
 			if got := styleAt(t, row, c.cell); !c.want[p](got) {
 				t.Errorf("%s / %s: RTT style %v", c.name, p.name(), got)
 			}
@@ -144,12 +144,12 @@ func TestPaletteJitterRaisesThreshold(t *testing.T) {
 	if base, _ := baseline(ds); base != 40 || ds.Jitter < 55 {
 		t.Fatalf("precondition: base %v jitter %v", base, ds.Jitter)
 	}
-	row := renderRow(wideLayout, ds, colsBoth, lossWindow, palRelative, flashNone, 0)
+	row := renderRow(wideLayout, ds, colsBoth, lossWindow, palRelative, flashNone, 0, uni)
 	if p := styleAt(t, row, "100"); !hasParams(p, sgrBrightGrn) {
 		t.Errorf("jittery target at 100ms: style %v, want normal", p)
 	}
 	// 同樣的 100ms 在穩定的目標上就是慢
-	row = renderRow(wideLayout, snapshotOf(steady(40, 40, 100)...), colsBoth, lossWindow, palRelative, flashNone, 0)
+	row = renderRow(wideLayout, snapshotOf(steady(40, 40, 100)...), colsBoth, lossWindow, palRelative, flashNone, 0, uni)
 	if p := styleAt(t, row, "100"); !hasParams(p, sgrBrightYel) {
 		t.Errorf("steady target at 100ms: style %v, want slow", p)
 	}
@@ -159,14 +159,14 @@ func TestPaletteHistoryBars(t *testing.T) {
 	withANSI(t)
 	// 最新在左：200（尖峰）、丟包、10…
 	ds := snapshotOf(append(steady(10, 20, -1), 200)...)
-	spike, normal := barChars[barLevel(200)], barChars[barLevel(10)]
+	spike, normal := uni.bars[barLevel(200)], uni.bars[barLevel(10)]
 	want := map[palette][2]colourCheck{ // 尖峰、平常
 		palRelative:   {basic(sgrBrightYel), basic(sgrBrightGrn)},
 		palClassic:    {basic(sgrBrightRed), basic(sgrBrightGrn)},
 		palColorblind: {c256(sgrViolet), c256(sgrTeal)},
 	}
 	for p, w := range want {
-		h := renderHistory(ds, 30, p.paintFor(ds))
+		h := renderHistory(ds, 30, p.paintFor(ds), uni)
 		if got := styleAt(t, h, spike); !w[0](got) {
 			t.Errorf("%s: spike bar style %v", p.name(), got)
 		}
@@ -174,7 +174,7 @@ func TestPaletteHistoryBars(t *testing.T) {
 			t.Errorf("%s: normal bar style %v", p.name(), got)
 		}
 		// 丟包在任何配色下都是紅色 █
-		if got := styleAt(t, h, lossChar); !hasParams(got, sgrBrightRed) {
+		if got := styleAt(t, h, uni.loss); !hasParams(got, sgrBrightRed) {
 			t.Errorf("%s: loss bar style %v", p.name(), got)
 		}
 	}
@@ -183,7 +183,7 @@ func TestPaletteHistoryBars(t *testing.T) {
 func TestPaletteKeepsFailRed(t *testing.T) {
 	withANSI(t)
 	for p := range palettes {
-		row := renderRow(wideLayout, snapshotOf(10, 10, -1), colsBoth, lossWindow, p, flashNone, 0)
+		row := renderRow(wideLayout, snapshotOf(10, 10, -1), colsBoth, lossWindow, p, flashNone, 0, uni)
 		assertWholeRow(t, row, sgrBrightRed, "1")
 		if !strings.Contains(row, "FAIL") {
 			t.Errorf("%s: FAIL missing: %q", p.name(), row)
@@ -270,12 +270,12 @@ func TestHistorySingleRunForSameColour(t *testing.T) {
 	withANSI(t)
 	ds := snapshotOf(steady(10, 39, 10)...)
 	for p := range palettes {
-		h := renderHistory(ds, 30, p.paintFor(ds))
+		h := renderHistory(ds, 30, p.paintFor(ds), uni)
 		if got := openings(h); got != 1 {
 			t.Errorf("%s: %d SGR runs for 30 same-colour bars, want 1: %q", p.name(), got, h)
 		}
 		text, colour := colouredRunes(h)
-		if want := strings.Repeat(barChars[barLevel(10)], 30); string(text) != want {
+		if want := strings.Repeat(uni.bars[barLevel(10)], 30); string(text) != want {
 			t.Errorf("%s: text %q, want %q", p.name(), string(text), want)
 		}
 		if colour[0] == "" || slices.ContainsFunc(colour, func(c string) bool { return c != colour[0] }) {
@@ -299,16 +299,16 @@ func TestHistoryRunsMatchPerBar(t *testing.T) {
 		runs, prev := 0, ""
 		for j := 1; j <= min(ds.HistCount, 40); j++ {
 			h := ds.Recent(j)
-			st, ch := downStyle, lossChar
+			st, ch := downStyle, uni.loss
 			if h.Success {
-				st, ch = lp.style(h.RTT), barChars[barLevel(h.RTT)]
+				st, ch = lp.style(h.RTT), uni.bars[barLevel(h.RTT)]
 			}
 			if key := st.Render(" "); key != prev {
 				runs, prev = runs+1, key
 			}
 			ref.WriteString(st.Render(ch))
 		}
-		got := renderHistory(ds, 40, lp)
+		got := renderHistory(ds, 40, lp, uni)
 		gotText, gotColour := colouredRunes(got)
 		refText, refColour := colouredRunes(ref.String())
 		if string(gotText) != string(refText) || !slices.Equal(gotColour, refColour) {
@@ -322,7 +322,7 @@ func TestHistoryRunsMatchPerBar(t *testing.T) {
 			t.Errorf("%s: width %d, want %d", p.name(), lw, len(refText))
 		}
 		for i, r := range gotText {
-			if string(r) == lossChar && !strings.Contains(";"+gotColour[i]+";", ";"+sgrBrightRed+";") {
+			if string(r) == uni.loss && !strings.Contains(";"+gotColour[i]+";", ";"+sgrBrightRed+";") {
 				t.Errorf("%s: loss bar %d colour %q, want red", p.name(), i, gotColour[i])
 			}
 		}

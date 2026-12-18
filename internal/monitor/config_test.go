@@ -188,3 +188,20 @@ func TestDashNamedTargetIsNotSeparator(t *testing.T) {
 		}
 	}
 }
+
+func TestGlyphsSetting(t *testing.T) {
+	const devs = "devices:\n  - name: a\n    ip: 192.0.2.1\n"
+	cfg, err := LoadConfig([]byte(devs))
+	if err != nil || cfg.Glyphs != DefaultGlyphs {
+		t.Fatalf("default glyphs: %q, %v", cfg.Glyphs, err)
+	}
+	for _, g := range GlyphModes {
+		cfg, err := LoadConfig([]byte("glyphs: " + g + "\n" + devs))
+		if err != nil || cfg.Glyphs != g {
+			t.Errorf("glyphs %s: got %q, %v", g, cfg.Glyphs, err)
+		}
+	}
+	if _, err := LoadConfig([]byte("glyphs: emoji\n" + devs)); err == nil || !strings.Contains(err.Error(), "glyphs") {
+		t.Errorf("unknown glyphs must fail, got %v", err)
+	}
+}

@@ -14,14 +14,12 @@ import (
 // HISTORY sparkline 與延遲配色
 // ---------------------------------------------------------
 
-// 柱高沿用對數刻度（底數 2.4：1ms 為 ▁、約 190ms 以上為 ▇）。
-// 延遲柱最高只到 ▇，█ 保留給丟包，即使同為紅色也能以形狀區分。
-var barChars = []string{"▁", "▂", "▃", "▄", "▅", "▆", "▇"}
+// 柱高沿用對數刻度（底數 2.4：1ms 為最低階 ▁／_、約 190ms 以上為最高階 ▇／*），
+// 字元由 glyphSet.bars 與 glyphSet.loss 決定（見 glyphs.go）
 
 const (
-	lossChar = "█"
-	warnRTT  = 50.0  // 毫秒；classic 配色以上為黃色
-	badRTT   = 150.0 // 毫秒；classic 配色以上為紅色
+	warnRTT = 50.0  // 毫秒；classic 配色以上為黃色
+	badRTT  = 150.0 // 毫秒；classic 配色以上為紅色
 
 	slowRatio  = 1.5  // relative／colorblind：超過基準的倍數才可能算慢
 	slowJitter = 3.0  // 且超出基準的量要大於 jitter 的倍數……
@@ -30,7 +28,7 @@ const (
 
 func barLevel(rtt float64) int {
 	lvl := int(math.Log(math.Max(1, rtt)) / math.Log(2.4))
-	return max(min(lvl, len(barChars)-1), 0)
+	return max(min(lvl, histLevels-1), 0)
 }
 
 // palette 是 RTT 欄與 HISTORY 柱的延遲配色，以 c 循環切換。
@@ -180,14 +178,14 @@ func latencyTone(rtt float64) tone {
 // renderHistory 畫出最近 width 筆探測（最新在左）；顏色依配色代表延遲，丟包一律為整格紅色。
 // 相鄰同色的柱合併成一段、整段只 Render 一次：畫面上的字元與顏色與逐柱上色相同，
 // 但每列的跳脫序列從每柱一組降為每段一組，這是每個畫面中最大宗的輸出與 CPU 成本
-func renderHistory(ds monitor.Snapshot, width int, lp latencyPaint) string {
+func renderHistory(ds monitor.Snapshot, width int, lp latencyPaint, g *glyphSet) string {
 	n := min(ds.HistCount, width)
 	if n <= 0 {
 		return ""
 	}
 	var b strings.Builder
 	b.Grow(n * 8)
-	run := make([]byte, 0, n*len(lossChar)) // 目前這段的字元；柱狀字元都是 3 位元組
+	run := make([]byte, 0, n*len(g.loss)) // 目前這段的字元；同一字元集的柱狀字元位元組數相同
 	var cur tone
 	flush := func() {
 		if len(run) > 0 {
@@ -197,9 +195,9 @@ func renderHistory(ds monitor.Snapshot, width int, lp latencyPaint) string {
 	}
 	for j := 1; j <= n; j++ {
 		h := ds.Recent(j)
-		t, ch := toneDown, lossChar
+		t, ch := toneDown, g.loss
 		if h.Success {
-			t, ch = lp.tone(h.RTT), barChars[barLevel(h.RTT)]
+			t, ch = lp.tone(h.RTT), g.bars[barLevel(h.RTT)]
 		}
 		if t != cur {
 			flush()

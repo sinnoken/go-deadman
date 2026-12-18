@@ -18,10 +18,9 @@ const (
 	appName = "go-deadman"
 	// 狀態列與頁尾各項之間的分隔。用 ASCII 的 |：· 屬於東亞寬度不明確的字元，
 	// 在部分 Windows／CJK 終端機會畫成 2 格，與其他平台顯示不同、也會讓欄位錯位
-	sepDot   = " | "
-	minGapW  = 2 // 左右兩區之間至少保留的空白
-	edgeW    = 1 // 右區結尾保留的空白，與左區開頭的空白對稱
-	groupBar = "── "
+	sepDot  = " | "
+	minGapW = 2 // 左右兩區之間至少保留的空白
+	edgeW   = 1 // 右區結尾保留的空白，與左區開頭的空白對稱
 )
 
 // statusLine 是頂端的一行狀態：左側為程式名稱、版本、主機名稱與探測路徑，右側為目標數、
@@ -122,15 +121,16 @@ func joinStyled(items []styledText) string {
 	return strings.Join(parts, dimStyle.Render(sepDot))
 }
 
-// separatorLine 畫出分隔列："--- Name" 是群組標題「── Name ───…」，未命名的 "---" 維持灰色虛線
-func separatorLine(label string, width int) string {
-	head := strings.Repeat(" ", indW) + groupBar
+// separatorLine 畫出分隔列："--- Name" 是群組標題「── Name ───…」（ascii 字元集為 "-- Name ---…"），
+// 未命名的 "---" 維持灰色虛線
+func separatorLine(label string, width int, g *glyphSet) string {
+	head := strings.Repeat(" ", indW) + strings.Repeat(g.hRule, 2) + " "
 	headW := lipgloss.Width(head)
 	// 名稱後至少留一個空白與一段橫線
 	if label = truncWidth(label, width-headW-2); label == "" {
 		return dimStyle.Render(truncWidth(strings.Repeat(" ", indW)+strings.Repeat("-", max(width-indW, 0)), width))
 	}
-	tail := " " + strings.Repeat("─", width-headW-lipgloss.Width(label)-1)
+	tail := " " + strings.Repeat(g.hRule, width-headW-lipgloss.Width(label)-1)
 	return dimStyle.Render(head) + labelStyle.Render(label) + dimStyle.Render(tail)
 }
 
@@ -148,11 +148,12 @@ const menuHint = "  o: presets"
 // footer 分成左右兩區：左側是按鍵提示，右側（靠右對齊）是目前的設定與捲動、排序狀態。
 // 寬度不夠時先捨棄右側較不重要的項目，按鍵提示保留到最後才截斷；完整按鍵清單在說明畫面。
 func (m model) footer(probe, rowsInfo string) string {
+	g := m.glyphs.set()
 	left := " ?: help  q: quit  s: sort  p: size  d: DF  c: colors"
 	hint := menuHint
 	switch {
 	case m.menu.open:
-		left, hint = " ↑↓: select  Enter: switch  Esc: close", ""
+		left, hint = " "+g.up+g.down+": select  Enter: switch  Esc: close", ""
 	case m.help:
 		left, hint = " ?/Esc: close help", ""
 	case m.menu.list == nil:
@@ -162,7 +163,7 @@ func (m model) footer(probe, rowsInfo string) string {
 	// 設定的 jitter 只套用在 fallback 的送出間隔，native 時不顯示，避免與 JIT 欄混淆
 	interval := intervalLabel(m.cfg)
 	if interval != "" && probe != "native" && probe != "-" {
-		interval += fmt.Sprintf(" ±%.f%%", m.cfg.Jitter*100)
+		interval += fmt.Sprintf(" %s%.f%%", g.plusMinus, m.cfg.Jitter*100)
 	}
 	// 捲動位置與封包設定最重要：後者改變會重設統計，窄畫面也要看得到目前用的是哪個大小
 	items := []footerItem{
