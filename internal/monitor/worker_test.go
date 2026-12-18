@@ -148,6 +148,41 @@ func TestNativeSettlesEachSequenceOnce(t *testing.T) {
 	})
 }
 
+// issue #17：網路在執行中斷線時，pro-bing 每一輪都以同一個序號重送（送出失敗不遞增序號）。
+// 每一輪都要記一次丟包，而不是停在最後一次的 RTT；網路恢復後同一序號送出成功、照常記成功。
+func TestNativeSendErrorsKeepRecordingLoss(t *testing.T) {
+	useFakeSession(t, func(h echoHandlers) {
+		h.onSend(4)
+		h.onRecv(4, 10*time.Millisecond)
+		for range 5 { // t=1s…5s：斷線，pro-bing 的 OnSendError 每一輪都回報 seq 5
+			time.Sleep(time.Second)
+			h.onSend(5)
+		}
+		time.Sleep(time.Second) // t=6s：網路恢復，seq 5 送出成功並收到回覆
+		h.onSend(5)
+		h.onRecv(5, 20*time.Millisecond)
+	}, nil)
+
+	synctest.Test(t, func(t *testing.T) {
+		d := &Device{}
+		stop := startNative(d, time.Second)
+
+		// t=5.5s：t=1s…4s 的送出都已記為丟包，t=5s 的還在逾時內
+		advance(5500 * time.Millisecond)
+		if s := d.Snapshot(); s.Snt != 5 || s.Loss != 4 || s.LastOK || !s.Native {
+			t.Errorf("during outage: Snt=%d Loss=%d LastOK=%v Native=%v, want 5/4/false/true", s.Snt, s.Loss, s.LastOK, s.Native)
+		}
+		// t=6.5s：t=5s 的也記為丟包，t=6s 的成功
+		advance(time.Second)
+		if s := d.Snapshot(); s.Snt != 7 || s.Loss != 5 || !s.LastOK || s.LastRTT != 20 {
+			t.Errorf("after recovery: Snt=%d Loss=%d LastOK=%v LastRTT=%v, want 7/5/true/20", s.Snt, s.Loss, s.LastOK, s.LastRTT)
+		}
+		if !stop() {
+			t.Error("runNative should report clean shutdown after cancel")
+		}
+	})
+}
+
 // 自動逾時為 clamp(interval, 1s, 5s)：interval 100ms 時 500ms 的回覆仍算成功，
 // 超過 1s 才到的回覆記為丟包且之後被忽略；interval 3s 時 2.5s 的回覆也算成功。
 func TestNativeTimeoutIsMaxIntervalOneSecond(t *testing.T) {
@@ -286,7 +321,7 @@ func TestFallbackInvalidIPCountsAsLoss(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{}
-		goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "not-an-ip", testInterval, 0.1, nil) })
+		goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "not-an-ip", testInterval, 0.1, nil, 0) })
 
 		advance(time.Second)
 		if s := d.Snapshot(); s.Snt < 1 || s.Loss != s.Snt {
@@ -317,7 +352,7 @@ func TestFallbackPingTimeout(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				d := &Device{}
-				goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "192.0.2.1", c.interval, 0.1, nil) })
+				goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "192.0.2.1", c.interval, 0.1, nil, 0) })
 				advance(2 * c.interval)
 			})
 
@@ -348,7 +383,7 @@ func TestFallbackStopsOnCancel(t *testing.T) {
 		d := &Device{}
 		done := make(chan struct{})
 		go func() {
-			fallbackWorker(ctx, d, "192.0.2.1", testInterval, 0.1, nil)
+			fallbackWorker(ctx, d, "192.0.2.1", testInterval, 0.1, nil, 0)
 			close(done)
 		}()
 		synctest.Wait()

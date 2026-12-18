@@ -285,7 +285,7 @@ func TestFallbackPicksUpNewInterval(t *testing.T) {
 		cfg := loadProbeConfig(t, "interval: 10s\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
 		d := cfg.Devices[0]
 		t0 := time.Now()
-		goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "192.0.2.1", time.Hour, 0, cfg.probe) })
+		goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "192.0.2.1", time.Hour, 0, cfg.probe, 0) })
 		advance(time.Second)
 		if got := calls(); len(got) != 1 || got[0].timeout != 5*time.Second { // clamp(10s, 1s, 5s)
 			t.Fatalf("before change: %+v, want one ping with a 5s timeout", got)
@@ -346,8 +346,8 @@ func TestFallbackInFlightPingSurvivesIntervalChange(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := loadProbeConfig(t, "interval: 1s\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
 		d := cfg.Devices[0]
-		changed := make(chan bool, 1)
-		goWorker(t, func(ctx context.Context) { changed <- fallbackWorker(ctx, d, "192.0.2.1", time.Hour, 0, cfg.probe) })
+		changed := make(chan fallbackExit, 1)
+		goWorker(t, func(ctx context.Context) { changed <- fallbackWorker(ctx, d, "192.0.2.1", time.Hour, 0, cfg.probe, 0) })
 
 		advance(100 * time.Millisecond)
 		if err := cfg.SetInterval(2 * time.Second); err != nil {
@@ -365,8 +365,8 @@ func TestFallbackInFlightPingSurvivesIntervalChange(t *testing.T) {
 		synctest.Wait()
 		select {
 		case c := <-changed:
-			if !c {
-				t.Error("fallbackWorker should report the probe change")
+			if c != fallbackChanged {
+				t.Errorf("fallbackWorker = %v, want fallbackChanged", c)
 			}
 		default:
 			t.Fatal("fallbackWorker kept running after SetProbe")
@@ -395,7 +395,7 @@ func TestFallbackLateReplyBeyondTimeoutIsLoss(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := loadProbeConfig(t, "interval: 1s\ntimeout: 300ms\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
 		d := cfg.Devices[0]
-		goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "192.0.2.1", time.Second, 0, cfg.probe) })
+		goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "192.0.2.1", time.Second, 0, cfg.probe, 0) })
 		advance(1500 * time.Millisecond)
 		if s := d.Snapshot(); s.Snt == 0 || s.Loss != s.Snt || s.HasRTT {
 			t.Fatalf("a 600 ms reply with a 300 ms timeout must count as loss: %+v", s)
