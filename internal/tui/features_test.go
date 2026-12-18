@@ -405,7 +405,7 @@ func TestHelpScrolls(t *testing.T) {
 		t.Errorf("footer should show the help position and the scroll hint: %q", f)
 	}
 	seen := map[string]bool{}
-	for range len(all) {
+	for range all {
 		for _, l := range body(m) {
 			seen[l] = true
 		}
