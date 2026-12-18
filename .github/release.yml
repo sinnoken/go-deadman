@@ -1,0 +1,33 @@
+# 發版說明（gh release create --generate-notes）依 PR 的 label 分類；沒有 label 的 PR 歸到 Other
+changelog:
+  exclude:
+    labels:
+      - duplicate
+      - invalid
+      - wontfix
+  categories:
+    - title: New features
+      labels:
+        - enhancement
+    - title: Bug fixes
+      labels:
+        - bug
+    - title: User experience
+      labels:
+        - ux
+    - title: Security
+      labels:
+        - security
+    - title: CI and maintenance
+      labels:
+        - ci
+        - tech-debt
+    - title: Documentation
+      labels:
+        - documentation
+    - title: Dependencies
+      labels:
+        - dependencies
+    - title: Other
+      labels:
+        - "*"
