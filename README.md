@@ -128,7 +128,7 @@ Every binary embeds all of these. `internet` is the default overview and `tasks`
 
 | Preset | Monitors | Targets |
 |---|---|---:|
-| `internet` | Overview: backbone, cloud, IX, DNS and Taiwan ISPs (default) | 31 |
+| `internet` | Overview: backbone, cloud, IX, DNS and Taiwan ISPs (default) | 30 |
 | `tasks` | LAN template: public DNS, home gateway and 192.168.77.x hosts | 28 |
 | `asia-pacific` | Major Asia-Pacific carriers (their public DNS / core hosts) | 11 |
 | `backbone` | Tier-1 and major international backbone carriers | 11 |

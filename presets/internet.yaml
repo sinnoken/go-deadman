@@ -24,14 +24,12 @@ devices:
   - name: "Azure-MS-Edge"
     ip: "204.79.197.200"
 
-  # --- 世界前 5 大 IX 業者與亞太骨幹 ---
+  # --- 主要 IX 業者與亞太骨幹（LINX route server 195.66.225.254 已不回應 ICMP，2026-12-18 移除） ---
   - name: "--- IX & Asia backbone"
   - name: "IIJ-Japan"         # [更新] 替換 PCCW，改用日本 IIJ 頂級骨幹
     ip: "202.232.2.2"
   - name: "AMS-IX-Amsterdam"
     ip: "195.69.144.11"
-  - name: "LINX-London-RS"
-    ip: "195.66.225.254"
   - name: "Equinix-Ashburn-RS"
     ip: "199.204.137.1"
   - name: "HKIX-Hong-Kong"
