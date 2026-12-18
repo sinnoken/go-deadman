@@ -68,6 +68,15 @@ reports the module version from build info.
 - `cmd/go-deadman` — flags (`-preset`, `-config`, `-list-presets`,
   `-version`), `choosePreset` (flag > `go-deadman-<preset>` exe name >
   `presets.Default`), `monitor.LoadConfig`, `cfg.Start(ctx)`, `tui.New`.
+  `parseArgs` accepts one leftover `.yaml`/`.yml` argument as `-config`
+  (flags after it are parsed again) and rejects any other leftover argument,
+  or a second config file, with exit code 2. For a `-config` file,
+  `loadConfig` prints `monitor.UnknownKeys` (top-level and per-device keys not
+  in the `Config`/`Device` yaml tags) as a warning on stderr before the TUI
+  starts; the file still loads. Embedded presets are checked strictly by
+  `presets/rules_test.go` instead.
+- Language: code comments are Traditional Chinese; README, TUI text, `-h`
+  and every user-facing CLI/config error or warning are English.
 - `cmd/go-deadman` `writePresetList` — `-list-presets` prints name, target count
   and `description`, aligned.
 - `presets` — embeds `*.yaml` (22 presets: `internet` overview, `tasks` LAN
