@@ -289,6 +289,22 @@ func TestRunWarnsUnknownKeys(t *testing.T) {
 	}
 }
 
+func TestRunWarningNotReprintedAfterSwitch(t *testing.T) {
+	p := writeConfig(t, "intervall: 5s\ndevices:\n  - name: doc-target\n    ip: \"192.0.2.1\"\n")
+	steps := []func(tea.Model) (tea.Model, error){
+		func(m tea.Model) (tea.Model, error) { return pickPreset(t, m, "dns"), nil },
+		func(m tea.Model) (tea.Model, error) { return pickPreset(t, m, "root-dns"), nil },
+		func(m tea.Model) (tea.Model, error) { return m, nil },
+	}
+	code, stderr, _, _ := switchRun(t, steps, "-config", p)
+	if code != 0 {
+		t.Fatalf("code %d, stderr %q", code, stderr)
+	}
+	if n := strings.Count(stderr, "ignoring unknown keys"); n != 2 {
+		t.Errorf("warning printed %d times, want 2: %q", n, stderr)
+	}
+}
+
 func TestRunUnknownPreset(t *testing.T) {
 	r := runWith(t, nil, "-preset", "no-such-preset")
 	if r.code != 1 || !strings.Contains(r.stderr, `"no-such-preset"`) || r.views != nil {

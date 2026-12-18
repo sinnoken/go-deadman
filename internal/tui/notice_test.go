@@ -34,3 +34,14 @@ func TestWithNotice(t *testing.T) {
 		t.Error("empty notice should show nothing")
 	}
 }
+
+func TestFrozenSurvivesNotice(t *testing.T) {
+	for w := 30; w <= 80; w++ {
+		m := statusModel(t, w)
+		WithNotice("warning: 12 unknown config keys (listed on exit)")(&m)
+		v := press(m, "z").View()
+		if !strings.Contains(statusOf(ansi.Strip(v)), "FROZEN") {
+			t.Fatalf("width %d: FROZEN hidden by the notice: %q", w, statusOf(ansi.Strip(v)))
+		}
+	}
+}

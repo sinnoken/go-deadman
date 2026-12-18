@@ -78,7 +78,11 @@ func (m model) statusLine(rows []row, probe string) string {
 	for len(right) > keep && joinedWidth(right) > avail {
 		right = right[1:]
 	}
-	// 只剩提示與 FROZEN 仍放不下時改截短左側（保留程式名稱）；連名稱加上它們都放不下才省略
+	// 提示與 FROZEN 並存仍放不下時先捨棄提示，凍結標記留到最後
+	if m.notice != "" && m.frozen != nil && joinedWidth(right) > avail {
+		right = right[1:]
+	}
+	// 只剩提示或 FROZEN 仍放不下時改截短左側（保留程式名稱）；連名稱加上它們都放不下才省略
 	if len(right) > 0 && joinedWidth(right) > avail {
 		room := m.width - joinedWidth(right) - minGapW - edgeW
 		if room >= lipgloss.Width(" "+appName) {

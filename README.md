@@ -204,7 +204,7 @@ Each entry under `devices` needs at least one of `name`, `ip` or `host`; `ip` an
 
 Hostnames (`host`, or a `name` without `ip`) are resolved again every 5 minutes; if the preferred address changed (a CDN or anycast record moved), the target switches to the new address, the ADDRESS column follows, and its statistics carry on. A failed re-resolve keeps pinging the old address. An IP-only entry starts pinging at once; its name is filled in by reverse DNS in the background (shown as `resolving...` for at most 2 seconds, then the IP if there is no PTR record).
 
-The file is validated at startup (interval, jitter range, size range, each entry has a name, host or valid IP). Invalid files exit with a message. Unknown keys (for example a misspelt `intervall:` or `hostname:`) are ignored, but for a `-config` file they are listed in a warning on stderr, with line numbers, before the screen starts. The screen also pins a one-line `warning: N unknown config keys` notice in the status line for the whole run, and the full warning is printed to stderr again after you quit.
+The file is validated at startup (interval, jitter range, size range, each entry has a name, host or valid IP). Invalid files exit with a message. Unknown keys (for example a misspelt `intervall:` or `hostname:`) are ignored, but for a `-config` file they are listed in a warning on stderr, with line numbers, before the screen starts. The screen also pins a one-line `warning: N unknown config keys` notice in the status line until you switch preset, and the full warning is printed to stderr again when the screen exits (once).
 
 ---
 
