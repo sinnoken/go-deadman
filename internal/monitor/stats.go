@@ -141,6 +141,36 @@ func (d *Device) resetForProbe(gen uint64) bool {
 	return true
 }
 
+// setName 填入反解得到的顯示名稱；設定已給名稱時不覆蓋
+func (d *Device) setName(name string) {
+	d.mu.Lock()
+	if d.Name == "" {
+		d.Name = name
+	}
+	d.mu.Unlock()
+	signalUpdate()
+}
+
+// setResolved 記錄名稱解析得到的位址（起始或重新解析後位址改變），並清除 DNSFail。
+// 統計不重設（見 followAddress）。
+func (d *Device) setResolved(ip string) {
+	d.mu.Lock()
+	d.IP, d.DNSFail = ip, false
+	if d.Snt == 0 {
+		d.Loading = true // 還沒有任何結果：顯示等待第一個回覆的 spinner
+	}
+	d.mu.Unlock()
+	signalUpdate()
+}
+
+// setDNSFail 標記名稱解析失敗；位址清空，畫面顯示 unresolved
+func (d *Device) setDNSFail() {
+	d.mu.Lock()
+	d.IP, d.DNSFail, d.Loading = "", true, false
+	d.mu.Unlock()
+	signalUpdate()
+}
+
 // ResetStats 清除統計與歷史（丟包、SNT、RTT、平均、jitter、HISTORY），
 // 保留名稱、位址與探測路徑等狀態，供畫面的「重設」使用。
 // 重設當下仍在等待回覆的探測之後結算時會計入新的統計（最多每個目標一筆），
