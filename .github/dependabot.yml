@@ -11,6 +11,11 @@ updates:
         patterns:
           - "*" # 將所有 Go 套件更新合併成一個 Pull Request，避免洗板
     open-pull-requests-limit: 5
+    ignore:
+      # lipgloss／bubbletea v1 間接依賴的 x/cellbuf 鎖在 v0.0.13 的 pseudo-version，
+      # 與 x/ansi >= 0.11（Style API 改變）不相容，會編譯失敗（見 #13）。改用 charm.land v2 前不要升
+      - dependency-name: "github.com/charmbracelet/x/ansi"
+        versions: [">= 0.11.0"]
 
   # 2. 自動更新 GitHub Actions (你的 workflow 檔)
   - package-ecosystem: "github-actions"
