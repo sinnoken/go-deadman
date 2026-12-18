@@ -41,11 +41,7 @@ jobs:
             echo "::error::gofmt needed:"; echo "$unformatted"; exit 1
           fi
 
-      - name: go vet
-        run: |
-          go vet ./...
-          GOOS=windows go vet ./...
-          GOOS=darwin go vet ./...
+      # go vet 由 lint job 的 golangci-lint（內建 govet）在 linux、darwin、windows 各跑一次，這裡不重複
 
       # race 與覆蓋率一次跑完，不重複執行測試；-shuffle=on 打亂測試順序以抓出相依於順序的測試（失敗時 log 會印出 seed）
       - name: go test (race, shuffled) + coverage gates (monitor >= 80%, tui >= 90%)
@@ -70,8 +66,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: go
         with:
           go-version: stable
+
+      # govulncheck、gosec 每次 go install 都要重新編譯（快取失效時約 30–50 秒）；
+      # 以工具版本與 Go 版本為 key 快取執行檔，升級工具時 key 跟著變
+      - name: Cache security tools
+        id: tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/bin/govulncheck
+            ~/go/bin/gosec
+          key: tools-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-govulncheck-v1.9.0-gosec-v2.30.0
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
@@ -87,15 +95,17 @@ jobs:
             GOOS=$os golangci-lint run --timeout=5m ./...
           done
 
-      - name: govulncheck
+      - name: Install security tools
+        if: steps.tools.outputs.cache-hit != 'true'
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
-          govulncheck ./...
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
+
+      - name: govulncheck
+        run: govulncheck ./...
 
       - name: gosec
-        run: |
-          go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
-          gosec ./...
+        run: gosec ./...
 
   # main 的 ruleset 以這個名稱作為必要檢查；拆成平行 job 後由它彙總結果，改名前要先改 ruleset
   gate:

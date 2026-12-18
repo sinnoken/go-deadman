@@ -26,9 +26,11 @@ gosec ./...
 
 Run a single test with `go test ./internal/monitor -run '^TestName$' -count=1`.
 
-CI jobs run in parallel: "Test (race, coverage)" (tidy, gofmt, vet, then race
+CI jobs run in parallel: "Test (race, coverage)" (tidy, gofmt, then race
 tests and the coverage gate in a single `go test`), "Lint and security scan"
-(golangci-lint, govulncheck, gosec), "Test on windows-latest" and "Test on
+(golangci-lint, which also runs govet, for linux/darwin/windows; govulncheck
+and gosec, whose binaries are cached by tool and Go version), "Test on
+windows-latest" and "Test on
 macos-latest". The gate job "Test, lint and security scan" aggregates the first
 two; it and "Test on windows-latest" are the required checks in the `main`
 ruleset, so change the ruleset before renaming either. The macOS test is a
