@@ -17,7 +17,7 @@ go test -count=1 ./...
 go test ./internal/monitor -run '^TestName$' -count=1
 ```
 
-- 使用者本機可能沒有安裝 Go，平常靠 GitHub Actions 編譯與驗證。本機不安裝、也不下載 Go；改動推到分支，由 GitHub Actions 編譯與驗證。
+- 本機不安裝、也不下載 Go：改動推到分支，由 GitHub Actions 編譯與驗證。
 - `-race` 需要 cgo；本機沒有 cgo（例如 Windows）就交給 CI 跑。CI 的 race 測試與 `internal/monitor` 覆蓋率門檻是同一次 `go test`。
 - CI 會執行 `go mod tidy -diff` 與 `gofmt -l .`，go.mod 沒 tidy 或沒跑 gofmt 都會失敗。
 - CI 的 action 都鎖 commit SHA、工具都鎖版本；更新時一併更新註解中的版本號。golangci-lint 的 linter 設定在 `.golangci.yml`。
