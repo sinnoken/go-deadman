@@ -122,7 +122,12 @@ reports the module version from build info.
     a loss when it is sent again (a repeat within half an interval is the same
     probe). On
     Windows, IPv4 sessions use `IcmpSendEcho` (no admin needed, RTT timed with
-    `QueryPerformanceCounter`; `icmp_windows.go`). If the
+    `QueryPerformanceCounter`, because `time.Now` is too coarse for loopback
+    and LAN; `icmp_windows.go`). `IcmpSendEcho` blocks until timeout and
+    cannot be interrupted, so each call runs in its own goroutine: `Stop`
+    makes `Run` return at once and that goroutine closes the handle after
+    the call ends. Windows-only code compiles and runs only on Windows
+    (local or the windows-latest CI job). If the
     session can't start or stops on its own, `fallbackWorker` shells out to
     `ping` (`pingArgs` per OS) and parses output with `parseRTT`. macOS
     `ping` is IPv4-only, so `pingName` picks `ping6` for IPv6 there; it has
@@ -286,6 +291,16 @@ reports the module version from build info.
 
 - Record results from both ping paths only through `Device.UpdateStats`; guard
   shared `Device` fields with its mutex and read them via `Snapshot()`.
+  `isSep` is set before workers start and read-only afterwards, so
+  `IsSeparator()` takes no lock. A new runtime field on `Device` must be tagged
+  `yaml:"-"`, or it counts as an unknown config key.
+- Any state change that alters the screen must call `signalUpdate()` (redraw
+  is on demand: `signalUpdate()` -> `monitor.Updates()` -> `dataMsg`, throttled
+  by `renderFPS`). Animations (flashes, spinner, confirm prompt) schedule ticks
+  only while active; never add an always-on redraw timer.
+- New waits or blocking calls must be interruptible by the context (`sleepCtx`,
+  `CommandContext`, context-aware `DefaultResolver`); `main` cancels and waits
+  up to 2 s on exit.
 - Metric definitions are fixed (see README "Columns"; update it and the tests
   together): non-zero loss never renders as `0%` nor rounds up to `100%`;
   non-zero loss is yellow < 5%, red ≥ 5%; RTT is colored by latency like HISTORY
