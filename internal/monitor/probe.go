@@ -43,10 +43,10 @@ var SizeSteps = []int{56, 128, 256, 512, 1024, 1400, 1472}
 // Validate 檢查大小是否在 MinSize–MaxSize 之間
 func (o ProbeOptions) Validate() error {
 	if o.Size < MinSize || o.Size > MaxSize {
-		return fmt.Errorf("size %d 必須介於 %d 與 %d 之間", o.Size, MinSize, MaxSize)
+		return fmt.Errorf("size %d must be between %d and %d", o.Size, MinSize, MaxSize)
 	}
 	if o.Timeout != 0 && (o.Timeout < minTimeout || o.Timeout > maxTimeout) {
-		return fmt.Errorf("timeout %s 必須介於 %s 與 %s 之間", o.Timeout, minTimeout, maxTimeout)
+		return fmt.Errorf("timeout %s must be between %s and %s", o.Timeout, minTimeout, maxTimeout)
 	}
 	return nil
 }
@@ -109,10 +109,10 @@ func (c Config) CurrentInterval() time.Duration {
 // timeoutFor(新間隔)，預設 clamp(interval, 1s, 5s)），統計不重設。間隔不得小於下限。設定未改變時不做事。
 func (c Config) SetInterval(d time.Duration) error {
 	if d < minInterval {
-		return fmt.Errorf("interval %s 小於下限 %s", d, minInterval)
+		return fmt.Errorf("interval %s is below the minimum %s", d, minInterval)
 	}
 	if c.probe == nil {
-		return errors.New("Config 未經 LoadConfig 建立，無法變更探測間隔")
+		return errors.New("config was not created by LoadConfig; cannot change the probe interval")
 	}
 	if c.probe.setInterval(d) {
 		signalUpdate()
@@ -181,7 +181,7 @@ func (c Config) SetProbe(o ProbeOptions) error {
 		return err
 	}
 	if c.probe == nil {
-		return errors.New("Config 未經 LoadConfig 建立，無法變更探測設定")
+		return errors.New("config was not created by LoadConfig; cannot change the probe settings")
 	}
 	gen, ok := c.probe.set(o)
 	if !ok {

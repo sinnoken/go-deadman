@@ -29,7 +29,7 @@ func Names() []string {
 func Get(name string) ([]byte, error) {
 	data, err := files.ReadFile(name + ".yaml")
 	if err != nil {
-		return nil, fmt.Errorf("找不到 preset %q（可用：%s）", name, strings.Join(Names(), ", "))
+		return nil, fmt.Errorf("unknown preset %q (available: %s)", name, strings.Join(Names(), ", "))
 	}
 	return data, nil
 }
