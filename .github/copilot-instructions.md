@@ -99,7 +99,11 @@ reports the module version from build info.
     Windows, IPv4 sessions use `IcmpSendEcho` (no admin needed, RTT timed with
     `QueryPerformanceCounter`; `icmp_windows.go`). If the
     session can't start or stops on its own, `fallbackWorker` shells out to
-    `ping` (`pingArgs` per OS) and parses output with `parseRTT`.
+    `ping` (`pingArgs` per OS) and parses output with `parseRTT`. macOS
+    `ping` is IPv4-only, so `pingName` picks `ping6` for IPv6 there; it has
+    no timeout flag (its `-W`/`-t` are node-information queries), so
+    `pingArgs` passes only `-c 1 -s <size>` and `systemPing`'s context
+    timeout (timeout + 500 ms) ends it.
   - Seams for tests: `newEchoSession`, `runPing` (defaults to `systemPing`,
     which `ping_system_test.go` runs for real against 127.0.0.1 and a
     blackhole on every CI OS), `lookupIP`, `lookupAddr`,
@@ -254,7 +258,7 @@ reports the module version from build info.
   so it matches only ASCII. `rttPattern` finds `=N ms` / `<N ms`; the first
   line with exactly one match wins if it contains `TTL=` (any case) or has no
   space between `=`/`<` and the number. That accepts IPv6 replies without TTL
-  (`Reply from ::1: time<1ms`, macOS `hlim=64 time=… ms`) and rejects
+  (`Reply from ::1: time<1ms`, macOS `ping6`'s `hlim=64 time=… ms`) and rejects
   statistics lines (`Minimum = 0ms, …`, `rtt min/avg/max/mdev = …`) and
   unreachable/timeout output. Add raw code-page byte cases to `parse_test.go`
   for any new format. `parsePing(out, df)` wraps it and adds the frag-needed

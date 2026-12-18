@@ -4,6 +4,7 @@ import (
 	"context"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -28,6 +29,26 @@ func TestSystemPingLoopback(t *testing.T) {
 	}
 	if rtt < 0 || rtt > 1000 {
 		t.Errorf("loopback rtt = %v ms, output:\n%s", rtt, out)
+	}
+}
+
+// IPv6 loopback：macOS 要改用 ping6（issue #19），其他系統的 ping 直接支援 IPv6。
+// 環境沒有 IPv6 loopback 或不允許 ping 時略過。
+func TestSystemPingLoopbackIPv6(t *testing.T) {
+	const ip = "::1"
+	if _, err := exec.LookPath(pingName(runtime.GOOS, ip)); err != nil {
+		t.Skip("no ping executable for IPv6:", err)
+	}
+	out := systemPing(context.Background(), ip, time.Second, ProbeOptions{Size: DefaultSize})
+	rtt, ok := parseRTT(out)
+	if !ok {
+		if !replyHint.MatchString(out) {
+			t.Skipf("IPv6 loopback ping not available here, output:\n%s", out)
+		}
+		t.Fatalf("parseRTT failed on real IPv6 ping output:\n%s", out)
+	}
+	if rtt < 0 || rtt > 1000 {
+		t.Errorf("IPv6 loopback rtt = %v ms, output:\n%s", rtt, out)
 	}
 }
 

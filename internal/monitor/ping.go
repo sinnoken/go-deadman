@@ -425,7 +425,7 @@ func runNative(ctx context.Context, d *Device, ip string, interval time.Duration
 // pingArgs 組出系統 ping 的參數。大小一律明確指定（Windows 預設是 32，與 DefaultSize 不同）；
 // DF 只對 IPv4 設定（見 effectiveDF）。
 //   - Windows：-l 大小、-f 不可分段
-//   - macOS：-s 大小、-D 不可分段
+//   - macOS：-s 大小、-D 不可分段；IPv6 改用 ping6（見 pingName），只帶 -c 與 -s
 //   - Linux：-s 大小、-M do 不可分段（iputils；busybox 的 ping 沒有 -M，設了 DF 時會直接失敗，
 //     結果記為丟包）
 func pingArgs(goos, ip string, timeout time.Duration, opts ProbeOptions) []string {
@@ -441,6 +441,11 @@ func pingArgs(goos, ip string, timeout time.Duration, opts ProbeOptions) []strin
 			args = append(args, "-f")
 		}
 	case "darwin":
+		if !isIPv4(ip) {
+			// ping6 沒有逾時參數（它的 -W／-t 是節點資訊查詢，不可帶），無回覆時約 10 秒才結束，
+			// 由 systemPing 的 ctx 逾時結束；IPv6 不設 DF，所以也不帶 -D
+			return []string{"-c", "1", "-s", size, ip}
+		}
 		// macOS 的 -W 單位為毫秒，但只限制等待回覆、不縮短結束前的等待（實測約 2 秒）；
 		// 另以 -t（秒）限制整體時間
 		args = []string{"-c", "1", "-W", ms, "-t", sec, "-s", size}
@@ -456,6 +461,15 @@ func pingArgs(goos, ip string, timeout time.Duration, opts ProbeOptions) []strin
 	return append(args, ip)
 }
 
+// pingName 回傳系統 ping 的執行檔名稱。macOS 的 ping 只支援 IPv4（ping ::1 會印
+// 「cannot resolve ::1: Unknown host」），IPv6 要用 ping6；其他系統的 ping 兩者皆可。
+func pingName(goos, ip string) string {
+	if goos == "darwin" && !isIPv4(ip) {
+		return "ping6"
+	}
+	return "ping"
+}
+
 // runPing 執行一次系統 ping 並回傳輸出；可於測試替換
 var runPing = systemPing
 
@@ -465,8 +479,8 @@ var runPing = systemPing
 func systemPing(ctx context.Context, ip string, timeout time.Duration, opts ProbeOptions) string {
 	cctx, cancel := context.WithTimeout(ctx, timeout+500*time.Millisecond)
 	defer cancel()
-	// #nosec G204 -- ip 已通過 net.ParseIP 驗證，其餘參數由程式產生
-	cmd := exec.CommandContext(cctx, "ping", pingArgs(runtime.GOOS, ip, timeout, opts)...)
+	// #nosec G204 -- ip 已通過 net.ParseIP 驗證，執行檔名稱（ping／ping6）與其餘參數由程式產生
+	cmd := exec.CommandContext(cctx, pingName(runtime.GOOS, ip), pingArgs(runtime.GOOS, ip, timeout, opts)...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
