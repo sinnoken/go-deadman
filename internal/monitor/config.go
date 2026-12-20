@@ -134,7 +134,7 @@ func (c Config) Start(ctx context.Context) (wait func()) {
 	var wg sync.WaitGroup
 	for _, d := range c.Devices {
 		if !d.isSep {
-			wg.Go(func() { runDevice(ctx, d, c.Jitter, c.probe) })
+			wg.Go(func() { worker{d: d, jitter: c.Jitter, probe: c.probe}.runDevice(ctx) })
 		}
 	}
 	return wg.Wait

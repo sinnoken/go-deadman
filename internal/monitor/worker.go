@@ -5,6 +5,7 @@ package monitor
 import (
 	"context"
 	"math/rand"
+	"net/netip"
 	"sync"
 	"time"
 )
@@ -62,16 +63,31 @@ func staggerWait(ctx context.Context, probe *probeState) bool {
 	}
 }
 
+// worker probes one target. The fields are set once in Config.Start and are read-only afterwards.
+type worker struct {
+	d      *Device
+	jitter float64
+	probe  *probeState
+}
+
 // runDevice 是一個目標的 worker：補齊位址或名稱後交給 deviceWorker，直到 ctx 取消。
 //   - 只寫 ip：立即開始探測；名稱由 fillNameByPTR 在另一個 goroutine 反解，不延遲第一個探測。
 //   - host 或只寫 name：解析成功才開始探測（失敗時以退避重試），之後每 dnsRefresh 重新解析一次，
 //     目前位址不在答案中（輪替順序不算）時改探測新的優先位址（preferIPv4），見 followAddress。
-func runDevice(ctx context.Context, d *Device, jitter float64, probe *probeState) {
+//
+// The address is parsed into a netip.Addr here, once; the probe paths below never re-parse it.
+func (w worker) runDevice(ctx context.Context) {
+	d := w.d
 	d.mu.RLock()
 	name, ip, host := d.Name, d.IP, d.Host
 	d.mu.RUnlock()
 
 	if ip != "" {
+		// LoadConfig has already validated ip, so this only fails for hand-built Devices.
+		addr, err := netip.ParseAddr(ip)
+		if err != nil {
+			return
+		}
 		d.setResolved(ip) // 位址已知：標記等待第一個回覆（LoadConfig 也已設定，未經它建立的 Device 靠這裡）
 		if name == "" {
 			// 等反解結束才返回，讓 Config.Start 的 wait 涵蓋它；反解有 ctx 與逾時，最多多等 reverseLookupTimeout
@@ -79,20 +95,18 @@ func runDevice(ctx context.Context, d *Device, jitter float64, probe *probeState
 			wg.Go(func() { fillNameByPTR(ctx, d, ip) })
 			defer wg.Wait()
 		}
-		deviceWorker(ctx, d, ip, jitter, probe)
+		w.deviceWorker(ctx, addr)
 		return
 	}
 
 	if host == "" {
 		host = name // 只寫 name 時，name 本身就是要解析的主機名稱
 	}
-	ip, ok := resolveUntilOK(ctx, d, host)
+	addr, ok := resolveUntilOK(ctx, d, host)
 	if !ok {
 		return
 	}
-	followAddress(ctx, d, host, ip, func(ctx context.Context, ip string) {
-		deviceWorker(ctx, d, ip, jitter, probe)
-	})
+	followAddress(ctx, d, host, addr, w.deviceWorker)
 }
 
 // deviceWorker 先試 native，不可用時改走系統 ping。探測設定（SetProbe）變更時，
@@ -107,15 +121,15 @@ func runDevice(ctx context.Context, d *Device, jitter float64, probe *probeState
 // native 暫時失敗（nativeFailed，例如開機、VPN 重連或喚醒時網路還沒好，第一個封包就送不出去）時，
 // fallback 跑一段時間後回到這裡重試 native，間隔從 nativeRetryMin 起倍增到 nativeRetryMax（issue #18）；
 // 開不了 socket 等長期無法使用的情況（nativeUnavailable）不重試，直到探測設定變更。
-func deviceWorker(ctx context.Context, d *Device, ip string, jitter float64, probe *probeState) {
+func (w worker) deviceWorker(ctx context.Context, addr netip.Addr) {
 	var retry time.Duration // fallback 多久後重試 native；0 表示不重試
 	for {
 		// 起始與每次重建前都錯開（見 staggerWait）
-		if !staggerWait(ctx, probe) {
+		if !staggerWait(ctx, w.probe) {
 			return
 		}
 		started := time.Now()
-		switch runNative(ctx, d, ip, probe) {
+		switch w.runNative(ctx, addr) {
 		case nativeCanceled:
 			return
 		case nativeChanged:
@@ -129,7 +143,7 @@ func deviceWorker(ctx context.Context, d *Device, ip string, jitter float64, pro
 			}
 			retry = nextNativeRetry(retry)
 		}
-		switch fallbackWorker(ctx, d, ip, jitter, probe, retry) {
+		switch w.fallbackWorker(ctx, addr, retry) {
 		case fallbackCanceled:
 			return
 		case fallbackChanged:
@@ -177,9 +191,9 @@ const (
 //
 // 調短後本輪已經逾期時不立即送出，而是再等 staggerDelay(staggerBound(新間隔))：各目標本輪開始的
 // 時間雖已錯開，但從 10s 調成 1s 時大多數目標都已逾期，立即送出會在變更當下一起湧出（同 staggerWait）。
-func waitNext(ctx context.Context, probe *probeState, epoch uint64, start time.Time, factor float64) waitResult {
+func (w worker) waitNext(ctx context.Context, epoch uint64, start time.Time, factor float64) waitResult {
 	for changed := false; ; changed = true {
-		cur := probe.snapshot()
+		cur := w.probe.snapshot()
 		if cur.gen != epoch {
 			return waitProbeChanged
 		}

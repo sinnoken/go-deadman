@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"os"
 	"sync"
 	"syscall"
@@ -52,7 +53,7 @@ func (s *scriptedSession) Stop() { s.once.Do(func() { close(s.stop) }) }
 func TestNativeRebuildsSessionOnProbeChange(t *testing.T) {
 	var mu sync.Mutex
 	var created []ProbeOptions
-	useSessionFactory(t, func(_ string, _ time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
+	useSessionFactory(t, func(_ netip.Addr, _ time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
 		mu.Lock()
 		created = append(created, opts)
 		n := len(created)
@@ -82,7 +83,7 @@ func TestNativeRebuildsSessionOnProbeChange(t *testing.T) {
 		// 在 bubble 內載入：設定變更的 channel 必須屬於 bubble，worker 的 select 才算 durable 阻塞
 		cfg := loadProbeConfig(t, "interval: 100ms\ndevices:\n  - ip: 192.0.2.1\n")
 		d := cfg.Devices[0]
-		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", 0.1, cfg.probe) })
+		goWorker(t, func(ctx context.Context) { worker{d, 0.1, cfg.probe}.deviceWorker(ctx, testAddr) })
 
 		advance(300 * time.Millisecond)
 		if s := d.Snapshot(); s.Snt != 1 || s.LastRTT != 10 {
@@ -207,7 +208,7 @@ func useRecordingPing(t *testing.T, reply func(ctx context.Context, opts ProbeOp
 	var got []pingCall
 	orig := runPing
 	t.Cleanup(func() { runPing = orig })
-	runPing = func(ctx context.Context, _ string, _ time.Duration, opts ProbeOptions) string {
+	runPing = func(ctx context.Context, _ netip.Addr, _ time.Duration, opts ProbeOptions) string {
 		mu.Lock()
 		got = append(got, pingCall{opts})
 		mu.Unlock()
@@ -225,7 +226,7 @@ func useRecordingPing(t *testing.T, reply func(ctx context.Context, opts ProbeOp
 func TestFallbackPicksUpNewOptions(t *testing.T) {
 	var mu sync.Mutex
 	var sessions []ProbeOptions
-	useSessionFactory(t, func(_ string, _ time.Duration, opts ProbeOptions, _ echoHandlers) (echoSession, error) {
+	useSessionFactory(t, func(_ netip.Addr, _ time.Duration, opts ProbeOptions, _ echoHandlers) (echoSession, error) {
 		mu.Lock()
 		sessions = append(sessions, opts)
 		mu.Unlock()
@@ -245,7 +246,7 @@ func TestFallbackPicksUpNewOptions(t *testing.T) {
 		// 在 bubble 內載入：設定變更的 channel 必須屬於 bubble，worker 的 select 才算 durable 阻塞
 		cfg := loadProbeConfig(t, "interval: 100ms\ndevices:\n  - ip: 192.0.2.1\n")
 		d := cfg.Devices[0]
-		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", 0.1, cfg.probe) })
+		goWorker(t, func(ctx context.Context) { worker{d, 0.1, cfg.probe}.deviceWorker(ctx, testAddr) })
 
 		advance(time.Second)
 		if s := d.Snapshot(); s.Snt < 2 || s.LastRTT != 7 || s.Native {
@@ -302,7 +303,7 @@ func TestFallbackFragNeeded(t *testing.T) {
 				cfg := loadProbeConfig(t, yaml)
 				d := cfg.Devices[0]
 				goWorker(t, func(ctx context.Context) {
-					fallbackWorker(ctx, d, "192.0.2.1", 0.1, cfg.probe, 0)
+					worker{d, 0.1, cfg.probe}.fallbackWorker(ctx, testAddr, 0)
 				})
 				advance(time.Second)
 				s := d.Snapshot()
@@ -328,7 +329,7 @@ func TestDFUnsupportedUsesSystemPing(t *testing.T) {
 		// 在 bubble 內載入：設定變更的 channel 必須屬於 bubble，worker 的 select 才算 durable 阻塞
 		cfg := loadProbeConfig(t, "interval: 100ms\nsize: 1472\ndf: true\ndevices:\n  - ip: 192.0.2.1\n")
 		d := cfg.Devices[0]
-		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", 0.1, cfg.probe) })
+		goWorker(t, func(ctx context.Context) { worker{d, 0.1, cfg.probe}.deviceWorker(ctx, testAddr) })
 		advance(time.Second)
 		if s := d.Snapshot(); s.Snt < 1 || s.Native || s.LastRTT != 3.5 {
 			t.Errorf("Snt=%d Native=%v LastRTT=%v", s.Snt, s.Native, s.LastRTT)
@@ -346,11 +347,11 @@ func TestNewProBingSessionOptions(t *testing.T) {
 	df := ProbeOptions{Size: 1000, DF: true}
 
 	proBingDF = false
-	if _, err := newProBingSession("192.0.2.1", time.Second, df, echoHandlers{}); !errors.Is(err, errDFUnsupported) {
+	if _, err := newProBingSession(netip.MustParseAddr("192.0.2.1"), time.Second, df, echoHandlers{}); !errors.Is(err, errDFUnsupported) {
 		t.Errorf("IPv4 with DF on an unsupported platform: err=%v, want errDFUnsupported", err)
 	}
 	// IPv6 不受 DF 影響（effectiveDF），照常建立
-	sess, err := newProBingSession("2001:db8::1", time.Second, df, echoHandlers{})
+	sess, err := newProBingSession(netip.MustParseAddr("2001:db8::1"), time.Second, df, echoHandlers{})
 	if err != nil {
 		t.Fatalf("IPv6 ignores DF: %v", err)
 	}
@@ -365,7 +366,7 @@ func TestNewProBingSessionOptions(t *testing.T) {
 		onRecv:       func(int, time.Duration) {},
 		onFragNeeded: func(seq int) { frag = append(frag, seq) },
 	}
-	sess, err = newProBingSession("192.0.2.1", time.Second, df, h)
+	sess, err = newProBingSession(netip.MustParseAddr("192.0.2.1"), time.Second, df, h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +380,7 @@ func TestNewProBingSessionOptions(t *testing.T) {
 
 	// 沒設 DF 時 EMSGSIZE 不是需要分段（只記為已送出，之後逾時算丟包）
 	sent, frag = nil, nil
-	sess, err = newProBingSession("192.0.2.1", time.Second, ProbeOptions{Size: 9000}, h)
+	sess, err = newProBingSession(netip.MustParseAddr("192.0.2.1"), time.Second, ProbeOptions{Size: 9000}, h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +394,7 @@ func TestNewProBingSessionOptions(t *testing.T) {
 func TestStartPassesProbeOptions(t *testing.T) {
 	var mu sync.Mutex
 	var got []ProbeOptions
-	useSessionFactory(t, func(_ string, _ time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
+	useSessionFactory(t, func(_ netip.Addr, _ time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
 		mu.Lock()
 		got = append(got, opts)
 		mu.Unlock()
@@ -417,17 +418,17 @@ func TestStartPassesProbeOptions(t *testing.T) {
 
 // 設定在讀取之後、session 建立之前就變更時，不以舊設定建立 session
 func TestWorkersRestartWhenChangedBeforeStart(t *testing.T) {
-	useSessionFactory(t, func(string, time.Duration, ProbeOptions, echoHandlers) (echoSession, error) {
+	useSessionFactory(t, func(netip.Addr, time.Duration, ProbeOptions, echoHandlers) (echoSession, error) {
 		t.Error("session must not be created with stale options")
 		return nil, errors.New("unreachable")
 	})
 	// 模擬：worker 讀到的設定已過時，同時拿到的 channel 已關閉
 	stale := newTestProbe(testInterval)
 	close(stale.changed)
-	if got := runNative(context.Background(), &Device{}, "192.0.2.1", stale); got != nativeChanged {
+	if got := (worker{d: &Device{}, probe: stale}).runNative(context.Background(), testAddr); got != nativeChanged {
 		t.Errorf("runNative = %v, want nativeChanged", got)
 	}
-	if got := fallbackWorker(context.Background(), &Device{}, "192.0.2.1", 0.1, stale, 0); got != fallbackChanged {
+	if got := (worker{&Device{}, 0.1, stale}).fallbackWorker(context.Background(), testAddr, 0); got != fallbackChanged {
 		t.Errorf("fallbackWorker = %v, want fallbackChanged", got)
 	}
 }
@@ -436,7 +437,7 @@ func TestWorkersRestartWhenChangedBeforeStart(t *testing.T) {
 // 舊做法讓 worker 另外讀 Device 的 epoch，拿到舊值，之後所有結果被丟棄，目標停在 Snt=0。
 func TestRebuildBeforeResetStillRecords(t *testing.T) {
 	noStagger(t) // 重建必須發生在 resetForProbe 之前，才重現原本的競態
-	useSessionFactory(t, func(_ string, _ time.Duration, _ ProbeOptions, h echoHandlers) (echoSession, error) {
+	useSessionFactory(t, func(_ netip.Addr, _ time.Duration, _ ProbeOptions, h echoHandlers) (echoSession, error) {
 		return &scriptedSession{h: h, start: func(h echoHandlers) {
 			h.onSend(0)
 			h.onRecv(0, 5*time.Millisecond)
@@ -446,7 +447,7 @@ func TestRebuildBeforeResetStillRecords(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := loadProbeConfig(t, "interval: 100ms\ndevices:\n  - name: a\n    ip: 192.0.2.1\n")
 		d := cfg.Devices[0]
-		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", 0.1, cfg.probe) })
+		goWorker(t, func(ctx context.Context) { worker{d, 0.1, cfg.probe}.deviceWorker(ctx, testAddr) })
 		advance(300 * time.Millisecond)
 
 		gen, _ := cfg.probe.set(ProbeOptions{Size: 1472})

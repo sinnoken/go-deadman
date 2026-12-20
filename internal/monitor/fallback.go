@@ -7,7 +7,7 @@ import (
 	"context"
 	"math"
 	"math/rand"
-	"net"
+	"net/netip"
 	"os/exec"
 	"regexp"
 	"runtime"
@@ -26,11 +26,12 @@ import (
 //   - macOS：-s 大小、-D 不可分段；IPv6 改用 ping6（見 pingName），只帶 -c 與 -s
 //   - Linux：-s 大小、-M do 不可分段（iputils；busybox 的 ping 沒有 -M，設了 DF 時會直接失敗，
 //     結果記為丟包）
-func pingArgs(goos, ip string, timeout time.Duration, opts ProbeOptions) []string {
+func pingArgs(goos string, addr netip.Addr, timeout time.Duration, opts ProbeOptions) []string {
 	ms := strconv.FormatInt(timeout.Milliseconds(), 10)
 	sec := strconv.FormatFloat(math.Ceil(timeout.Seconds()), 'f', 0, 64)
 	size := strconv.Itoa(opts.Size)
-	df := effectiveDF(ip, opts)
+	df := effectiveDF(addr, opts)
+	ip := addr.String()
 	var args []string
 	switch goos {
 	case "windows":
@@ -39,7 +40,7 @@ func pingArgs(goos, ip string, timeout time.Duration, opts ProbeOptions) []strin
 			args = append(args, "-f")
 		}
 	case "darwin":
-		if !isIPv4(ip) {
+		if !isIPv4(addr) {
 			// ping6 沒有逾時參數（它的 -W／-t 是節點資訊查詢，不可帶），無回覆時約 10 秒才結束，
 			// 由 systemPing 的 ctx 逾時結束；IPv6 不設 DF，所以也不帶 -D
 			return []string{"-c", "1", "-s", size, ip}
@@ -61,8 +62,8 @@ func pingArgs(goos, ip string, timeout time.Duration, opts ProbeOptions) []strin
 
 // pingName 回傳系統 ping 的執行檔名稱。macOS 的 ping 只支援 IPv4（ping ::1 會印
 // 「cannot resolve ::1: Unknown host」），IPv6 要用 ping6；其他系統的 ping 兩者皆可。
-func pingName(goos, ip string) string {
-	if goos == "darwin" && !isIPv4(ip) {
+func pingName(goos string, addr netip.Addr) string {
+	if goos == "darwin" && !isIPv4(addr) {
 		return "ping6"
 	}
 	return "ping"
@@ -74,11 +75,11 @@ var runPing = systemPing
 // systemPing 是 runPing 的實際實作。輸出為系統語系的編碼（Windows 是主控台字碼頁，
 // 例如 CP950、CP936），原樣交給 parsePing，不做解碼。stderr 也一併收集，
 // 因為 macOS／Linux 的「Message too long」等本機錯誤印在 stderr。
-func systemPing(ctx context.Context, ip string, timeout time.Duration, opts ProbeOptions) string {
+func systemPing(ctx context.Context, addr netip.Addr, timeout time.Duration, opts ProbeOptions) string {
 	cctx, cancel := context.WithTimeout(ctx, timeout+500*time.Millisecond)
 	defer cancel()
-	// #nosec G204 -- ip 已通過 net.ParseIP 驗證，執行檔名稱（ping／ping6）與其餘參數由程式產生
-	cmd := exec.CommandContext(cctx, pingName(runtime.GOOS, ip), pingArgs(runtime.GOOS, ip, timeout, opts)...)
+	// #nosec G204 -- the address is a parsed netip.Addr; the binary name (ping/ping6) and other args are generated
+	cmd := exec.CommandContext(cctx, pingName(runtime.GOOS, addr), pingArgs(runtime.GOOS, addr, timeout, opts)...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -103,14 +104,14 @@ const (
 //
 // 只有間隔變更（SetInterval）時不回傳：在途的系統 ping 照常完成並計入（epoch 不變），
 // 下一輪起以新間隔計算逾時；正在等待下一輪時，改以新間隔從本輪開始的時間重新計算剩餘等待。
-func fallbackWorker(ctx context.Context, d *Device, ip string, jitter float64, probe *probeState, retry time.Duration) fallbackExit {
-	valid := net.ParseIP(ip) != nil
+func (w worker) fallbackWorker(ctx context.Context, addr netip.Addr, retry time.Duration) fallbackExit {
+	d, probe := w.d, w.probe
 	first := probe.snapshot() // 同 runNative：opts、間隔與 epoch 同一版
 	if changedNow(first.changed) {
 		return fallbackChanged
 	}
 	opts, epoch := first.opts, first.gen
-	df := effectiveDF(ip, opts)
+	df := effectiveDF(addr, opts)
 	retryAt := time.Now().Add(retry)
 
 	for {
@@ -127,27 +128,23 @@ func fallbackWorker(ctx context.Context, d *Device, ip string, jitter float64, p
 		d.mu.Unlock()
 		signalUpdate()
 
-		if valid {
-			out := pingUntilChanged(ctx, ip, timeout, opts, probe, epoch)
-			if ctx.Err() != nil {
-				return fallbackCanceled
-			}
-			if probe.snapshot().gen != epoch {
-				return fallbackChanged
-			}
-			res, rtt := parsePing(out, df)
-			// 系統 ping 的 -W／-w 只有秒或毫秒的粗略單位，超過逾時才到的回覆與 native 一樣記為丟包
-			if res == resultOK && rtt > float64(timeout)/float64(time.Millisecond) {
-				res, rtt = resultLoss, 0
-			}
-			d.record(epoch, res, rtt, false)
-		} else {
-			d.record(epoch, resultLoss, 0, false)
+		out := w.pingUntilChanged(ctx, addr, timeout, opts, epoch)
+		if ctx.Err() != nil {
+			return fallbackCanceled
 		}
+		if probe.snapshot().gen != epoch {
+			return fallbackChanged
+		}
+		res, rtt := parsePing(out, df)
+		// 系統 ping 的 -W／-w 只有秒或毫秒的粗略單位，超過逾時才到的回覆與 native 一樣記為丟包
+		if res == resultOK && rtt > float64(timeout)/float64(time.Millisecond) {
+			res, rtt = resultLoss, 0
+		}
+		d.record(epoch, res, rtt, false)
 
 		// #nosec G404 -- 只用於錯開時間，不涉及安全
-		factor := 1 + (rand.Float64()*2-1)*jitter
-		switch waitNext(ctx, probe, epoch, start, factor) {
+		factor := 1 + (rand.Float64()*2-1)*w.jitter
+		switch w.waitNext(ctx, epoch, start, factor) {
 		case waitCanceled:
 			return fallbackCanceled
 		case waitProbeChanged:
@@ -159,12 +156,12 @@ func fallbackWorker(ctx context.Context, d *Device, ip string, jitter float64, p
 
 // pingUntilChanged 執行一次 runPing；探測設定（gen）在途中變更時取消它。只有間隔變更時不取消，
 // 讓這次探測照常完成並計入。
-func pingUntilChanged(ctx context.Context, ip string, timeout time.Duration, opts ProbeOptions, probe *probeState, epoch uint64) string {
+func (w worker) pingUntilChanged(ctx context.Context, addr netip.Addr, timeout time.Duration, opts ProbeOptions, epoch uint64) string {
 	pctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() {
 		for {
-			cur := probe.snapshot()
+			cur := w.probe.snapshot()
 			if cur.gen != epoch {
 				cancel()
 				return
@@ -176,7 +173,7 @@ func pingUntilChanged(ctx context.Context, ip string, timeout time.Duration, opt
 			}
 		}
 	}()
-	return runPing(pctx, ip, timeout, opts)
+	return runPing(pctx, addr, timeout, opts)
 }
 
 // fragPattern 比對系統 ping 的「需要分段但設了 DF」訊息（只用 ASCII，理由同 rttPattern）：

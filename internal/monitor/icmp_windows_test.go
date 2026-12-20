@@ -5,6 +5,7 @@ package monitor
 import (
 	"context"
 	"encoding/binary"
+	"net/netip"
 	"sync"
 	"syscall"
 	"testing"
@@ -16,7 +17,7 @@ func TestWindowsSessionLoopback(t *testing.T) {
 	var mu sync.Mutex
 	var sent, recv []int
 	var rtts []time.Duration
-	sess, err := newWindowsSession("127.0.0.1", 100*time.Millisecond, ProbeOptions{Size: DefaultSize}, echoHandlers{
+	sess, err := newWindowsSession(netip.MustParseAddr("127.0.0.1"), 100*time.Millisecond, ProbeOptions{Size: DefaultSize}, echoHandlers{
 		onSend: func(seq int) { mu.Lock(); sent = append(sent, seq); mu.Unlock() },
 		onRecv: func(seq int, rtt time.Duration) {
 			mu.Lock()
@@ -71,7 +72,7 @@ func TestWindowsSessionLoopback(t *testing.T) {
 }
 
 func TestWindowsSessionIPv6UsesProBing(t *testing.T) {
-	sess, err := newWindowsSession("::1", time.Second, ProbeOptions{Size: DefaultSize}, echoHandlers{})
+	sess, err := newWindowsSession(netip.MustParseAddr("::1"), time.Second, ProbeOptions{Size: DefaultSize}, echoHandlers{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +83,9 @@ func TestWindowsSessionIPv6UsesProBing(t *testing.T) {
 
 func TestWindowsNativeWorkerEndToEnd(t *testing.T) {
 	d := &Device{}
-	goWorker(t, func(ctx context.Context) { runNative(ctx, d, "127.0.0.1", newTestProbe(100*time.Millisecond)) })
+	goWorker(t, func(ctx context.Context) {
+		worker{d: d, probe: newTestProbe(100 * time.Millisecond)}.runNative(ctx, netip.MustParseAddr("127.0.0.1"))
+	})
 	waitFor(t, d, 3*time.Second, func(d *Device) bool { return d.Snt >= 3 && d.Native && d.Loss == 0 })
 }
 
@@ -90,7 +93,7 @@ func TestWindowsNativeWorkerEndToEnd(t *testing.T) {
 func TestWindowsSessionBlackhole(t *testing.T) {
 	var mu sync.Mutex
 	var sent, recv int
-	sess, err := newWindowsSession("192.0.2.1", 100*time.Millisecond, ProbeOptions{Size: DefaultSize}, echoHandlers{
+	sess, err := newWindowsSession(netip.MustParseAddr("192.0.2.1"), 100*time.Millisecond, ProbeOptions{Size: DefaultSize}, echoHandlers{
 		onSend: func(int) { mu.Lock(); sent++; mu.Unlock() },
 		onRecv: func(int, time.Duration) { mu.Lock(); recv++; mu.Unlock() },
 	})
@@ -121,7 +124,9 @@ func TestWindowsSessionBlackhole(t *testing.T) {
 
 func TestWindowsNativeWorkerBlackhole(t *testing.T) {
 	d := &Device{}
-	goWorker(t, func(ctx context.Context) { runNative(ctx, d, "192.0.2.1", newTestProbe(100*time.Millisecond)) })
+	goWorker(t, func(ctx context.Context) {
+		worker{d: d, probe: newTestProbe(100 * time.Millisecond)}.runNative(ctx, testAddr)
+	})
 	waitFor(t, d, 5*time.Second, func(d *Device) bool {
 		return d.Snt >= 2 && d.Loss == d.Snt && !d.LastOK && d.Native
 	})
@@ -131,7 +136,7 @@ func TestWindowsNativeWorkerBlackhole(t *testing.T) {
 // Stop 必須不等在途的呼叫，立即讓 Run 返回
 func TestWindowsSessionStopDuringEcho(t *testing.T) {
 	sentCh := make(chan struct{}, 1)
-	sess, err := newWindowsSession("192.0.2.1", 3*time.Second, ProbeOptions{Size: DefaultSize}, echoHandlers{
+	sess, err := newWindowsSession(netip.MustParseAddr("192.0.2.1"), 3*time.Second, ProbeOptions{Size: DefaultSize}, echoHandlers{
 		onSend: func(int) {
 			select {
 			case sentCh <- struct{}{}:
@@ -185,12 +190,14 @@ func waitFor(t *testing.T, d *Device, timeout time.Duration, cond func(*Device) 
 func TestWindowsSessionSizeAndDF(t *testing.T) {
 	d := &Device{}
 	probe := newProbeState(ProbeOptions{Size: 1472, DF: true}, 100*time.Millisecond)
-	goWorker(t, func(ctx context.Context) { runNative(ctx, d, "127.0.0.1", probe) })
+	goWorker(t, func(ctx context.Context) {
+		worker{d: d, probe: probe}.runNative(ctx, netip.MustParseAddr("127.0.0.1"))
+	})
 	waitFor(t, d, 3*time.Second, func(d *Device) bool { return d.Snt >= 3 && d.Native && d.Loss == 0 && !d.FragNeeded })
 }
 
 func TestWindowsSessionOptions(t *testing.T) {
-	sess, err := newWindowsSession("127.0.0.1", time.Second, ProbeOptions{Size: 1400, DF: true}, echoHandlers{})
+	sess, err := newWindowsSession(netip.MustParseAddr("127.0.0.1"), time.Second, ProbeOptions{Size: 1400, DF: true}, echoHandlers{})
 	if err != nil {
 		t.Fatal(err)
 	}

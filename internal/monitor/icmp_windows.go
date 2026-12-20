@@ -5,7 +5,7 @@ package monitor
 import (
 	"encoding/binary"
 	"errors"
-	"net"
+	"net/netip"
 	"sync"
 	"syscall"
 	"time"
@@ -104,21 +104,21 @@ func echoStatus(n uintptr, reply []byte, callErr error) probeResult {
 	return resultLoss
 }
 
-func newWindowsSession(ip string, interval time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
-	v4 := net.ParseIP(ip).To4()
-	if v4 == nil {
-		return newProBingSession(ip, interval, opts, h)
+func newWindowsSession(addr netip.Addr, interval time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
+	if !isIPv4(addr) {
+		return newProBingSession(addr, interval, opts, h)
 	}
 	if err := procIcmpSendEcho.Find(); err != nil {
-		return newProBingSession(ip, interval, opts, h)
+		return newProBingSession(addr, interval, opts, h)
 	}
+	v4 := addr.Unmap().As4()
 	handle, _, callErr := procIcmpCreateFile.Call()
 	if windows.Handle(handle) == windows.InvalidHandle {
 		return nil, errors.Join(errors.New("IcmpCreateFile failed"), callErr)
 	}
 	return &icmpSession{
 		handle:   handle,
-		dst:      binary.LittleEndian.Uint32(v4), // IPAddr 為網路位元組順序，記憶體排列即 a.b.c.d
+		dst:      binary.LittleEndian.Uint32(v4[:]), // IPAddr 為網路位元組順序，記憶體排列即 a.b.c.d
 		interval: interval,
 		timeout:  opts.timeoutFor(interval),
 		size:     opts.Size,

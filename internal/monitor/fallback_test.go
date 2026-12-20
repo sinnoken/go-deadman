@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"net/netip"
 	"slices"
 	"testing"
 	"time"
@@ -39,7 +40,7 @@ func TestPingArgs(t *testing.T) {
 		"linux":   {"-c", "1", "-W", "2", "-s", "56", ip},
 	}
 	for goos, want := range cases {
-		if got := pingArgs(goos, ip, 1500*time.Millisecond, def); !slices.Equal(got, want) {
+		if got := pingArgs(goos, netip.MustParseAddr(ip), 1500*time.Millisecond, def); !slices.Equal(got, want) {
 			t.Errorf("%s: %v, want %v", goos, got, want)
 		}
 	}
@@ -59,7 +60,7 @@ func TestPingName(t *testing.T) {
 		{"freebsd", "192.0.2.1", "ping"},
 	}
 	for _, c := range cases {
-		if got := pingName(c.goos, c.ip); got != c.want {
+		if got := pingName(c.goos, netip.MustParseAddr(c.ip)); got != c.want {
 			t.Errorf("pingName(%q, %q) = %q, want %q", c.goos, c.ip, got, c.want)
 		}
 	}
@@ -90,7 +91,7 @@ func TestPingArgsSizeAndDF(t *testing.T) {
 		{"linux", v6, big, []string{"-c", "1", "-W", "1", "-s", "1472", v6}},
 	}
 	for _, c := range cases {
-		if got := pingArgs(c.goos, c.ip, time.Second, c.opts); !slices.Equal(got, c.want) {
+		if got := pingArgs(c.goos, netip.MustParseAddr(c.ip), time.Second, c.opts); !slices.Equal(got, c.want) {
 			t.Errorf("%s %s %+v: %v, want %v", c.goos, c.ip, c.opts, got, c.want)
 		}
 	}

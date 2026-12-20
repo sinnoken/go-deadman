@@ -111,6 +111,14 @@ reports the module version from build info.
     session, `probeTracker`, `runNative`, `effectiveDF`) and `fallback.go`
     (system `ping`: `pingArgs`, `pingName`, `runPing`, `fallbackWorker`,
     `parsePing`/`parseRTT`).
+    `Config.Start` builds one `worker{d, jitter, probe}` per target;
+    `runDevice`, `deviceWorker`, `runNative`, `fallbackWorker`, `waitNext`
+    and `pingUntilChanged` are its methods. `runDevice` parses the address
+    once into a `netip.Addr` (resolved addresses are unmapped to plain IPv4),
+    and the session constructors (`newEchoSession`), `runPing`, `pingArgs`,
+    `pingName` and `effectiveDF` take that `netip.Addr`; `Device.IP` stays a
+    string, and `LoadConfig` still validates it with `net.ParseIP` (which
+    rejects zones).
     `runDevice` fills a missing name (reverse DNS) or IP (resolving
     `host`, else `name`, retrying with backoff; `preferIPv4` picks the first
     IPv4 because Windows non-admin has a native path only for IPv4). An

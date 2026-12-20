@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"slices"
 	"sync"
 	"testing"
@@ -38,7 +39,7 @@ func TestReverseLookupDoesNotDelayFirstProbe(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{IP: "192.0.2.1", Loading: true}
-		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, 0.1, newTestProbe(testInterval)) })
+		goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(testInterval)}.runDevice(ctx) })
 
 		advance(testInterval)
 		if s := d.Snapshot(); s.Snt != 1 || s.Name != "" || s.IP != "192.0.2.1" {
@@ -62,7 +63,7 @@ func TestReverseLookupStopsOnCancel(t *testing.T) {
 		d := &Device{IP: "192.0.2.3"}
 		done := make(chan struct{})
 		go func() {
-			runDevice(ctx, d, 0.1, newTestProbe(testInterval))
+			worker{d, 0.1, newTestProbe(testInterval)}.runDevice(ctx)
 			close(done)
 		}()
 		advance(500 * time.Millisecond)
@@ -99,9 +100,9 @@ func TestHostReResolvedOnAddressChange(t *testing.T) {
 		return ips, nil
 	})
 	var sessions []string
-	useSessionFactory(t, func(ip string, _ time.Duration, _ ProbeOptions, h echoHandlers) (echoSession, error) {
+	useSessionFactory(t, func(ip netip.Addr, _ time.Duration, _ ProbeOptions, h echoHandlers) (echoSession, error) {
 		mu.Lock()
-		sessions = append(sessions, ip)
+		sessions = append(sessions, ip.String())
 		mu.Unlock()
 		return &fakeSession{h: h, script: func(h echoHandlers) {
 			h.onSend(0)
@@ -121,7 +122,7 @@ func TestHostReResolvedOnAddressChange(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{Name: "Store", Host: "store.example.com"}
-		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, 0.1, newTestProbe(testInterval)) })
+		goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(testInterval)}.runDevice(ctx) })
 
 		advance(500 * time.Millisecond)
 		if got := created(); !slices.Equal(got, []string{"192.0.2.10"}) {
@@ -203,8 +204,8 @@ func TestNameOnlyReResolvedIPNot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		named := &Device{Name: "nas.lan"}
 		fixed := &Device{Name: "router", IP: "192.0.2.1"}
-		goWorker(t, func(ctx context.Context) { runDevice(ctx, named, 0.1, newTestProbe(testInterval)) })
-		goWorker(t, func(ctx context.Context) { runDevice(ctx, fixed, 0.1, newTestProbe(testInterval)) })
+		goWorker(t, func(ctx context.Context) { worker{named, 0.1, newTestProbe(testInterval)}.runDevice(ctx) })
+		goWorker(t, func(ctx context.Context) { worker{fixed, 0.1, newTestProbe(testInterval)}.runDevice(ctx) })
 		advance(2500 * time.Millisecond)
 	})
 

@@ -5,6 +5,7 @@ package monitor
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"sync"
 	"syscall"
 	"testing"
@@ -51,7 +52,7 @@ func (r *recordedEvents) waitFor(cond func(r *recordedEvents) bool) {
 
 func newTestDFSession(t *testing.T, size int, df bool, h echoHandlers) *dfSession {
 	t.Helper()
-	s, err := newDFSession("127.0.0.1", 50*time.Millisecond, ProbeOptions{Size: size, DF: df}, df, h)
+	s, err := newDFSession(netip.MustParseAddr("127.0.0.1"), 50*time.Millisecond, ProbeOptions{Size: size, DF: df}, df, h)
 	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPROTONOSUPPORT) {
 		t.Skipf("ICMP datagram socket not permitted here: %v", err)
 	}
@@ -82,21 +83,21 @@ func runSession(t *testing.T, s *dfSession) func() {
 
 func TestDarwinSessionSelection(t *testing.T) {
 	h := (&recordedEvents{}).handlers()
-	sess, err := newDarwinSession("127.0.0.1", time.Second, ProbeOptions{Size: DefaultSize}, h)
+	sess, err := newDarwinSession(netip.MustParseAddr("127.0.0.1"), time.Second, ProbeOptions{Size: DefaultSize}, h)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := sess.(*probing.Pinger); !ok {
 		t.Errorf("IPv4 without DF should use pro-bing, got %T", sess)
 	}
-	sess, err = newDarwinSession("::1", time.Second, ProbeOptions{Size: DefaultSize, DF: true}, h)
+	sess, err = newDarwinSession(netip.MustParseAddr("::1"), time.Second, ProbeOptions{Size: DefaultSize, DF: true}, h)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := sess.(*probing.Pinger); !ok {
 		t.Errorf("IPv6 ignores DF and should use pro-bing, got %T", sess)
 	}
-	sess, err = newDarwinSession("127.0.0.1", time.Second, ProbeOptions{Size: DefaultSize, DF: true}, h)
+	sess, err = newDarwinSession(netip.MustParseAddr("127.0.0.1"), time.Second, ProbeOptions{Size: DefaultSize, DF: true}, h)
 	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
 		t.Skipf("ICMP datagram socket not permitted here: %v", err)
 	}
@@ -108,7 +109,7 @@ func TestDarwinSessionSelection(t *testing.T) {
 		t.Fatalf("IPv4 with DF should use the darwin DF session, got %T", sess)
 	}
 	s.Stop()
-	if _, err := newDFSession("::1", time.Second, ProbeOptions{Size: DefaultSize}, true, h); err == nil {
+	if _, err := newDFSession(netip.MustParseAddr("::1"), time.Second, ProbeOptions{Size: DefaultSize}, true, h); err == nil {
 		t.Error("newDFSession should reject IPv6")
 	}
 }
@@ -191,7 +192,7 @@ func TestDarwinDFSessionStopLatency(t *testing.T) {
 		}
 		inner(seq)
 	}
-	s, err := newDFSession("127.0.0.1", 10*time.Second, ProbeOptions{Size: DefaultSize, DF: true}, true, h)
+	s, err := newDFSession(netip.MustParseAddr("127.0.0.1"), 10*time.Second, ProbeOptions{Size: DefaultSize, DF: true}, true, h)
 	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
 		t.Skipf("ICMP datagram socket not permitted here: %v", err)
 	}
@@ -254,7 +255,7 @@ func TestDarwinDFNativeEndToEnd(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		deviceWorker(ctx, d, "127.0.0.1", 0, cfg.probe)
+		worker{d, 0, cfg.probe}.deviceWorker(ctx, netip.MustParseAddr("127.0.0.1"))
 	}()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) && d.Snapshot().Snt < 3 {
