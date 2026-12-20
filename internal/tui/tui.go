@@ -3,7 +3,6 @@ package tui
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -157,102 +156,41 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // wheelRows is the number of rows each wheel notch scrolls.
 const wheelRows = 3
 
-// handleKey handles keys. With help open only ?/Esc (close), scroll keys and q/Ctrl+C (quit) work;
-// all others are ignored so r cannot reset stats by accident while reading help. With the preset menu open, menuKey handles keys.
-// Stats-clearing keys (destructiveKeys) need two presses within confirmWindow (see confirm.go);
-// any other key cancels a pending confirmation.
+// handleKey handles keys through the bindings table (bindings.go). Global bindings (q/Ctrl+C) work on every screen.
+// With the preset menu open, menuKey handles keys. With help open only ?/Esc (close) and scroll keys work;
+// all others are ignored so r cannot reset stats by accident while reading help.
+// Destructive bindings need two presses within confirmWindow (see confirm.go); any other key cancels a pending confirmation.
 func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := normalizeKey(msg.String())
-	if key == "q" || key == "ctrl+c" {
-		return m, tea.Quit
+	b, bound := lookupBinding(key)
+	if bound && b.global {
+		cmd := b.run(&m, key)
+		return m, cmd
 	}
 	armed := m.confirm
 	m.confirm = confirmState{}
 	if m.menu.open {
 		return m.menuKey(key)
 	}
-	if key == "?" {
-		m.help = !m.help
-		m.helpOff = 0
-		return m, nil
-	}
 	if m.help {
-		if key == "esc" {
-			m.help = false
+		if key == "?" || key == "esc" {
+			m.help, m.helpOff = false, 0
 		} else if off, ok := scrollTo(key, m.helpOff, m.visibleRows(), m.helpLineCount()); ok {
 			m.helpOff = m.clampHelp(off)
 		}
 		return m, nil
 	}
-	if off, ok := scrollTo(key, m.offset, m.visibleRows(), len(m.cfg.Devices)); ok {
-		m.offset = m.clampOffset(off)
-		return m, nil
-	}
-	if slices.Contains(destructiveKeys, key) {
-		return m.guard(key, armed)
-	}
-	switch key {
-	case "tab":
-		m.cols = (m.cols + 1) % colModes
-	case "l":
-		m.loss = (m.loss + 1) % lossModes
-	case "s":
-		// the sort reorders the whole list; go back to the top to see the worst targets
-		m.sort, m.sortAsc = nextSort(m.sort, m.sortAsc, 1)
-		m.offset = 0
-	case "S":
-		m.sort, m.sortAsc = nextSort(m.sort, m.sortAsc, -1)
-		m.offset = 0
-	case "m":
-		// Mouse is not captured by default: selecting and copying text matters more than the wheel. When on, the wheel scrolls but selecting by drag needs a modifier key.
-		m.mouseOn = !m.mouseOn
-		if m.mouseOn {
-			return m, tea.EnableMouseCellMotion
-		}
-		return m, tea.DisableMouse
-	case "z":
-		// while frozen the spinner tick chain stops at the next spinMsg; on unfreeze restart it if targets still wait
-		if m.frozen == nil {
-			m.frozen = freeze(m.cfg.Devices)
-		} else {
-			m.frozen = nil
-			cmd := m.startSpinner()
-			return m, cmd
-		}
-	case "c":
-		// only changes coloring; stats are not reset
-		m.pal = (m.pal + 1) % palettes
-	case "i", "I":
-		// i goes longer, I goes shorter, stopping at both ends; stats are not reset
-		dir := 1
-		if key == "I" {
-			dir = -1
-		}
-		m.setInterval(nextInterval(m.cfg.CurrentInterval(), dir))
-	case "o":
-		m.openMenu()
+	switch {
+	case !bound:
+	case b.scroll != nil:
+		m.offset = m.clampOffset(b.scroll(key, m.offset, m.visibleRows(), len(m.cfg.Devices)))
+	case b.destructive():
+		return m.guard(b, key, armed)
+	case b.run != nil:
+		cmd := b.run(&m, key)
+		return m, cmd
 	}
 	return m, nil
-}
-
-// scrollTo returns the position after a scroll key, before range correction (page is the lines per page, last is End's target);
-// ok is false for a non-scroll key. Data rows, help and the preset menu cursor share the same keys.
-func scrollTo(key string, off, page, last int) (int, bool) {
-	switch key {
-	case "up", "k":
-		return off - 1, true
-	case "down", "j":
-		return off + 1, true
-	case "pgup", "b":
-		return off - page, true
-	case "pgdown", "f", " ":
-		return off + page, true
-	case "home", "g":
-		return 0, true
-	case "end", "G":
-		return last, true
-	}
-	return off, false
 }
 
 // resetStats clears every target's stats and ends active flashes.

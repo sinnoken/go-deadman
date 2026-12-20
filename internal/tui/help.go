@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -13,29 +12,13 @@ import (
 
 const helpKeyW = 22 // width of the key column
 
-// helpKeys returns the help entries.
+// helpKeys returns the help rows (key, description), one per binding in table order.
 func helpKeys() [][2]string {
-	sortHelp := fmt.Sprintf("Next / previous sort: none, LOSS %[1]s%[2]s, RTT %[1]s%[2]s, AVG %[1]s%[2]s, JIT %[1]s%[2]s (%[1]s worst first, %[2]s best first)", glyphs.sortDesc, glyphs.sortAsc)
-	return [][2]string{
-		{"? / Esc", "Show / close this help; the scroll keys below scroll it, other keys are ignored here"},
-		{"q / Ctrl+C", "Quit"},
-		{"Tab", "Cycle name columns: HOSTNAME+ADDRESS, HOSTNAME, ADDRESS"},
-		{"l", "Cycle loss column: LOSS50, LOSS, LOST/SNT"},
-		{"s / S", sortHelp},
-		{"r", "Reset statistics of all targets; press twice within 2 s (the footer asks first)"},
-		{"p / P", "Next / previous probe size, stopping at the ends; press twice (resets statistics)"},
-		{"d", "Don't fragment (IPv4): oversized probes fail as FRAG; press twice (resets statistics)"},
-		{"i / I", "Next / previous probe interval, stopping at the ends (keeps statistics)"},
-		{"c", "Cycle latency colors: relative, classic, colorblind"},
-		{"z", "Freeze / resume the display (probing continues); handy for copying or screenshots"},
-		{"m", "Mouse capture on / off (off by default so text can be selected); on lets the wheel scroll"},
-		{"o", "Switch preset: " + glyphs.up + glyphs.down + " select, Enter switch (statistics restart), Esc close"},
-		{glyphs.up + " " + glyphs.down + " / k j", "Scroll one row"},
-		{"PgUp PgDn / b f Space", "Scroll one page"},
-		{"Home End / g G", "Jump to top / bottom"},
-		{"Mouse wheel", "Scroll 3 rows (after m turns mouse capture on)"},
-		{"Input method", "Full-width and Zhuyin keys work; while it is composing, keys do not reach the app (switch to English)"},
+	rows := make([][2]string, len(bindings))
+	for i, b := range bindings {
+		rows[i] = [2]string{b.help, b.desc}
 	}
+	return rows
 }
 
 // helpMinDescW is the minimum description width; if it does not fit after the key column, the key takes its own line and the description is indented below.
