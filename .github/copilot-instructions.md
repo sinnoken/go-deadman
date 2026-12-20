@@ -209,16 +209,15 @@ reports the module version from build info.
     teal (73)/violet (177). `classic` keeps absolute <50/<150 ms
     green/yellow/red. Loss, FAIL and FRAG are red in every palette. The
     baseline is computed once per row per frame (`paintFor`).
-  - `glyphs.go` — every non-ASCII glyph on screen (`▁…█`, `─│╭╮╰╯`, `▼▲`,
-    `↑↓`, `±`, `—`) is East Asian Ambiguous width, which legacy conhost with
-    a CJK code page draws 2 cells wide (issue #12), so it comes from a
+  - `glyphs.go` — every non-ASCII glyph on screen (`▁…█`, `─│┌┐└┘`, `▼▲`,
+    `↑↓`, `±`, `—`) is East Asian Ambiguous width, so it comes from a
     `glyphSet` (`unicode` or `ascii`; never write these runes directly).
+    Box corners are square because Windows console fonts lack the arc
+    corners and fall back to a wide font that wraps menu rows (issue #63).
     `ascii`: `-` `|` `+` rules and corners, `v`/`^` sort marks and arrows,
     `+/-`, `-`, HISTORY `_ . : - = + *` with a red `X` for loss. `-glyphs` /
-    `glyphs:` (flag wins); `main` resolves `auto` with `tui.ResolveGlyphs`
-    (ascii on Windows without `WT_SESSION`/`TERM_PROGRAM` when
-    `GetConsoleOutputCP` is 932/936/949/950; seams `hostOS`, `getenv`,
-    `consoleOutputCP`), `tui.New` never detects, and the result carries over
+    `glyphs:` (flag wins); `auto` always resolves to `unicode` through
+    `tui.ResolveGlyphs` (ascii is opt-in, never detected), and the result carries over
     preset switches. `forEachModeView` enumerates every mode for the width
     tests, including one that renders normally and measures with `uniseg.StringWidth`
     at `EastAsianAmbiguousWidth = 2` (`conhostWidth`); `lipgloss.Width` ignores

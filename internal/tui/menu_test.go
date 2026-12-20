@@ -72,7 +72,7 @@ func TestMenuOpenClose(t *testing.T) {
 		t.Fatalf("o should open the menu on the current preset: %+v calls %d", m.menu, *calls)
 	}
 	v := m.View()
-	for _, want := range []string{"╭─ Presets ", "* p02", "Preset number 4", "↑↓: select  Enter: switch  Esc: close"} {
+	for _, want := range []string{"┌─ Presets ", "* p02", "Preset number 4", "↑↓: select  Enter: switch  Esc: close"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("menu view lacks %q:\n%s", want, v)
 		}
@@ -174,7 +174,7 @@ func TestMenuNavigation(t *testing.T) {
 			t.Fatalf("after %v: %q not visible:\n%s", s.key, name, v)
 		}
 		off := keepVisible(m.menu.offset, m.menu.cursor, page, 30)
-		if want := fmt.Sprintf(" Rows %d-%d/30 ─╯", off+1, off+page); !strings.Contains(v, want) {
+		if want := fmt.Sprintf(" Rows %d-%d/30 ─┘", off+1, off+page); !strings.Contains(v, want) {
 			t.Fatalf("after %v: bottom border lacks %q:\n%s", s.key, want, v)
 		}
 	}
@@ -314,7 +314,7 @@ func TestMenuFitsScreen(t *testing.T) {
 				}
 			}
 			box := width >= menuMinW && height >= menuMinH
-			if got := strings.Contains(v, "╭─ Presets "); got != box {
+			if got := strings.Contains(v, "┌─ Presets "); got != box {
 				t.Fatalf("%dx%d: box drawn %v, want %v:\n%s", width, height, got, box, v)
 			}
 			if !box && !strings.Contains(v, "PRESETS") {
@@ -337,7 +337,7 @@ func TestMenuFullScreenScrolls(t *testing.T) {
 	m = press(m, "end")
 	v := m.View()
 	rows := m.visibleRows()
-	if !strings.Contains(v, ">   p29") || !strings.Contains(footerOf(v), fmt.Sprintf("Rows %d-30/30", 31-rows)) || strings.Contains(v, "╭") {
+	if !strings.Contains(v, ">   p29") || !strings.Contains(footerOf(v), fmt.Sprintf("Rows %d-30/30", 31-rows)) || strings.Contains(v, "┌") {
 		t.Errorf("full-screen list should scroll to the cursor:\n%s", v)
 	}
 	if strings.Contains(v, "Lumen") {
@@ -443,6 +443,51 @@ func TestHelpListsNewKeys(t *testing.T) {
 	for _, want := range []string{"i / I", "probe interval", "Switch preset"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("help lacks %q", want)
+		}
+	}
+}
+
+// Every menu line must keep the width of the dashboard line it replaces, so the renderer's
+// per-line diff stays aligned (issue #63); corners are square (┌┐└┘).
+func TestMenuLineWidths(t *testing.T) {
+	for g := range glyphModes {
+		set := g.set()
+		if g == glyphUnicode && set.topL+set.topR+set.bottomL+set.bottomR != "┌┐└┘" {
+			t.Errorf("unicode corners = %q%q%q%q, want ┌┐└┘", set.topL, set.topR, set.bottomL, set.bottomR)
+		}
+		for _, width := range []int{menuMinW, 60, 80, 100, 120, 200} {
+			for _, height := range []int{menuMinH, 20, 40} {
+				m := menuModel(t, width, height, 30, "p05")
+				m.glyphs = g
+				m = press(m, "o")
+				w, h, ok := m.menuBox()
+				if !ok {
+					t.Fatalf("%s %dx%d: no box", g.name(), width, height)
+				}
+				for _, l := range m.boxLines(w, h) {
+					if lw := lipgloss.Width(l); lw != w {
+						t.Fatalf("%s %dx%d: box line is %d cells, want %d: %q", g.name(), width, height, lw, w, l)
+					}
+				}
+				base := strings.Split(m.dashboard(false), "\n")
+				if pad := height - len(base); pad > 0 {
+					base = slices.Insert(base, len(base)-1, make([]string, pad)...)
+				}
+				x, y := (width-w)/2, (height-h)/2
+				lines := strings.Split(m.View(), "\n")
+				if len(lines) != height {
+					t.Fatalf("%s %dx%d: %d lines", g.name(), width, height, len(lines))
+				}
+				for i, l := range lines {
+					want := lipgloss.Width(base[i])
+					if i >= y && i < y+h {
+						want = max(want, x+w)
+					}
+					if got := lipgloss.Width(l); got != want || got > width {
+						t.Fatalf("%s %dx%d: line %d is %d cells, want %d: %q", g.name(), width, height, i, got, want, l)
+					}
+				}
+			}
 		}
 	}
 }

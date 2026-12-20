@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -60,62 +59,11 @@ func TestGlyphSets(t *testing.T) {
 	}
 }
 
-// setDetection 替換偵測用的替換點，測試結束後還原
-func setDetection(t *testing.T, goos string, env map[string]string, cp uint32) {
-	t.Helper()
-	oldOS, oldEnv, oldCP := hostOS, getenv, consoleOutputCP
-	t.Cleanup(func() { hostOS, getenv, consoleOutputCP = oldOS, oldEnv, oldCP })
-	hostOS = goos
-	getenv = func(k string) string { return env[k] }
-	consoleOutputCP = func() uint32 { return cp }
-}
-
-func TestLegacyCJKConsole(t *testing.T) {
-	cases := []struct {
-		goos string
-		env  map[string]string
-		cp   uint32
-		want bool
-	}{
-		{"windows", nil, 950, true},
-		{"windows", nil, 932, true},
-		{"windows", nil, 936, true},
-		{"windows", nil, 949, true},
-		{"windows", nil, 437, false},
-		{"windows", nil, 65001, false}, // chcp 65001：UTF-8
-		{"windows", nil, 0, false},     // 沒有主控台
-		{"windows", map[string]string{"WT_SESSION": "abc"}, 950, false},
-		{"windows", map[string]string{"TERM_PROGRAM": "vscode"}, 950, false},
-		{"linux", nil, 950, false},
-		{"darwin", nil, 950, false},
-	}
-	for _, c := range cases {
-		setDetection(t, c.goos, c.env, c.cp)
-		if got := legacyCJKConsole(); got != c.want {
-			t.Errorf("%s env %v cp %d: got %v, want %v", c.goos, c.env, c.cp, got, c.want)
+func TestResolveGlyphs(t *testing.T) {
+	for in, want := range map[string]string{"": "unicode", "auto": "unicode", "unicode": "unicode", "ascii": "ascii"} {
+		if got := ResolveGlyphs(in); got != want {
+			t.Errorf("ResolveGlyphs(%q) = %q, want %q", in, got, want)
 		}
-		wantName := "unicode"
-		if c.want {
-			wantName = "ascii"
-		}
-		for _, mode := range []string{"", "auto"} {
-			if got := ResolveGlyphs(mode); got != wantName {
-				t.Errorf("%s env %v cp %d: ResolveGlyphs(%q) = %q, want %q", c.goos, c.env, c.cp, mode, got, wantName)
-			}
-		}
-		// 明確指定時不偵測
-		for _, mode := range []string{"unicode", "ascii"} {
-			if got := ResolveGlyphs(mode); got != mode {
-				t.Errorf("ResolveGlyphs(%q) = %q", mode, got)
-			}
-		}
-	}
-}
-
-func TestConsoleCP(t *testing.T) {
-	cp := consoleCP()
-	if runtime.GOOS != "windows" && cp != 0 {
-		t.Errorf("consoleCP on %s = %d, want 0", runtime.GOOS, cp)
 	}
 }
 
