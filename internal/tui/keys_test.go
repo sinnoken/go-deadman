@@ -14,7 +14,7 @@ func TestNormalizeKey(t *testing.T) {
 	for in, want := range map[string]string{
 		"ｚ": "z", "ｑ": "q", "Ｐ": "P", "？": "?", "　": " ",
 		"ㄈ": "z", "ㄩ": "m", "ㄤ": ";", "ㄅ": "1",
-		// 會破壞狀態的鍵不對應（倚天、許氏配置的位置不同）：ㄆ q、ㄐ r、ㄣ p、ㄎ d
+		// keys that would damage state stay unmapped (Eten and Hsu layouts differ): ㄆ q, ㄐ r, ㄣ p, ㄎ d
 		"ㄆ": "ㄆ", "ㄐ": "ㄐ", "ㄣ": "ㄣ", "ㄎ": "ㄎ",
 		"z": "z", "up": "up", "ctrl+c": "ctrl+c", "中": "中", "": "",
 	} {
@@ -26,7 +26,7 @@ func TestNormalizeKey(t *testing.T) {
 
 func TestInputMethodKeysAct(t *testing.T) {
 	m := testModel(t, 120)
-	// 全形 q 能結束程式
+	// full-width q quits
 	for _, k := range []string{"ｑ"} {
 		if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}); cmd == nil {
 			t.Errorf("%q should quit", k)
@@ -34,11 +34,11 @@ func TestInputMethodKeysAct(t *testing.T) {
 			t.Errorf("%q should quit", k)
 		}
 	}
-	// 注音 ㄈ（z 的位置）凍結畫面
+	// Zhuyin ㄈ (z's position) freezes the view
 	if m2 := press(m, "ㄈ"); m2.frozen == nil {
 		t.Error("ㄈ should act as z")
 	}
-	// 注音 ㄆ 不會結束程式：倚天配置下它在 p 鍵上
+	// Zhuyin ㄆ does not quit: on the Eten layout it sits on the p key
 	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("ㄆ")}); cmd != nil {
 		if _, ok := cmd().(tea.QuitMsg); ok {
 			t.Error("ㄆ must not quit")
@@ -68,7 +68,7 @@ func TestFreezeKeepsDisplay(t *testing.T) {
 	}
 	before := m.View()
 
-	// 探測照常進行，但凍結的畫面不變
+	// probing continues but the frozen view does not change
 	d := m.cfg.Devices[0]
 	for range 20 {
 		d.UpdateStats(999, true, true)
@@ -77,13 +77,13 @@ func TestFreezeKeepsDisplay(t *testing.T) {
 		t.Error("a frozen display must not change when new results arrive")
 	}
 
-	// 凍結中按 r：統計清空，畫面也要反映
+	// r while frozen: stats clear and the view must reflect it
 	m = pressTwice(m, "r")
 	if s := m.frozen[d]; s.Snt != 0 {
 		t.Errorf("r while frozen should show the reset: Snt=%d", s.Snt)
 	}
 
-	// 凍結中改封包大小：與 r 一樣，畫面換成重設後的統計
+	// changing packet size while frozen: like r, the view switches to the reset stats
 	for range 5 {
 		d.UpdateStats(999, true, true)
 	}
@@ -110,7 +110,7 @@ func TestSortCycle(t *testing.T) {
 	if m = press(m, "s"); m.sort != sortConfig || m.sortAsc {
 		t.Fatalf("s after JIT▲ should return to config order: %v %v", m.sort, m.sortAsc)
 	}
-	// S 反向走同一個循環
+	// S walks the same cycle in reverse
 	for i := len(seq) - 1; i >= 0; i-- {
 		m = press(m, "S")
 		if !strings.Contains(m.View(), seq[i]) {
@@ -125,7 +125,7 @@ func TestSortCycle(t *testing.T) {
 func TestSortAvgJitAndDirection(t *testing.T) {
 	m := testModel(t, 160)
 	d := m.cfg.Devices
-	fast, slow, none := d[0], d[1], d[3] // d[3]：DNS 失敗，沒有任何 RTT
+	fast, slow, none := d[0], d[1], d[3] // d[3]: DNS failure, no RTT at all
 	fast.ResetStats()
 	slow.ResetStats()
 	for _, rtt := range []float64{10, 12, 10, 12} {
@@ -155,7 +155,7 @@ func TestSortAvgJitAndDirection(t *testing.T) {
 	}
 }
 
-// headerOf 回傳表頭那一行（狀態列之後）；頁尾的 "Sort: X▼" 也含標記，所以只看表頭
+// headerOf returns the header line (after the status line); the footer's "Sort: X▼" also has the marker, so only the header is checked.
 func headerOf(view string) string { return strings.Split(view, "\n")[1] }
 
 func TestSortMarkOnHeader(t *testing.T) {
@@ -181,7 +181,7 @@ func TestReverseSortScrollsToTop(t *testing.T) {
 
 func TestFrozenRowsDoNotFlash(t *testing.T) {
 	m := testModel(t, 120)
-	next, _ := m.Update(dataMsg{}) // d[1]、d[3] 第一次結果是失敗 → 開始閃爍
+	next, _ := m.Update(dataMsg{}) // the first results of d[1] and d[3] are failures, so flashing starts
 	m = next.(model)
 	d := m.cfg.Devices[1]
 	if m.flashFor(d, m.clock()) == flashNone {
@@ -189,7 +189,7 @@ func TestFrozenRowsDoNotFlash(t *testing.T) {
 	}
 	m = press(m, "z")
 	plain := m
-	plain.flashes = nil // 同一個凍結畫面，但沒有任何閃爍
+	plain.flashes = nil // same frozen view, but no flashes
 	if m.View() != plain.View() {
 		t.Error("frozen rows must not flash")
 	}
@@ -219,7 +219,7 @@ func TestHelpListsFreezeMouseSort(t *testing.T) {
 func TestViewFitsWidthFrozenAndAscending(t *testing.T) {
 	for w := 20; w <= 200; w++ {
 		m := press(testModel(t, w), "z")
-		for range 9 { // 走完整個排序循環，含每欄的 ▲
+		for range 9 { // walk the whole sort cycle, including each column's ▲
 			m = press(m, "s")
 			for i, line := range strings.Split(m.View(), "\n") {
 				if lw := lipgloss.Width(line); lw > w {
@@ -230,26 +230,26 @@ func TestViewFitsWidthFrozenAndAscending(t *testing.T) {
 	}
 }
 
-// LOSS 同值（0%）時以 AVG 決定順序，而不是每秒跳動的最近一次 RTT
+// when LOSS ties (0%), AVG decides the order, not the latest RTT, which jumps every second
 func TestSortTieBreakers(t *testing.T) {
 	steadySlow := monitor.Snapshot{Snt: 50, HasRTT: true, LastRTT: 5, AvgRTT: 80}
 	steadyFast := monitor.Snapshot{Snt: 50, HasRTT: true, LastRTT: 90, AvgRTT: 10}
 	if c := sortLoss.compare(steadySlow, steadyFast, lossWindow); c >= 0 {
 		t.Errorf("LOSS tie: higher AVG should be worse even with a lower last RTT, got %d", c)
 	}
-	// AVG 同值時有丟包者較差
+	// when AVG ties, the row with loss is worse
 	lossy := monitor.Snapshot{Snt: 2, Loss: 1, LossRate: 50, HasRTT: true, AvgRTT: 30}
 	clean := monitor.Snapshot{Snt: 2, LossRate: 0, HasRTT: true, AvgRTT: 30}
 	if c := sortAvg.compare(lossy, clean, lossTotal); c >= 0 {
 		t.Errorf("AVG tie: the target with loss should be worse, got %d", c)
 	}
-	// JIT 同值時比 AVG
+	// when JIT ties, compare AVG
 	a := monitor.Snapshot{HasRTT: true, HasJitter: true, Jitter: 2, AvgRTT: 50}
 	b := monitor.Snapshot{HasRTT: true, HasJitter: true, Jitter: 2, AvgRTT: 20}
 	if c := sortJit.compare(a, b, lossWindow); c >= 0 {
 		t.Errorf("JIT tie: higher AVG should be worse, got %d", c)
 	}
-	// 全部相同 → 0，由穩定排序維持設定順序
+	// all equal gives 0, and the stable sort keeps config order
 	if c := sortLoss.compare(clean, clean, lossWindow); c != 0 {
 		t.Errorf("identical rows must compare equal, got %d", c)
 	}
