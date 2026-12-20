@@ -15,14 +15,14 @@ import (
 	"github.com/sinnoken/go-deadman/internal/monitor"
 )
 
-// 總覽 internet 與區網範本 tasks 沒有單一驗證來源（tasks 的目標在使用者區網內），
-// 因此不要求檔頭說明與驗證日期；其餘專題 preset 一律要有。
+// The overview internet and LAN template tasks have no single verification source (tasks targets sit on the user's LAN),
+// so they need no header description or verification date; all other themed presets do.
 var headerExempt = map[string]bool{"internet": true, "tasks": true}
 
 var verifiedLine = regexp.MustCompile(`^# 驗證：(\d{4}-\d{2}-\d{2})，`)
 
-// presetFile 只列出允許的鍵；搭配 KnownFields 讓拼錯的鍵（例如 hots:）直接失敗，
-// 否則 LoadConfig 會靜默忽略，改去解析 name
+// presetFile lists only allowed keys; with KnownFields a misspelled key (e.g. hots:) fails instead of
+// LoadConfig silently ignoring it and resolving name.
 type presetFile struct {
 	Description string  `yaml:"description"`
 	Interval    string  `yaml:"interval"`
@@ -42,12 +42,12 @@ func TestPresetFilesFollowRules(t *testing.T) {
 	for _, n := range Names() {
 		data, _ := Get(n)
 
-		// 名稱：執行檔名比對會先轉小寫，所以只允許小寫英數與連字號
+		// name: exe-name matching lowercases first, so only lowercase alphanumerics and hyphens are allowed
 		if !nameRule.MatchString(n) {
 			t.Errorf("%s: name must match %s", n, nameRule)
 		}
 
-		// 不認得的鍵
+		// unknown keys
 		dec := yaml.NewDecoder(bytes.NewReader(data))
 		dec.KnownFields(true)
 		var pf presetFile
@@ -55,7 +55,7 @@ func TestPresetFilesFollowRules(t *testing.T) {
 			t.Errorf("%s: %v", n, err)
 		}
 
-		// 檔頭：第一行是中文說明註解，接著有驗證日期註解，日期不可在未來
+		// header: line 1 is the Chinese description comment, then the verification date comment; the date must not be in the future
 		if !headerExempt[n] {
 			lines := strings.Split(string(data), "\n")
 			if len(lines) < 2 || !strings.HasPrefix(lines[0], "# ") || !hasHan(lines[0]) {
@@ -76,7 +76,7 @@ func TestPresetFilesFollowRules(t *testing.T) {
 			}
 		}
 
-		// 重複目標：主機名稱不分大小寫、IP 正規化後比較（2001:db8::1 與 2001:0db8::1 相同）
+		// duplicate targets: hosts compare case-insensitively, IPs after normalization (2001:db8::1 equals 2001:0db8::1)
 		seen := map[string]bool{}
 		for _, d := range pf.Devices {
 			key := strings.ToLower(strings.TrimSpace(d.Host))
@@ -97,7 +97,7 @@ func TestPresetFilesFollowRules(t *testing.T) {
 			seen[key] = true
 		}
 
-		// ipv6 preset 的每個目標都要直接寫 IPv6 位址（名稱解析會優先取 IPv4）
+		// ipv6 preset: every target must be a literal IPv6 address (name resolution prefers IPv4)
 		if n == "ipv6" {
 			for _, d := range pf.Devices {
 				if strings.HasPrefix(strings.TrimSpace(d.Name), "---") {
@@ -120,7 +120,7 @@ func hasHan(s string) bool {
 	return false
 }
 
-// README 的 Presets 表格與總數要與內嵌的 preset 一致（名稱、說明、目標數）
+// The README Presets table and total must match the embedded presets (name, description, target count).
 func TestReadmePresetTable(t *testing.T) {
 	readme, err := os.ReadFile("../README.md")
 	if err != nil {
@@ -173,12 +173,12 @@ func TestUnknownKeyIsRejected(t *testing.T) {
 	}
 }
 
-// 群組名稱（"--- Tier-1 backbone"）的上限；畫面上當群組標題顯示，太長會被截斷
+// Maximum group name length ("--- Tier-1 backbone"); shown as a group heading in the UI, so long names are truncated.
 const maxSeparatorLabel = 24
 
-// separatorLabelProblems 檢查分隔列的群組名稱：有分隔列的 preset 每一列都要有名稱
-// （不可混用有名稱與純 "---"），名稱為可列印 ASCII、不超過 maxSeparatorLabel 字元、
-// 同一份 preset 內不可重複
+// separatorLabelProblems checks separator group names: in a preset with separators every row needs a name
+// (no mixing named and bare "---"), printable ASCII, at most maxSeparatorLabel characters,
+// and unique within the preset.
 func separatorLabelProblems(devices []*monitor.Device) []string {
 	var problems []string
 	seps, labelled := 0, 0

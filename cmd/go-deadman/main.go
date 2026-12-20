@@ -1,4 +1,4 @@
-// go-deadman：多目標 ICMP 延遲、jitter 與丟包監控 TUI
+// go-deadman: multi-target ICMP latency, jitter and loss monitor TUI
 package main
 
 //go:generate go-winres make --in ../../winres/winres.json --product-version=git-tag --file-version=git-tag
@@ -23,15 +23,15 @@ import (
 	"github.com/sinnoken/go-deadman/presets"
 )
 
-// version 於 CI 建置時以 -ldflags "-X main.version=..." 覆寫為 tag 名稱；
-// 未覆寫時保持 devVersion，由 resolveVersion 改用 build info 的模組版本
+// version is overridden at CI build time via -ldflags "-X main.version=...";
+// when left at devVersion, resolveVersion falls back to the build-info module version.
 var version = devVersion
 
 const devVersion = "dev"
 
-// resolveVersion：ldflags 有設定就用；否則採用 build info 的模組版本——
-// 在 git checkout 內建置時是 Go 由 VCS 產生的 pseudo-version（有未提交改動時帶 +dirty）；
-// 沒有 VCS 資訊（-buildvcs=false、原始碼壓縮檔）時為 "(devel)"，與空字串一樣改回 dev
+// resolveVersion prefers ldflags; otherwise the build-info module version (a VCS
+// pseudo-version in a git checkout, with +dirty for uncommitted changes).
+// "(devel)" (no VCS info) and "" fall back to dev.
 func resolveVersion(ldflags, buildInfo string) string {
 	if ldflags != "" && ldflags != devVersion {
 		return ldflags
@@ -42,7 +42,7 @@ func resolveVersion(ldflags, buildInfo string) string {
 	return devVersion
 }
 
-// buildInfoVersion 回傳執行檔內嵌的主模組版本，讀不到時回傳空字串
+// buildInfoVersion returns the embedded main module version, or "" if unavailable.
 func buildInfoVersion() string {
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		return bi.Main.Version
@@ -50,9 +50,9 @@ func buildInfoVersion() string {
 	return ""
 }
 
-// presetFromExe 讓改名為 go-deadman-<preset>(.exe) 的執行檔預設使用該 preset，
-// 方便在 Windows 上直接雙擊執行不同清單。多個名稱都符合時取最長者，
-// 否則 go-deadman-root-dns 會被 dns 搶先比對到
+// presetFromExe selects a preset from an executable renamed go-deadman-<preset>(.exe),
+// so Windows users can double-click per-list copies. The longest match wins,
+// otherwise go-deadman-root-dns would match dns first.
 func presetFromExe(exe string, names []string) string {
 	base := strings.ToLower(strings.TrimSuffix(filepath.Base(exe), filepath.Ext(exe)))
 	best := ""
@@ -64,7 +64,7 @@ func presetFromExe(exe string, names []string) string {
 	return best
 }
 
-// choosePreset 的優先順序：-preset 參數 > 執行檔名稱 > presets.Default
+// choosePreset priority: -preset flag > executable name > presets.Default.
 func choosePreset(flagValue, exe string) string {
 	if flagValue != "" {
 		return flagValue
@@ -75,7 +75,7 @@ func choosePreset(flagValue, exe string) string {
 	return presets.Default
 }
 
-// presetInfos 載入每個內嵌的 preset，回傳名稱、目標數與說明；-list-presets 與畫面的 preset 選單共用
+// presetInfos loads every embedded preset (name, target count, description); shared by -list-presets and the TUI menu.
 func presetInfos() ([]tui.PresetInfo, error) {
 	names := presets.Names()
 	out := make([]tui.PresetInfo, 0, len(names))
@@ -99,7 +99,7 @@ func presetInfos() ([]tui.PresetInfo, error) {
 	return out, nil
 }
 
-// writePresetList 輸出「名稱  目標數  說明」，名稱欄依最長名稱對齊
+// writePresetList prints "name  targets  description", aligning the name column.
 func writePresetList(w io.Writer) error {
 	infos, err := presetInfos()
 	if err != nil {
@@ -121,21 +121,21 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Args[0], os.Stdout, os.Stderr, realUI, 2*time.Second))
 }
 
-// realUI 以全螢幕模式執行畫面，直到使用者離開，回傳結束時的 model
+// realUI runs the full-screen TUI until the user quits and returns the final model.
 func realUI(m tea.Model) (tea.Model, error) {
-	// 預設不開滑鼠回報，終端機可直接拖曳選取文字；需要滾輪時在畫面中按 m 開啟。
-	// 輸出包上同步輸出序列，支援的終端機整批呈現每個畫面、不會撕裂（見 tui.SyncOutput）
+	// Mouse reporting is off by default so terminal text selection works; press m in the UI for the wheel.
+	// Output is wrapped in synchronized-output sequences so supporting terminals do not tear (see tui.SyncOutput).
 	return tea.NewProgram(m, tea.WithAltScreen(), tea.WithOutput(tui.NewSyncOutput(os.Stdout))).Run()
 }
 
-// shutdown 等待 worker 停止，最多 timeout；測試替換它以確認每次切換 preset 都有等待
+// shutdown waits up to timeout for workers to stop; tests replace it to verify every preset switch waits.
 var shutdown = waitTimeout
 
-// run 是 main 的本體，回傳結束代碼；參數與輸出都由呼叫端提供以便測試。
-// ui 負責執行畫面並阻塞到結束，回傳結束時的 model；shutdownTimeout 是每次停止 worker 時等待的上限。
-// 使用者在畫面中選了另一個 preset 時，停止目前的 worker、載入該 preset 後再次執行 ui。
+// run is the body of main and returns the exit code; args and streams are injected for tests.
+// ui runs the TUI and blocks until exit, returning the final model; shutdownTimeout bounds each worker stop.
+// If the user picks another preset in the UI, stop the workers, load it and run ui again.
 func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model) (tea.Model, error), shutdownTimeout time.Duration) int {
-	// 參數說明、錯誤與警告訊息都與畫面、README 一致使用英文
+	// Help, errors and warnings are English, consistent with the UI and README.
 	fs := flag.NewFlagSet(exe, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
@@ -168,10 +168,9 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 		return 0
 	}
 
-	// 每次載入（含執行中切換 preset）都重新套用命令列的 -size／-df／-palette／-glyphs，
-	// 並把 glyphs 的 auto 解析成具體的字元集
-	// 未知鍵的警告：載入時印在 stderr、顯示在畫面狀態列（notice），畫面結束後再印一次，
-	// 因為全螢幕畫面關閉後 stderr 的第一次輸出早已被捲走
+	// Every load (including preset switches) reapplies -size/-df/-palette/-glyphs and resolves glyphs auto to a concrete set.
+	// Unknown-key warning: printed to stderr on load and shown in the status line (notice), then printed again
+	// after the TUI exits because the first stderr output is scrolled away by the alt screen.
 	var warning, notice string
 	load := func(path, preset string) (monitor.Config, error) {
 		cfg, keys, err := loadConfig(path, preset)
@@ -212,13 +211,13 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 		wait := cfg.Start(ctx)
 
 		final, runErr := ui(tui.New(cfg, hostname, version, tui.WithPresets(presetInfos, preset), tui.WithNotice(notice)))
-		notice = "" // 只對 -config 檔有意義；切換到 preset 後不再顯示
+		notice = "" // only meaningful for -config; cleared after switching to a preset
 		if warning != "" {
 			_, _ = fmt.Fprint(stderr, warning)
-			warning = "" // 切換到 preset 後設定檔已不在使用，不再重印
+			warning = "" // the config file is no longer in use; do not reprint
 		}
 
-		// 停止所有 worker（含 pinger 與 ping 子行程）；最多等 shutdownTimeout
+		// Stop all workers (including pinger and ping child processes), waiting up to shutdownTimeout.
 		cancel()
 		shutdown(wait, shutdownTimeout)
 
@@ -230,7 +229,7 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 		if !ok {
 			return 0
 		}
-		// 執行中以 c、p／P／d、i／I 改變的設定沿用到新的 preset；統計從頭開始
+		// Settings changed at runtime (c, p/P, d, i/I) carry over to the new preset; stats restart.
 		keep := runtimeSettings{palette: tui.Palette(final), glyphs: tui.Glyphs(final), probe: cfg.Probe(), interval: cfg.CurrentInterval()}
 		preset = next
 		if cfg, err = load("", preset); err == nil {
@@ -243,11 +242,11 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 	}
 }
 
-// parseArgs 解析命令列；ok 為 false 時 run 應以 code 結束。
-// 與 flag.ExitOnError 相同：-h 結束代碼 0，其餘參數錯誤為 2（說明已由 fs 印出）。
-// 剩下的參數只接受一個 .yaml／.yml 檔，視同 -config（沿用 upa/deadman 以位置參數給設定檔的習慣）；
-// flag 遇到第一個非旗標參數就停止解析，所以檔名之後的旗標（go-deadman my.yaml -size 128）再解析一次。
-// 其他剩餘參數一律拒絕，以免悄悄改跑預設 preset
+// parseArgs parses the command line; when ok is false, run exits with code.
+// Like flag.ExitOnError: -h exits 0, other errors exit 2 (fs already printed the usage).
+// The only accepted positional argument is one .yaml/.yml file, treated as -config (as upa/deadman does);
+// flag stops at the first non-flag, so flags after the file name are parsed again.
+// Any other leftover argument is rejected rather than silently running the default preset.
 func parseArgs(fs *flag.FlagSet, args []string, configPath *string, stderr io.Writer) (code int, ok bool) {
 	parse := func(args []string) bool {
 		err := fs.Parse(args)
@@ -282,13 +281,13 @@ func parseArgs(fs *flag.FlagSet, args []string, configPath *string, stderr io.Wr
 	return 0, true
 }
 
-// isConfigFile 判斷位置參數是否為 YAML 設定檔（副檔名不分大小寫）
+// isConfigFile reports whether a positional argument is a YAML config file (extension is case-insensitive).
 func isConfigFile(arg string) bool {
 	ext := strings.ToLower(filepath.Ext(arg))
 	return ext == ".yaml" || ext == ".yml"
 }
 
-// formatUnknownKeys 組出未知鍵的警告（含結尾換行），例如 "warning: my.yaml: ignoring unknown keys: intervall (line 2)"
+// formatUnknownKeys builds the unknown-key warning (with trailing newline), e.g. "warning: my.yaml: ignoring unknown keys: intervall (line 2)".
 func formatUnknownKeys(path string, keys []monitor.UnknownKey) string {
 	list := make([]string, len(keys))
 	for i, k := range keys {
@@ -297,7 +296,7 @@ func formatUnknownKeys(path string, keys []monitor.UnknownKey) string {
 	return fmt.Sprintf("warning: %s: ignoring unknown keys: %s\n", path, strings.Join(list, ", "))
 }
 
-// unknownKeysNotice 是畫面狀態列上的簡短提示（純 ASCII，兩種字元集都安全）；完整清單在結束後的 stderr
+// unknownKeysNotice is the short status-line hint (pure ASCII, safe for both glyph sets); the full list goes to stderr after exit.
 func unknownKeysNotice(n int) string {
 	if n == 1 {
 		return "warning: 1 unknown config key (listed on exit)"
@@ -305,14 +304,13 @@ func unknownKeysNotice(n int) string {
 	return fmt.Sprintf("warning: %d unknown config keys (listed on exit)", n)
 }
 
-// loadConfig 讀取 path 指定的設定檔，path 為空時讀取內嵌的 preset，並驗證內容。
-// 使用者的設定檔驗證通過後，一併回傳它不認得的鍵，由呼叫端警告（stderr、畫面狀態列、結束後再印一次）；
-// 內嵌 preset 由 presets/rules_test.go 嚴格檢查，不回報
+// loadConfig reads the file at path, or the embedded preset when path is empty, and validates it.
+// For a user file it also returns the unknown keys so the caller can warn; embedded presets are checked strictly by presets/rules_test.go and report none.
 func loadConfig(path, preset string) (monitor.Config, []monitor.UnknownKey, error) {
 	var data []byte
 	source := path
 	if path != "" {
-		// #nosec G304 G703 -- 路徑由執行者以 -config 明確指定，讀取使用者指定的檔案正是此參數的用途
+		// #nosec G304 G703 -- the path is explicitly given via -config; reading it is the flag's purpose
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return monitor.Config{}, nil, fmt.Errorf("cannot read config file %s: %w", path, err)
@@ -335,15 +333,15 @@ func loadConfig(path, preset string) (monitor.Config, []monitor.UnknownKey, erro
 	return cfg, nil, nil
 }
 
-// runtimeSettings 是執行中可在畫面上改變、切換 preset 時沿用的設定
+// runtimeSettings are settings changeable in the UI that carry over across preset switches.
 type runtimeSettings struct {
 	palette  string
-	glyphs   string // 啟動時解析出的字元集；新的 preset 沿用，不重新偵測
+	glyphs   string // glyph set resolved at startup; kept by new presets, not re-detected
 	probe    monitor.ProbeOptions
 	interval time.Duration
 }
 
-// apply 把沿用的設定套到新載入、尚未啟動的 cfg；覆寫新 preset 自己的 palette:、glyphs:、size:、df:、interval:
+// apply overlays the carried settings on a freshly loaded, not yet started cfg, overriding the new preset's own palette:, glyphs:, size:, df: and interval:.
 func (s runtimeSettings) apply(cfg *monitor.Config) error {
 	if s.palette != "" {
 		cfg.Palette = s.palette
@@ -360,8 +358,8 @@ func (s runtimeSettings) apply(cfg *monitor.Config) error {
 	return nil
 }
 
-// applyProbeFlags 以 -size／-df／-timeout 覆寫設定檔的 size:／df:／timeout:，須在 cfg.Start 之前呼叫。
-// -size 0 與 -timeout 0 表示沿用設定檔；-df 只有在命令列明確給出時才覆寫，所以 -df=false 能關掉設定檔的 df: true
+// applyProbeFlags overrides size:/df:/timeout: from -size/-df/-timeout; call before cfg.Start.
+// -size 0 and -timeout 0 keep the file's value; -df overrides only when explicitly given, so -df=false can turn off df: true.
 func applyProbeFlags(cfg monitor.Config, fs *flag.FlagSet, size int, df bool, timeout time.Duration) error {
 	o := cfg.Probe()
 	if size != 0 {
@@ -387,8 +385,8 @@ func applyProbeFlags(cfg monitor.Config, fs *flag.FlagSet, size int, df bool, ti
 	return nil
 }
 
-// applyPaletteFlag 以 -palette 覆寫設定檔的 palette:。與 -df 相同，只有在命令列明確給出時才覆寫，
-// 所以明確給出的空字串也會被當成無效值，而不是悄悄沿用設定檔
+// applyPaletteFlag overrides palette: from -palette, only when explicitly given (like -df);
+// an explicit empty string is therefore invalid rather than silently ignored.
 func applyPaletteFlag(cfg *monitor.Config, fs *flag.FlagSet, palette string) error {
 	set := false
 	fs.Visit(func(f *flag.Flag) {
@@ -404,7 +402,7 @@ func applyPaletteFlag(cfg *monitor.Config, fs *flag.FlagSet, palette string) err
 	return nil
 }
 
-// applyGlyphsFlag 以 -glyphs 覆寫設定檔的 glyphs:；與 -palette 相同，只有在命令列明確給出時才覆寫
+// applyGlyphsFlag overrides glyphs: from -glyphs, only when explicitly given (like -palette).
 func applyGlyphsFlag(cfg *monitor.Config, fs *flag.FlagSet, glyphs string) error {
 	set := false
 	fs.Visit(func(f *flag.Flag) {
@@ -423,8 +421,8 @@ func applyGlyphsFlag(cfg *monitor.Config, fs *flag.FlagSet, glyphs string) error
 // resolveGlyphs maps auto to unicode; tests replace it to exercise both sets
 var resolveGlyphs = tui.ResolveGlyphs
 
-// waitTimeout 等待 wait 返回，最多等 timeout；回傳是否在時限內完成。
-// 逾時時 wait 仍在背景執行，程式隨即結束，不再等待
+// waitTimeout waits for wait to return, up to timeout, and reports whether it finished in time.
+// On timeout wait keeps running in the background and the program exits anyway.
 func waitTimeout(wait func(), timeout time.Duration) bool {
 	done := make(chan struct{})
 	go func() {
