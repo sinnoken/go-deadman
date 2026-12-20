@@ -38,7 +38,7 @@ func TestReverseLookupDoesNotDelayFirstProbe(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{IP: "192.0.2.1", Loading: true}
-		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, testInterval, 0.1, nil) })
+		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, 0.1, newTestProbe(testInterval)) })
 
 		advance(testInterval)
 		if s := d.Snapshot(); s.Snt != 1 || s.Name != "" || s.IP != "192.0.2.1" {
@@ -62,7 +62,7 @@ func TestReverseLookupStopsOnCancel(t *testing.T) {
 		d := &Device{IP: "192.0.2.3"}
 		done := make(chan struct{})
 		go func() {
-			runDevice(ctx, d, testInterval, 0.1, nil)
+			runDevice(ctx, d, 0.1, newTestProbe(testInterval))
 			close(done)
 		}()
 		advance(500 * time.Millisecond)
@@ -121,7 +121,7 @@ func TestHostReResolvedOnAddressChange(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{Name: "Store", Host: "store.example.com"}
-		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, testInterval, 0.1, nil) })
+		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, 0.1, newTestProbe(testInterval)) })
 
 		advance(500 * time.Millisecond)
 		if got := created(); !slices.Equal(got, []string{"192.0.2.10"}) {
@@ -203,8 +203,8 @@ func TestNameOnlyReResolvedIPNot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		named := &Device{Name: "nas.lan"}
 		fixed := &Device{Name: "router", IP: "192.0.2.1"}
-		goWorker(t, func(ctx context.Context) { runDevice(ctx, named, testInterval, 0.1, nil) })
-		goWorker(t, func(ctx context.Context) { runDevice(ctx, fixed, testInterval, 0.1, nil) })
+		goWorker(t, func(ctx context.Context) { runDevice(ctx, named, 0.1, newTestProbe(testInterval)) })
+		goWorker(t, func(ctx context.Context) { runDevice(ctx, fixed, 0.1, newTestProbe(testInterval)) })
 		advance(2500 * time.Millisecond)
 	})
 

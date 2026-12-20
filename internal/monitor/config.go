@@ -40,8 +40,7 @@ type Config struct {
 	DF          bool      `yaml:"df"`      // 不可分段
 	Devices     []*Device `yaml:"devices"`
 
-	interval time.Duration // 由 Interval 解析而來，經 LoadConfig 驗證
-	probe    *probeState   // 執行中可變更的 Size／DF；Size、DF 欄位只是初始值
+	probe *probeState // runtime probe settings and interval; Interval, Timeout, Size and DF are only the initial values
 }
 
 // LoadConfig 解析 YAML、套用預設值並驗證；通過後每個 Device 都已可交給 worker。
@@ -62,7 +61,6 @@ func LoadConfig(data []byte) (Config, error) {
 	if itv < minInterval {
 		return cfg, fmt.Errorf("interval %s is below the minimum %s", itv, minInterval)
 	}
-	cfg.interval = itv
 
 	if cfg.Jitter == 0 {
 		cfg.Jitter = defaultJitter
@@ -92,8 +90,7 @@ func LoadConfig(data []byte) (Config, error) {
 	if err := opts.Validate(); err != nil {
 		return cfg, err
 	}
-	cfg.probe = newProbeState(opts)
-	cfg.probe.interval = cfg.interval
+	cfg.probe = newProbeState(opts, itv)
 
 	if len(cfg.Devices) == 0 {
 		return cfg, errors.New("devices must not be empty")
@@ -137,7 +134,7 @@ func (c Config) Start(ctx context.Context) (wait func()) {
 	var wg sync.WaitGroup
 	for _, d := range c.Devices {
 		if !d.isSep {
-			wg.Go(func() { runDevice(ctx, d, c.interval, c.Jitter, c.probe) })
+			wg.Go(func() { runDevice(ctx, d, c.Jitter, c.probe) })
 		}
 	}
 	return wg.Wait

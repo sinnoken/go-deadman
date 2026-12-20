@@ -57,10 +57,10 @@ func staggerBound(interval time.Duration) time.Duration {
 // 否則每個新 session 都立即送出第一個探測，一次湧出的封包可能被限制 ICMP 速率的路由器丟掉，顯示成假的丟包。
 //
 // 等待中設定再次變更時，以最新的間隔重新抽一次延遲；所以按住 i／p 連續變更時，不會每按一次就多送一個探測。
-// ctx 取消時立即回傳 false。probe 為 nil 時永不變更，間隔為 fallback。
-func staggerWait(ctx context.Context, probe *probeState, fallback time.Duration) bool {
+// ctx 取消時立即回傳 false。
+func staggerWait(ctx context.Context, probe *probeState) bool {
 	for {
-		cur := probe.snapshot(fallback)
+		cur := probe.snapshot()
 		t := time.NewTimer(staggerDelay(staggerBound(cur.interval)))
 		select {
 		case <-ctx.Done():
@@ -120,7 +120,7 @@ var dnsRefresh = 5 * time.Minute
 //   - 只寫 ip：立即開始探測；名稱由 fillNameByPTR 在另一個 goroutine 反解，不延遲第一個探測。
 //   - host 或只寫 name：解析成功才開始探測（失敗時以退避重試），之後每 dnsRefresh 重新解析一次，
 //     目前位址不在答案中（輪替順序不算）時改探測新的優先位址（preferIPv4），見 followAddress。
-func runDevice(ctx context.Context, d *Device, interval time.Duration, jitter float64, probe *probeState) {
+func runDevice(ctx context.Context, d *Device, jitter float64, probe *probeState) {
 	d.mu.RLock()
 	name, ip, host := d.Name, d.IP, d.Host
 	d.mu.RUnlock()
@@ -133,7 +133,7 @@ func runDevice(ctx context.Context, d *Device, interval time.Duration, jitter fl
 			wg.Go(func() { fillNameByPTR(ctx, d, ip) })
 			defer wg.Wait()
 		}
-		deviceWorker(ctx, d, ip, interval, jitter, probe)
+		deviceWorker(ctx, d, ip, jitter, probe)
 		return
 	}
 
@@ -145,7 +145,7 @@ func runDevice(ctx context.Context, d *Device, interval time.Duration, jitter fl
 		return
 	}
 	followAddress(ctx, d, host, ip, func(ctx context.Context, ip string) {
-		deviceWorker(ctx, d, ip, interval, jitter, probe)
+		deviceWorker(ctx, d, ip, jitter, probe)
 	})
 }
 
@@ -232,21 +232,20 @@ func waitAddressChange(ctx context.Context, host, ip string) string {
 // 從下一輪起改用新間隔（間隔不影響 native 能否使用）。
 // 起始與每次重建前都先以 staggerWait 錯開，避免所有目標在同一刻送出。
 //
-// interval 只是 probe 為 nil（未經 LoadConfig 建立的 Config）時的間隔；否則一律以
-// probe 目前的間隔為準，在每次建立 session 或 fallback 每一輪重新讀取。
+// The interval is read from probe on every session build and every fallback round.
 //
 // native 暫時失敗（nativeFailed，例如開機、VPN 重連或喚醒時網路還沒好，第一個封包就送不出去）時，
 // fallback 跑一段時間後回到這裡重試 native，間隔從 nativeRetryMin 起倍增到 nativeRetryMax（issue #18）；
 // 開不了 socket 等長期無法使用的情況（nativeUnavailable）不重試，直到探測設定變更。
-func deviceWorker(ctx context.Context, d *Device, ip string, interval time.Duration, jitter float64, probe *probeState) {
+func deviceWorker(ctx context.Context, d *Device, ip string, jitter float64, probe *probeState) {
 	var retry time.Duration // fallback 多久後重試 native；0 表示不重試
 	for {
 		// 起始與每次重建前都錯開（見 staggerWait）
-		if !staggerWait(ctx, probe, interval) {
+		if !staggerWait(ctx, probe) {
 			return
 		}
 		started := time.Now()
-		switch runNative(ctx, d, ip, interval, probe) {
+		switch runNative(ctx, d, ip, probe) {
 		case nativeCanceled:
 			return
 		case nativeChanged:
@@ -260,7 +259,7 @@ func deviceWorker(ctx context.Context, d *Device, ip string, interval time.Durat
 			}
 			retry = nextNativeRetry(retry)
 		}
-		switch fallbackWorker(ctx, d, ip, interval, jitter, probe, retry) {
+		switch fallbackWorker(ctx, d, ip, jitter, probe, retry) {
 		case fallbackCanceled:
 			return
 		case fallbackChanged:
@@ -457,16 +456,16 @@ func permanentNativeError(err error) bool {
 }
 
 // runNative 以目前的探測設定與間隔跑一個 session，直到 ctx 取消、設定或間隔變更、或 session
-// 無法使用。interval 只在 probe 為 nil 時使用（見 deviceWorker）。
+// 無法使用。
 //
 // 變更時停止 session：Stop 到 Run 回傳之間才到的回覆照常結算，其餘仍在途的探測直接丟棄，
 // 不算已送出也不算丟包。session 停了就收不到它們的回覆，記成丟包會憑空製造丟包；
 // 而 SNT 只計已結算的探測，丟棄不會讓統計失真，只是少了變更當下的幾筆樣本。
 //   - SetProbe：統計已重設、epoch 已遞增，舊 session 的結果即使被結算也會因 epoch 不符被 record 丟棄。
 //   - SetInterval：epoch 不變、統計不重設，變更前已結算的結果全數保留，新 session 的結果接續累計。
-func runNative(ctx context.Context, d *Device, ip string, interval time.Duration, probe *probeState) nativeExit {
+func runNative(ctx context.Context, d *Device, ip string, probe *probeState) nativeExit {
 	// opts、間隔與 epoch 在同一次加鎖內取得，必定是同一版設定（見 probeState.get）
-	cur := probe.snapshot(interval)
+	cur := probe.snapshot()
 	opts, changed, epoch, interval := cur.opts, cur.changed, cur.gen, cur.interval
 	if changedNow(changed) {
 		return nativeChanged
@@ -652,10 +651,9 @@ const (
 //
 // 只有間隔變更（SetInterval）時不回傳：在途的系統 ping 照常完成並計入（epoch 不變），
 // 下一輪起以新間隔計算逾時；正在等待下一輪時，改以新間隔從本輪開始的時間重新計算剩餘等待。
-// interval 只在 probe 為 nil 時使用（見 deviceWorker）。
-func fallbackWorker(ctx context.Context, d *Device, ip string, interval time.Duration, jitter float64, probe *probeState, retry time.Duration) fallbackExit {
+func fallbackWorker(ctx context.Context, d *Device, ip string, jitter float64, probe *probeState, retry time.Duration) fallbackExit {
 	valid := net.ParseIP(ip) != nil
-	first := probe.snapshot(interval) // 同 runNative：opts、間隔與 epoch 同一版
+	first := probe.snapshot() // 同 runNative：opts、間隔與 epoch 同一版
 	if changedNow(first.changed) {
 		return fallbackChanged
 	}
@@ -669,7 +667,7 @@ func fallbackWorker(ctx context.Context, d *Device, ip string, interval time.Dur
 		}
 		// opts 只會隨 gen 一起變更，每一輪只需要取新的間隔。gen 若在這之後變更，
 		// pingUntilChanged 會取消這次 ping，下面的檢查再回傳 true
-		timeout := opts.timeoutFor(probe.currentInterval(interval))
+		timeout := opts.timeoutFor(probe.currentInterval())
 		start := time.Now()
 
 		d.mu.Lock()
@@ -682,7 +680,7 @@ func fallbackWorker(ctx context.Context, d *Device, ip string, interval time.Dur
 			if ctx.Err() != nil {
 				return fallbackCanceled
 			}
-			if probe.snapshot(interval).gen != epoch {
+			if probe.snapshot().gen != epoch {
 				return fallbackChanged
 			}
 			res, rtt := parsePing(out, df)
@@ -697,7 +695,7 @@ func fallbackWorker(ctx context.Context, d *Device, ip string, interval time.Dur
 
 		// #nosec G404 -- 只用於錯開時間，不涉及安全
 		factor := 1 + (rand.Float64()*2-1)*jitter
-		switch waitNext(ctx, probe, interval, epoch, start, factor) {
+		switch waitNext(ctx, probe, epoch, start, factor) {
 		case waitCanceled:
 			return fallbackCanceled
 		case waitProbeChanged:
@@ -721,9 +719,9 @@ const (
 //
 // 調短後本輪已經逾期時不立即送出，而是再等 staggerDelay(staggerBound(新間隔))：各目標本輪開始的
 // 時間雖已錯開，但從 10s 調成 1s 時大多數目標都已逾期，立即送出會在變更當下一起湧出（同 staggerWait）。
-func waitNext(ctx context.Context, probe *probeState, fallback time.Duration, epoch uint64, start time.Time, factor float64) waitResult {
+func waitNext(ctx context.Context, probe *probeState, epoch uint64, start time.Time, factor float64) waitResult {
 	for changed := false; ; changed = true {
-		cur := probe.snapshot(fallback)
+		cur := probe.snapshot()
 		if cur.gen != epoch {
 			return waitProbeChanged
 		}
@@ -747,26 +745,24 @@ func waitNext(ctx context.Context, probe *probeState, fallback time.Duration, ep
 }
 
 // pingUntilChanged 執行一次 runPing；探測設定（gen）在途中變更時取消它。只有間隔變更時不取消，
-// 讓這次探測照常完成並計入。probe 為 nil 時永不變更。
+// 讓這次探測照常完成並計入。
 func pingUntilChanged(ctx context.Context, ip string, timeout time.Duration, opts ProbeOptions, probe *probeState, epoch uint64) string {
 	pctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if probe != nil {
-		go func() {
-			for {
-				cur := probe.snapshot(0)
-				if cur.gen != epoch {
-					cancel()
-					return
-				}
-				select {
-				case <-cur.changed:
-				case <-pctx.Done():
-					return
-				}
+	go func() {
+		for {
+			cur := probe.snapshot()
+			if cur.gen != epoch {
+				cancel()
+				return
 			}
-		}()
-	}
+			select {
+			case <-cur.changed:
+			case <-pctx.Done():
+				return
+			}
+		}
+	}()
 	return runPing(pctx, ip, timeout, opts)
 }
 

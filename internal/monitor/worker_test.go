@@ -21,6 +21,12 @@ import (
 
 const testInterval = 100 * time.Millisecond
 
+// newTestProbe returns default probe settings at interval, for tests that skip LoadConfig.
+// In a synctest bubble, call it inside the bubble so its change channel belongs there.
+func newTestProbe(interval time.Duration) *probeState {
+	return newProbeState(ProbeOptions{Size: DefaultSize}, interval)
+}
+
 // fakeSession 依 script 呼叫 handler，之後阻塞到 Stop；runErr 非 nil 時 Run 立即回傳該錯誤
 type fakeSession struct {
 	h       echoHandlers
@@ -116,7 +122,7 @@ func advance(d time.Duration) {
 func startNative(d *Device, interval time.Duration) (stop func() bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan nativeExit, 1)
-	go func() { done <- runNative(ctx, d, "192.0.2.1", interval, nil) }()
+	go func() { done <- runNative(ctx, d, "192.0.2.1", newTestProbe(interval)) }()
 	return func() bool {
 		cancel()
 		return <-done == nativeCanceled
@@ -289,7 +295,7 @@ func TestNativeFailureFallsBackToSystemPing(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{}
-		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", testInterval, 0.1, nil) })
+		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", 0.1, newTestProbe(testInterval)) })
 
 		advance(time.Second)
 		s := d.Snapshot()
@@ -307,7 +313,7 @@ func TestSessionCreateErrorFallsBack(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{}
-		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", testInterval, 0.1, nil) })
+		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", 0.1, newTestProbe(testInterval)) })
 
 		advance(time.Second)
 		if s := d.Snapshot(); s.Snt < 1 || s.Loss != s.Snt || s.Native {
@@ -321,7 +327,7 @@ func TestFallbackInvalidIPCountsAsLoss(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{}
-		goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "not-an-ip", testInterval, 0.1, nil, 0) })
+		goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "not-an-ip", 0.1, newTestProbe(testInterval), 0) })
 
 		advance(time.Second)
 		if s := d.Snapshot(); s.Snt < 1 || s.Loss != s.Snt {
@@ -352,7 +358,7 @@ func TestFallbackPingTimeout(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				d := &Device{}
-				goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "192.0.2.1", c.interval, 0.1, nil, 0) })
+				goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "192.0.2.1", 0.1, newTestProbe(c.interval), 0) })
 				advance(2 * c.interval)
 			})
 
@@ -383,7 +389,7 @@ func TestFallbackStopsOnCancel(t *testing.T) {
 		d := &Device{}
 		done := make(chan struct{})
 		go func() {
-			fallbackWorker(ctx, d, "192.0.2.1", testInterval, 0.1, nil, 0)
+			fallbackWorker(ctx, d, "192.0.2.1", 0.1, newTestProbe(testInterval), 0)
 			close(done)
 		}()
 		synctest.Wait()
@@ -418,7 +424,7 @@ func TestDNSRetryUntilResolved(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{Name: "nas.lan"}
-		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, testInterval, 0.1, nil) })
+		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, 0.1, newTestProbe(testInterval)) })
 
 		synctest.Wait()
 		if s := d.Snapshot(); !s.DNSFail || s.IP != "" || s.Name != "nas.lan" {
@@ -451,7 +457,7 @@ func TestDNSBackoffStopsOnCancel(t *testing.T) {
 		d := &Device{Name: "nas.lan"}
 		done := make(chan struct{})
 		go func() {
-			runDevice(ctx, d, testInterval, 0.1, nil)
+			runDevice(ctx, d, 0.1, newTestProbe(testInterval))
 			close(done)
 		}()
 		synctest.Wait()
@@ -484,7 +490,7 @@ func TestResolvePrefersIPv4(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{Name: "dual.example.com"}
-		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, testInterval, 0.1, nil) })
+		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, 0.1, newTestProbe(testInterval)) })
 		advance(time.Second)
 		if s := d.Snapshot(); s.IP != "192.0.2.5" {
 			t.Errorf("IP = %q, want 192.0.2.5", s.IP)
@@ -503,7 +509,7 @@ func TestReverseLookupFillsName(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{IP: "192.0.2.1"}
-		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, testInterval, 0.1, nil) })
+		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, 0.1, newTestProbe(testInterval)) })
 		synctest.Wait()
 		if s := d.Snapshot(); s.Name != "router.lan" || !s.Loading {
 			t.Errorf("Name=%q Loading=%v", s.Name, s.Loading)
@@ -517,7 +523,7 @@ func TestReverseLookupFailureUsesIP(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{IP: "192.0.2.2"}
-		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, testInterval, 0.1, nil) })
+		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, 0.1, newTestProbe(testInterval)) })
 		synctest.Wait()
 		if s := d.Snapshot(); s.Name != "192.0.2.2" {
 			t.Errorf("Name=%q, want the IP", s.Name)
@@ -538,7 +544,7 @@ func TestHostResolvedKeepsDisplayName(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{Name: "Steam store", Host: "store.example.com"}
-		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, testInterval, 0.1, nil) })
+		goWorker(t, func(ctx context.Context) { runDevice(ctx, d, 0.1, newTestProbe(testInterval)) })
 		synctest.Wait()
 		if s := d.Snapshot(); s.IP != "192.0.2.7" || s.Name != "Steam store" {
 			t.Errorf("IP=%q Name=%q", s.IP, s.Name)

@@ -440,14 +440,6 @@ func TestRunSizeInvalid(t *testing.T) {
 	}
 }
 
-func TestApplyProbeFlagsSetProbeError(t *testing.T) {
-	// Config not passed through LoadConfig: size is valid but SetProbe fails
-	fs := flag.NewFlagSet("x", flag.ContinueOnError)
-	if err := applyProbeFlags(monitor.Config{}, fs, 128, false, 0); err == nil || !strings.Contains(err.Error(), "cannot apply -size/-df/-timeout: ") {
-		t.Errorf("err = %v", err)
-	}
-}
-
 // ---------------------------------------------------------
 // Preset switching at runtime
 // ---------------------------------------------------------

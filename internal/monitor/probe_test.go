@@ -64,12 +64,6 @@ func TestSetProbeResetsAndSignalsWorkers(t *testing.T) {
 	if err := cfg.SetProbe(ProbeOptions{Size: 10}); err == nil {
 		t.Error("an invalid size must be rejected")
 	}
-	if (Config{}).SetProbe(ProbeOptions{Size: 100}) == nil {
-		t.Error("a Config not built by LoadConfig cannot change options")
-	}
-	if (Config{}).Probe() != (ProbeOptions{Size: DefaultSize}) {
-		t.Error("a zero Config reports the default options")
-	}
 }
 
 func TestRecordFragNeeded(t *testing.T) {
@@ -141,9 +135,6 @@ func TestSetIntervalKeepsStatsAndSignals(t *testing.T) {
 	}
 	if err := cfg.SetInterval(50 * time.Millisecond); err == nil {
 		t.Error("an interval below the minimum must be rejected")
-	}
-	if (Config{}).SetInterval(time.Second) == nil {
-		t.Error("a Config not built by LoadConfig cannot change the interval")
 	}
 }
 

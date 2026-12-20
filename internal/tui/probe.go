@@ -44,15 +44,17 @@ func nextStep[T cmp.Ordered](steps []T, cur T, dir int) T {
 	return cur
 }
 
-// setProbe 套用新的探測設定。cfg.SetProbe 會重設所有目標的統計，
-// 因此和 r 一樣結束進行中的閃爍、保留上下線狀態（見 endFlashes）。
-// cfg 未經 LoadConfig 建立時 SetProbe 會失敗，此時畫面維持原狀。
+// setProbe applies new probe options. SetProbe resets every target's statistics, so,
+// like r, it ends running flashes and keeps up/down states (see endFlashes).
+// A rejected change leaves the screen as is and shows the error as the notice.
 func (m *model) setProbe(o monitor.ProbeOptions) {
-	if m.cfg.SetProbe(o) == nil {
-		m.endFlashes()
-		if m.frozen != nil {
-			m.frozen = freeze(m.cfg.Devices) // 與 r 相同：統計已重設，凍結的畫面也要跟著換成新設定
-		}
+	if err := m.cfg.SetProbe(o); err != nil {
+		m.notice = err.Error()
+		return
+	}
+	m.endFlashes()
+	if m.frozen != nil {
+		m.frozen = freeze(m.cfg.Devices) // like r: statistics were reset, so refreeze under the new options
 	}
 }
 
@@ -65,17 +67,15 @@ func probeLabel(o monitor.ProbeOptions) string {
 	return s
 }
 
-// setInterval 套用新的探測間隔。間隔不影響已量到的 RTT 與丟包，所以不重設統計、不結束閃爍。
-// cfg 未經 LoadConfig 建立時 SetInterval 會失敗，此時畫面維持原狀。
+// setInterval applies a new probe interval. It keeps statistics and flashes, since the
+// interval does not change measured RTT or loss. A rejected change shows the error as the notice.
 func (m *model) setInterval(d time.Duration) {
-	_ = m.cfg.SetInterval(d)
+	if err := m.cfg.SetInterval(d); err != nil {
+		m.notice = err.Error()
+	}
 }
 
-// intervalLabel 是頁尾的探測間隔，例如 "1s"、"200ms"；cfg 未經 LoadConfig 建立時為空字串
+// intervalLabel is the footer's probe interval, e.g. "1s" or "200ms"
 func intervalLabel(cfg monitor.Config) string {
-	d := cfg.CurrentInterval()
-	if d <= 0 {
-		return ""
-	}
-	return d.String()
+	return cfg.CurrentInterval().String()
 }

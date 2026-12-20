@@ -82,7 +82,7 @@ func TestWindowsSessionIPv6UsesProBing(t *testing.T) {
 
 func TestWindowsNativeWorkerEndToEnd(t *testing.T) {
 	d := &Device{}
-	goWorker(t, func(ctx context.Context) { runNative(ctx, d, "127.0.0.1", 100*time.Millisecond, nil) })
+	goWorker(t, func(ctx context.Context) { runNative(ctx, d, "127.0.0.1", newTestProbe(100*time.Millisecond)) })
 	waitFor(t, d, 3*time.Second, func(d *Device) bool { return d.Snt >= 3 && d.Native && d.Loss == 0 })
 }
 
@@ -121,7 +121,7 @@ func TestWindowsSessionBlackhole(t *testing.T) {
 
 func TestWindowsNativeWorkerBlackhole(t *testing.T) {
 	d := &Device{}
-	goWorker(t, func(ctx context.Context) { runNative(ctx, d, "192.0.2.1", 100*time.Millisecond, nil) })
+	goWorker(t, func(ctx context.Context) { runNative(ctx, d, "192.0.2.1", newTestProbe(100*time.Millisecond)) })
 	waitFor(t, d, 5*time.Second, func(d *Device) bool {
 		return d.Snt >= 2 && d.Loss == d.Snt && !d.LastOK && d.Native
 	})
@@ -184,8 +184,8 @@ func waitFor(t *testing.T, d *Device, timeout time.Duration, cond func(*Device) 
 // 指定大小與 DF 的 loopback：1472 bytes + DF 在 loopback 上必定成功（不會需要分段）
 func TestWindowsSessionSizeAndDF(t *testing.T) {
 	d := &Device{}
-	probe := newProbeState(ProbeOptions{Size: 1472, DF: true})
-	goWorker(t, func(ctx context.Context) { runNative(ctx, d, "127.0.0.1", 100*time.Millisecond, probe) })
+	probe := newProbeState(ProbeOptions{Size: 1472, DF: true}, 100*time.Millisecond)
+	goWorker(t, func(ctx context.Context) { runNative(ctx, d, "127.0.0.1", probe) })
 	waitFor(t, d, 3*time.Second, func(d *Device) bool { return d.Snt >= 3 && d.Native && d.Loss == 0 && !d.FragNeeded })
 }
 

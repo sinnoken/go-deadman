@@ -149,7 +149,8 @@ reports the module version from build info.
     so they are restored only after `synctest.Test` returns and every bubble
     goroutine has exited; start workers in the bubble with `goWorker`. Call
     `LoadConfig` inside the bubble (its probe-change channel must belong to
-    the bubble) and give test devices a `name` (an IP-only device does a real
+    the bubble); tests that skip `LoadConfig` pass `newTestProbe(interval)`, also
+    built inside the bubble (workers have no nil-probe path). Give test devices a `name` (an IP-only device does a real
     reverse lookup). `newEchoSession`, `runPing` and `pingArgs` take the
     current `ProbeOptions`.
   - Every native (re)build — start-up, SetInterval, SetProbe — and overdue

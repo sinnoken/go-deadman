@@ -111,7 +111,7 @@ func TestNativeRebuildsOnIntervalChange(t *testing.T) {
 			// 與 deviceWorker 相同的重建迴圈，但不加隨機起始延遲，發送時間才固定
 			exit := nativeChanged
 			for exit == nativeChanged {
-				exit = runNative(ctx, d, "192.0.2.1", time.Hour, cfg.probe)
+				exit = runNative(ctx, d, "192.0.2.1", cfg.probe)
 			}
 		}()
 
@@ -166,7 +166,7 @@ func TestNativeIntervalChangeUpdatesTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := loadProbeConfig(t, "interval: 100ms\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
 		d := cfg.Devices[0]
-		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", time.Hour, 0, cfg.probe) })
+		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", 0, cfg.probe) })
 		advance(time.Second)
 		base := d.Snapshot().Snt
 
@@ -195,7 +195,7 @@ func TestIntervalAndProbeChangeTogether(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := loadProbeConfig(t, "interval: 100ms\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
 		d := cfg.Devices[0]
-		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", time.Hour, 0, cfg.probe) })
+		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", 0, cfg.probe) })
 		advance(time.Second)
 
 		if err := cfg.SetInterval(200 * time.Millisecond); err != nil {
@@ -285,7 +285,7 @@ func TestFallbackPicksUpNewInterval(t *testing.T) {
 		cfg := loadProbeConfig(t, "interval: 10s\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
 		d := cfg.Devices[0]
 		t0 := time.Now()
-		goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "192.0.2.1", time.Hour, 0, cfg.probe, 0) })
+		goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "192.0.2.1", 0, cfg.probe, 0) })
 		advance(time.Second)
 		if got := calls(); len(got) != 1 || got[0].timeout != 5*time.Second { // clamp(10s, 1s, 5s)
 			t.Fatalf("before change: %+v, want one ping with a 5s timeout", got)
@@ -347,7 +347,7 @@ func TestFallbackInFlightPingSurvivesIntervalChange(t *testing.T) {
 		cfg := loadProbeConfig(t, "interval: 1s\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
 		d := cfg.Devices[0]
 		changed := make(chan fallbackExit, 1)
-		goWorker(t, func(ctx context.Context) { changed <- fallbackWorker(ctx, d, "192.0.2.1", time.Hour, 0, cfg.probe, 0) })
+		goWorker(t, func(ctx context.Context) { changed <- fallbackWorker(ctx, d, "192.0.2.1", 0, cfg.probe, 0) })
 
 		advance(100 * time.Millisecond)
 		if err := cfg.SetInterval(2 * time.Second); err != nil {
@@ -377,15 +377,6 @@ func TestFallbackInFlightPingSurvivesIntervalChange(t *testing.T) {
 	})
 }
 
-// probe 為 nil（未經 LoadConfig）時使用傳入的間隔
-func TestSnapshotNilProbeUsesFallback(t *testing.T) {
-	var p *probeState
-	s := p.snapshot(3 * time.Second)
-	if s.interval != 3*time.Second || s.opts.Size != DefaultSize || s.changed != nil || s.gen != 0 {
-		t.Errorf("nil snapshot = %+v", s)
-	}
-}
-
 // fallback：系統 ping 回報的 RTT 超過明確設定的逾時，與 native 一樣記為丟包
 func TestFallbackLateReplyBeyondTimeoutIsLoss(t *testing.T) {
 	useSessionFactory(t, func(string, time.Duration, ProbeOptions, echoHandlers) (echoSession, error) {
@@ -395,34 +386,10 @@ func TestFallbackLateReplyBeyondTimeoutIsLoss(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := loadProbeConfig(t, "interval: 1s\ntimeout: 300ms\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
 		d := cfg.Devices[0]
-		goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "192.0.2.1", time.Second, 0, cfg.probe, 0) })
+		goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "192.0.2.1", 0, cfg.probe, 0) })
 		advance(1500 * time.Millisecond)
 		if s := d.Snapshot(); s.Snt == 0 || s.Loss != s.Snt || s.HasRTT {
 			t.Fatalf("a 600 ms reply with a 300 ms timeout must count as loss: %+v", s)
-		}
-	})
-}
-
-// 回歸測試：未經 LoadConfig 直接建立的 probeState 沒有間隔，應退回呼叫端給的值；
-// 先前 runNative 會以 0 呼叫 NewTicker 而 panic（Windows 測試在 CI 上踩到）
-func TestProbeStateWithoutIntervalUsesFallback(t *testing.T) {
-	p := newProbeState(ProbeOptions{Size: DefaultSize})
-	if got := p.currentInterval(200 * time.Millisecond); got != 200*time.Millisecond {
-		t.Errorf("currentInterval = %s, want the fallback", got)
-	}
-	if got := p.snapshot(300 * time.Millisecond).interval; got != 300*time.Millisecond {
-		t.Errorf("snapshot interval = %s, want the fallback", got)
-	}
-	synctest.Test(t, func(t *testing.T) {
-		useSessionFactory(t, func(_ string, _ time.Duration, _ ProbeOptions, h echoHandlers) (echoSession, error) {
-			return &scriptedSession{h: h, start: func(h echoHandlers) { h.onSend(0); h.onRecv(0, time.Millisecond) }, stop: make(chan struct{})}, nil
-		})
-		d := &Device{Name: "a"}
-		probe := newProbeState(ProbeOptions{Size: DefaultSize})
-		goWorker(t, func(ctx context.Context) { runNative(ctx, d, "192.0.2.1", 100*time.Millisecond, probe) })
-		advance(500 * time.Millisecond)
-		if d.Snapshot().Snt == 0 {
-			t.Fatal("runNative with an unset probe interval must still probe")
 		}
 	})
 }
@@ -484,7 +451,7 @@ func TestIntervalChangeStaggersNativeRebuild(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := loadProbeConfig(t, fourDevices)
 		for _, d := range cfg.Devices {
-			goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, d.IP, time.Hour, 0, cfg.probe) })
+			goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, d.IP, 0, cfg.probe) })
 		}
 		advance(time.Second)
 		if n := len(created()); n != 4 {
@@ -542,7 +509,7 @@ func TestStaggerWaitCanceled(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			deviceWorker(ctx, d, d.IP, time.Hour, 0, cfg.probe)
+			deviceWorker(ctx, d, d.IP, 0, cfg.probe)
 		}()
 		advance(time.Second)
 		if err := cfg.SetInterval(5 * time.Second); err != nil {
@@ -575,7 +542,7 @@ func TestStaggerWaitFollowsLatestInterval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := loadProbeConfig(t, "interval: 100ms\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
 		d := cfg.Devices[0]
-		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, d.IP, time.Hour, 0, cfg.probe) })
+		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, d.IP, 0, cfg.probe) })
 		advance(time.Second)
 
 		if err := cfg.SetInterval(2 * time.Second); err != nil { // 錯開 1s/2 = 500ms
