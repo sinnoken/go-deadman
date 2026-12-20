@@ -107,7 +107,7 @@ const (
 func (w worker) fallbackWorker(ctx context.Context, addr netip.Addr, retry time.Duration) fallbackExit {
 	d, probe := w.d, w.probe
 	first := probe.snapshot() // 同 runNative：opts、間隔與 epoch 同一版
-	if changedNow(first.changed) {
+	if first.changed() {
 		return fallbackChanged
 	}
 	opts, epoch := first.opts, first.gen
@@ -128,11 +128,11 @@ func (w worker) fallbackWorker(ctx context.Context, addr netip.Addr, retry time.
 		d.mu.Unlock()
 		signalUpdate()
 
-		out := w.pingUntilChanged(ctx, addr, timeout, opts, epoch)
+		out := pingUntilChanged(ctx, first.genCtx, addr, timeout, opts)
 		if ctx.Err() != nil {
 			return fallbackCanceled
 		}
-		if probe.snapshot().gen != epoch {
+		if first.genCtx.Err() != nil {
 			return fallbackChanged
 		}
 		res, rtt := parsePing(out, df)
@@ -154,25 +154,14 @@ func (w worker) fallbackWorker(ctx context.Context, addr netip.Addr, retry time.
 	}
 }
 
-// pingUntilChanged 執行一次 runPing；探測設定（gen）在途中變更時取消它。只有間隔變更時不取消，
-// 讓這次探測照常完成並計入。
-func (w worker) pingUntilChanged(ctx context.Context, addr netip.Addr, timeout time.Duration, opts ProbeOptions, epoch uint64) string {
+// pingUntilChanged runs runPing once and cancels it if genCtx ends (SetProbe) on the way.
+// An interval change does not cancel it: the ping completes and counts. context.AfterFunc
+// starts no goroutine unless genCtx is cancelled, and stop unregisters it afterwards.
+func pingUntilChanged(ctx, genCtx context.Context, addr netip.Addr, timeout time.Duration, opts ProbeOptions) string {
 	pctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go func() {
-		for {
-			cur := w.probe.snapshot()
-			if cur.gen != epoch {
-				cancel()
-				return
-			}
-			select {
-			case <-cur.changed:
-			case <-pctx.Done():
-				return
-			}
-		}
-	}()
+	stop := context.AfterFunc(genCtx, cancel)
+	defer stop()
 	return runPing(pctx, addr, timeout, opts)
 }
 

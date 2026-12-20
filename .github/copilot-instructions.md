@@ -163,7 +163,7 @@ reports the module version from build info.
     `testing/synctest` (fake time, no sleeps): replace seams on the outer `t`
     so they are restored only after `synctest.Test` returns and every bubble
     goroutine has exited; start workers in the bubble with `goWorker`. Call
-    `LoadConfig` inside the bubble (its probe-change channel must belong to
+    `LoadConfig` inside the bubble (its change signals must belong to
     the bubble); tests that skip `LoadConfig` pass `newTestProbe(interval)`, also
     built inside the bubble (workers have no nil-probe path). Give test devices a `name` (an IP-only device does a real
     reverse lookup). `newEchoSession`, `runPing` and `pingArgs` take the
@@ -173,15 +173,16 @@ reports the module version from build info.
     min(interval, 1s) (`staggerWait`, seam `staggerDelay`), so targets never
     fire in one burst.
   - Interval: `Config.SetInterval` changes the probe interval at runtime and
-    closes the change channel without bumping the generation, so sessions
+    closes `intervalChanged` without bumping the generation, so sessions
     rebuild with the new interval but statistics and in-flight results are
     kept (probes left unanswered by the stopped session are dropped, not
     counted as loss); the fallback keeps looping and recomputes its wait.
   - Timeout: `ProbeOptions.Timeout` (`timeout:` / `-timeout`, 100ms-60s) is
     fixed when set; otherwise `probeTimeout` = clamp(interval, 1s, 5s), so
     60 s / 300 s intervals still detect loss within 5 s.
-  - Probe options (`probe.go`): `Config.SetProbe` stores `{Size, DF, Timeout}`, closes
-    a change channel and bumps each device's probe epoch while resetting its
+  - Probe options (`probe.go`): `Config.SetProbe` stores `{Size, DF, Timeout}`, cancels
+    the generation context (`genCtx`; a fallback ping stops via
+    `context.AfterFunc`, no watcher goroutine) and bumps each device's probe epoch while resetting its
     stats. Workers rebuild their native session (or cancel an in-flight
     system ping) on the change; results go through `Device.record(epoch, …)`
     so anything measured under the old options is dropped. The epoch only

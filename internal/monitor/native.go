@@ -176,10 +176,10 @@ func permanentNativeError(err error) bool {
 //   - SetInterval：epoch 不變、統計不重設，變更前已結算的結果全數保留，新 session 的結果接續累計。
 func (w worker) runNative(ctx context.Context, addr netip.Addr) nativeExit {
 	d := w.d
-	// opts、間隔與 epoch 在同一次加鎖內取得，必定是同一版設定（見 probeState.get）
+	// opts, interval and epoch come from one snapshot (see probeSnapshot)
 	cur := w.probe.snapshot()
-	opts, changed, epoch, interval := cur.opts, cur.changed, cur.gen, cur.interval
-	if changedNow(changed) {
+	opts, epoch, interval := cur.opts, cur.gen, cur.interval
+	if cur.changed() {
 		return nativeChanged
 	}
 
@@ -254,7 +254,11 @@ func (w worker) runNative(ctx context.Context, addr netip.Addr) nativeExit {
 			stop()
 			return nativeCanceled
 
-		case <-changed:
+		case <-cur.genCtx.Done():
+			stop()
+			return nativeChanged
+
+		case <-cur.intervalChanged:
 			stop()
 			return nativeChanged
 

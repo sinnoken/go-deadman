@@ -55,8 +55,10 @@ func staggerWait(ctx context.Context, probe *probeState) bool {
 		case <-ctx.Done():
 			t.Stop()
 			return false
-		case <-cur.changed:
-			t.Stop() // 以最新的設定重新等待
+		case <-cur.genCtx.Done():
+			t.Stop() // wait again with the latest settings
+		case <-cur.intervalChanged:
+			t.Stop() // wait again with the latest settings
 		case <-t.C:
 			return true
 		}
@@ -167,16 +169,6 @@ func nextNativeRetry(cur time.Duration) time.Duration {
 	return min(cur*2, nativeRetryMax)
 }
 
-// changedNow 判斷設定變更的 channel 是否已關閉（nil 表示永不變更）
-func changedNow(changed <-chan struct{}) bool {
-	select {
-	case <-changed:
-		return true
-	default:
-		return false
-	}
-}
-
 type waitResult int
 
 const (
@@ -207,9 +199,10 @@ func (w worker) waitNext(ctx context.Context, epoch uint64, start time.Time, fac
 		case <-ctx.Done():
 			t.Stop()
 			return waitCanceled
-		case <-cur.changed:
-			t.Stop()
-			// 回到迴圈開頭：gen 變了就結束，只有間隔變了就以新間隔重新計時
+		case <-cur.genCtx.Done():
+			t.Stop() // back to the top, which returns waitProbeChanged
+		case <-cur.intervalChanged:
+			t.Stop() // back to the top to re-time with the new interval
 		case <-t.C:
 			return waitDone
 		}

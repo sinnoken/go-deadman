@@ -422,14 +422,19 @@ func TestWorkersRestartWhenChangedBeforeStart(t *testing.T) {
 		t.Error("session must not be created with stale options")
 		return nil, errors.New("unreachable")
 	})
-	// 模擬：worker 讀到的設定已過時，同時拿到的 channel 已關閉
-	stale := newTestProbe(testInterval)
-	close(stale.changed)
-	if got := (worker{d: &Device{}, probe: stale}).runNative(context.Background(), testAddr); got != nativeChanged {
-		t.Errorf("runNative = %v, want nativeChanged", got)
-	}
-	if got := (worker{&Device{}, 0.1, stale}).fallbackWorker(context.Background(), testAddr, 0); got != fallbackChanged {
-		t.Errorf("fallbackWorker = %v, want fallbackChanged", got)
+	// Simulate a stale snapshot: its generation context or interval signal has already fired.
+	for name, makeStale := range map[string]func(p *probeState){
+		"probe":    func(p *probeState) { p.genCancel() },
+		"interval": func(p *probeState) { close(p.intervalChanged) },
+	} {
+		stale := newTestProbe(testInterval)
+		makeStale(stale)
+		if got := (worker{d: &Device{}, probe: stale}).runNative(context.Background(), testAddr); got != nativeChanged {
+			t.Errorf("%s: runNative = %v, want nativeChanged", name, got)
+		}
+		if got := (worker{&Device{}, 0.1, stale}).fallbackWorker(context.Background(), testAddr, 0); got != fallbackChanged {
+			t.Errorf("%s: fallbackWorker = %v, want fallbackChanged", name, got)
+		}
 	}
 }
 
