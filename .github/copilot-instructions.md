@@ -104,7 +104,14 @@ reports the module version from build info.
     `Snapshot.WindowLossRate` computes loss over the last `WindowSize` (50)
     settled probes from `History` (a compile-time check enforces
     `HistSize >= WindowSize`); `Updates()` signals data changes.
-  - `ping.go` — `runDevice` fills a missing name (reverse DNS) or IP (resolving
+  - Workers, split by responsibility: `worker.go` (`runDevice`,
+    `deviceWorker`, staggering, `sleepCtx`, `probeTimeout`, native-retry
+    backoff, `waitNext`), `resolve.go` (DNS resolve/refresh, reverse lookup,
+    `lookupIP`/`lookupAddr` seams), `native.go` (`echoSession`, pro-bing
+    session, `probeTracker`, `runNative`, `effectiveDF`) and `fallback.go`
+    (system `ping`: `pingArgs`, `pingName`, `runPing`, `fallbackWorker`,
+    `parsePing`/`parseRTT`).
+    `runDevice` fills a missing name (reverse DNS) or IP (resolving
     `host`, else `name`, retrying with backoff; `preferIPv4` picks the first
     IPv4 because Windows non-admin has a native path only for IPv4). An
     IP-only target starts probing at once; `fillNameByPTR` runs the reverse
