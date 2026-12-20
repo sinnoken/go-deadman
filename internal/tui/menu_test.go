@@ -15,10 +15,10 @@ import (
 )
 
 // ---------------------------------------------------------
-// preset 選單
+// Preset menu
 // ---------------------------------------------------------
 
-// fakePresets 回傳 n 個 preset（p00、p01…）與一個計算呼叫次數的 list 函式
+// fakePresets returns n presets (p00, p01, ...) and a list function that counts calls.
 func fakePresets(n int) (func() ([]PresetInfo, error), *int) {
 	calls := 0
 	return func() ([]PresetInfo, error) {
@@ -31,7 +31,7 @@ func fakePresets(n int) (func() ([]PresetInfo, error), *int) {
 	}, &calls
 }
 
-// menuModel 是有 n 個 preset、目前為 current 的 internet 儀表板
+// menuModel is an internet dashboard with n presets and current as the running one.
 func menuModel(t *testing.T, width, height, n int, current string) model {
 	t.Helper()
 	m := presetModel(t, width, height)
@@ -40,7 +40,7 @@ func menuModel(t *testing.T, width, height, n int, current string) model {
 	return m
 }
 
-// key 送出特殊按鍵（press 只處理捲動用的按鍵與字元）
+// key sends a special key (press only handles scroll keys and characters).
 func key(m model, k tea.KeyType) (model, tea.Cmd) {
 	next, cmd := m.Update(tea.KeyMsg{Type: k})
 	return next.(model), cmd
@@ -54,7 +54,7 @@ func TestMenuNeedsPresets(t *testing.T) {
 	if f := footerOf(m.View()); strings.Contains(f, "o: presets") {
 		t.Errorf("footer should not offer the menu: %q", f)
 	}
-	// New 套用選項
+	// New applies the option
 	list, _ := fakePresets(3)
 	nm := New(m.cfg, "h", "v", WithPresets(list, "p01")).(model)
 	if nm.menu.current != "p01" || nm.menu.list == nil {
@@ -77,12 +77,12 @@ func TestMenuOpenClose(t *testing.T) {
 			t.Errorf("menu view lacks %q:\n%s", want, v)
 		}
 	}
-	// 底下的儀表板仍在
+	// the dashboard underneath is still there
 	if !strings.Contains(v, "go-deadman") || !strings.Contains(v, "HOSTNAME") {
 		t.Errorf("dashboard should stay under the menu:\n%s", v)
 	}
 
-	// 選單開啟時其他按鍵一律忽略
+	// other keys are ignored while the menu is open
 	before := m.cfg.Devices[1].Snapshot().Snt
 	for _, k := range []string{"tab", "l", "s", "r", "p", "d", "i", "c", "?"} {
 		m = press(m, k)
@@ -105,7 +105,7 @@ func TestMenuOpenClose(t *testing.T) {
 		t.Error("ctrl+c should still quit from the menu")
 	}
 
-	// Esc 與 o 都能關閉；再次開啟時不重新載入清單，游標回到目前的 preset
+	// Esc and o both close it; reopening does not reload the list, and the cursor returns to the current preset
 	closed, _ := key(m, tea.KeyEsc)
 	if closed.menu.open {
 		t.Error("Esc should close the menu")
@@ -118,7 +118,7 @@ func TestMenuOpenClose(t *testing.T) {
 		t.Errorf("reopen: %+v calls %d", m.menu, *calls)
 	}
 
-	// 說明畫面開啟時 o 被忽略
+	// o is ignored while help is open
 	h := presetModel(t, 120, 30)
 	WithPresets(list, "")(&h)
 	if h = press(press(h, "?"), "o"); h.menu.open || !h.help {
@@ -127,7 +127,7 @@ func TestMenuOpenClose(t *testing.T) {
 }
 
 func TestMenuNavigation(t *testing.T) {
-	m := menuModel(t, 120, 20, 30, "") // 方框可容納 20-4-2 = 14 項
+	m := menuModel(t, 120, 20, 30, "") // the box fits 20-4-2 = 14 items
 	m = press(m, "o")
 	if m.menu.cursor != 0 {
 		t.Fatalf("without a current preset the cursor starts at the top: %d", m.menu.cursor)
@@ -140,13 +140,13 @@ func TestMenuNavigation(t *testing.T) {
 		key  any
 		want int
 	}{
-		{"up", 0}, // 不越過頂端
+		{"up", 0}, // does not pass the top
 		{"down", 1},
 		{"j", 2},
 		{"k", 1},
 		{tea.KeyPgDown, 1 + page},
 		{"f", 1 + 2*page},
-		{tea.KeyPgDown, 29}, // 不越過結尾
+		{tea.KeyPgDown, 29}, // does not pass the end
 		{"down", 29},
 		{tea.KeyPgUp, 29 - page},
 		{"b", 29 - 2*page},
@@ -155,7 +155,7 @@ func TestMenuNavigation(t *testing.T) {
 		{"g", 0},
 		{"G", 29},
 		{" ", 29},
-		{"x", 29}, // 未定義的按鍵
+		{"x", 29}, // undefined key
 	}
 	for _, s := range steps {
 		switch k := s.key.(type) {
@@ -167,7 +167,7 @@ func TestMenuNavigation(t *testing.T) {
 		if m.menu.cursor != s.want {
 			t.Fatalf("after %v: cursor %d, want %d", s.key, m.menu.cursor, s.want)
 		}
-		// 游標所在的項目永遠可見，位置提示在下框線
+		// the cursor's item is always visible, with the position hint on the bottom border
 		v := m.View()
 		name := fmt.Sprintf(">   p%02d", s.want)
 		if !strings.Contains(v, name) {
@@ -178,7 +178,7 @@ func TestMenuNavigation(t *testing.T) {
 			t.Fatalf("after %v: bottom border lacks %q:\n%s", s.key, want, v)
 		}
 	}
-	// 視窗變小後游標仍可見（捲動位置在繪製時修正）
+	// after the window shrinks the cursor is still visible (scroll is corrected at draw time)
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 14})
 	if v := next.(model).View(); !strings.Contains(v, ">   p29") {
 		t.Errorf("cursor should stay visible after a resize:\n%s", v)
@@ -190,9 +190,9 @@ func TestKeepVisible(t *testing.T) {
 		{0, 0, 5, 10, 0},
 		{0, 7, 5, 10, 3},
 		{5, 2, 5, 10, 2},
-		{8, 9, 5, 10, 5}, // 不捲過結尾
-		{0, 0, 5, 3, 0},  // 項目比可見列少
-		{3, 0, 5, 0, 0},  // 沒有項目
+		{8, 9, 5, 10, 5}, // does not scroll past the end
+		{0, 0, 5, 3, 0},  // fewer items than visible rows
+		{3, 0, 5, 0, 0},  // no items
 	}
 	for _, c := range cases {
 		if got := keepVisible(c.off, c.cur, c.rows, c.n); got != c.want {
@@ -207,7 +207,7 @@ func TestMenuCurrentMarker(t *testing.T) {
 	if strings.Count(v, "* ") != 1 || !strings.Contains(v, "> * p03") {
 		t.Errorf("only p03 should be marked and hold the cursor:\n%s", v)
 	}
-	// -config：沒有目前的 preset
+	// -config: no current preset
 	m = press(menuModel(t, 120, 30, 4, ""), "o")
 	if v := m.View(); strings.Contains(v, "* p") || !strings.Contains(v, ">   p00") {
 		t.Errorf("no preset should be marked:\n%s", v)
@@ -219,7 +219,7 @@ func TestMenuEnterSwitches(t *testing.T) {
 	if _, ok := NextPreset(m); ok {
 		t.Fatal("no preset chosen yet")
 	}
-	// Enter 在目前的 preset 上只關閉選單
+	// Enter on the current preset only closes the menu
 	same, cmd := key(m, tea.KeyEnter)
 	if same.menu.open || cmd != nil {
 		t.Errorf("Enter on the current preset should only close the menu: open %v cmd %v", same.menu.open, cmd)
@@ -236,7 +236,7 @@ func TestMenuEnterSwitches(t *testing.T) {
 	if name, ok := NextPreset(next); !ok || name != "p02" || next.menu.open {
 		t.Errorf("NextPreset = %q, %v; open %v", name, ok, next.menu.open)
 	}
-	// 一般的結束不切換
+	// a normal exit does not switch
 	if _, ok := NextPreset(press(menuModel(t, 120, 30, 4, ""), "q")); ok {
 		t.Error("q must not request a switch")
 	}
@@ -266,7 +266,7 @@ func TestMenuListError(t *testing.T) {
 	if next, cmd := key(m, tea.KeyEnter); cmd != nil || !next.menu.open {
 		t.Error("Enter with no presets should do nothing")
 	}
-	// 空清單
+	// empty list
 	m = presetModel(t, 30, 30)
 	WithPresets(func() ([]PresetInfo, error) { return nil, nil }, "")(&m)
 	if v := press(m, "o").View(); !strings.Contains(v, "no presets") {
@@ -276,7 +276,7 @@ func TestMenuListError(t *testing.T) {
 
 func TestMenuFitsScreen(t *testing.T) {
 	base := menuModel(t, 120, 30, 25, "p03")
-	// 加上長名稱與 CJK 說明，讓截斷也被涵蓋
+	// add a long name and a CJK description so truncation is covered too
 	base.menu.list = func() ([]PresetInfo, error) {
 		items, _ := fakePresets(25)
 		list, _ := items()
@@ -288,7 +288,7 @@ func TestMenuFitsScreen(t *testing.T) {
 		if cursorKey != "" {
 			m = press(m, cursorKey)
 		}
-		// 每個寬度配上方框門檻附近與極端的高度，每個高度配上門檻附近與極端的寬度
+		// pair each width with heights near the box threshold and extremes, and each height with widths near it and extremes
 		var sizes [][2]int
 		for width := 20; width <= 200; width++ {
 			for _, height := range []int{8, menuMinH - 1, menuMinH, menuMinH + 1, 20, 60} {
@@ -320,7 +320,7 @@ func TestMenuFitsScreen(t *testing.T) {
 			if !box && !strings.Contains(v, "PRESETS") {
 				t.Fatalf("%dx%d: full-screen list missing:\n%s", width, height, v)
 			}
-			// 方框模式下頁尾留在最後一行，狀態列在第一行
+			// in box mode the footer stays on the last line and the status line on the first
 			if box && (len(lines) != height || !strings.Contains(lines[0], "go-deadman") || !strings.Contains(lines[height-1], "Esc: close")) {
 				t.Fatalf("%dx%d: overlay should fill the screen with status and footer visible:\n%s", width, height, v)
 			}
@@ -333,7 +333,7 @@ func TestMenuFitsScreen(t *testing.T) {
 }
 
 func TestMenuFullScreenScrolls(t *testing.T) {
-	m := press(menuModel(t, 100, menuMinH-1, 30, ""), "o") // 太矮：全螢幕清單
+	m := press(menuModel(t, 100, menuMinH-1, 30, ""), "o") // too short: full-screen list
 	m = press(m, "end")
 	v := m.View()
 	rows := m.visibleRows()
@@ -349,7 +349,7 @@ func TestMenuOverlayDimsDashboard(t *testing.T) {
 	withANSI(t)
 	m := press(menuModel(t, 120, 30, 4, "p00"), "o")
 	v := m.View()
-	// 方框外的儀表板文字以 fadedStyle 重新上色，原本的標題樣式不再出現
+	// dashboard text outside the box is recolored with fadedStyle; the original title style no longer appears
 	if p := styleAt(t, v, "Lumen-Level3"); !has256(p, "240") {
 		t.Errorf("dashboard under the menu should be faded: %v", p)
 	}
@@ -377,7 +377,7 @@ func TestOverlayPreservesBase(t *testing.T) {
 	if !strings.Contains(out[0], "\x1b") {
 		t.Fatal("test needs ANSI output")
 	}
-	// 方框左右兩側與原本相同；寬字元被方框邊緣切開時以空白取代，其餘字元不移位
+	// both sides of the box match the original; a wide character cut by the box edge becomes a space and other characters do not shift
 	want := []string{
 		"left-[BOX-1]xt middle part of line right tail",
 		"中文 [BOX2] 文寬字元中文寬字元中文寬字元中文",
@@ -392,7 +392,7 @@ func TestOverlayPreservesBase(t *testing.T) {
 			t.Errorf("line %d: width %d, base %d", i, w, lipgloss.Width(base[i]))
 		}
 	}
-	// 右側的樣式保留：middle 原為綠色、right tail 原為紅色
+	// the right side's style is kept: middle was green, right tail was red
 	if p := styleAt(t, out[0], "right tail"); !hasParams(p, "91") {
 		t.Errorf("right side lost its colour: %v", p)
 	}
@@ -402,11 +402,11 @@ func TestOverlayPreservesBase(t *testing.T) {
 	if p := styleAt(t, out[0], "left"); !hasParams(p, "91") {
 		t.Errorf("left side lost its colour: %v", p)
 	}
-	// 方框本身不沾染左側的樣式
+	// the box itself does not pick up the left side's style
 	if p := styleAt(t, out[3], "[BOX-4]"); len(p) != 0 && !slices.ContainsFunc(p, func(s string) bool { return s == "0" || s == "" }) {
 		t.Errorf("box inherited the base style: %v", p)
 	}
-	// 超出 base 範圍的方框行被略過
+	// box lines beyond base are skipped
 	if got := overlay([]string{"abc"}, []string{"X", "Y"}, 0, -1); len(got) != 1 || got[0] != "Ybc" {
 		t.Errorf("negative y: %q", got)
 	}
@@ -419,12 +419,12 @@ func TestFooterMenuHint(t *testing.T) {
 	if f := footerOf(m.View()); !strings.HasPrefix(f, keys+menuHint+"  ") || !strings.Contains(f, "relative ") {
 		t.Errorf("wide footer should offer o: presets: %q", f)
 	}
-	// 80 欄：先捨棄提示，捲動位置與封包大小保留
+	// at 80 columns: drop the hint first, keep scroll position and packet size
 	m.width = 80
 	if f := footerOf(m.View()); strings.Contains(f, "o: presets") || !strings.HasSuffix(f, fmt.Sprintf("Rows 1-%d/%d | 56B ", m.visibleRows(), n)) {
 		t.Errorf("80-column footer = %q", f)
 	}
-	// 提示比排序與配色重要
+	// the hint outranks sort and palette
 	m.sort = sortLoss
 	for width := 200; width >= 20; width-- {
 		m.width = width
