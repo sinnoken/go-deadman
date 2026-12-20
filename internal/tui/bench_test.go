@@ -12,8 +12,8 @@ import (
 	"github.com/sinnoken/go-deadman/internal/monitor"
 )
 
-// benchAddr 產生第 i 個文件用位址：依序用完 192.0.2.0/24、198.51.100.0/24、203.0.113.0/24，
-// 之後改用 2001:db8::/32；不需要網路
+// benchAddr yields the i-th documentation address: exhausts 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24 in turn,
+// then uses 2001:db8::/32; no network needed.
 func benchAddr(i int) string {
 	nets := []string{"192.0.2", "198.51.100", "203.0.113"}
 	if n := i / 254; n < len(nets) {
@@ -22,8 +22,8 @@ func benchAddr(i int) string {
 	return fmt.Sprintf("2001:db8::%x", i+1)
 }
 
-// benchConfig 建立 n 個目標（每 16 個插一列分隔列），每個目標填滿 History：
-// RTT 隨目標與序號變化、偶有丟包與尖峰，讓 HISTORY、配色與排序都有實際工作
+// benchConfig builds n targets (a separator row every 16), each with History filled:
+// RTT varies by target and index, with occasional loss and spikes, so HISTORY, palettes and sorting do real work.
 func benchConfig(b *testing.B, n int) monitor.Config {
 	b.Helper()
 	var y strings.Builder
@@ -47,7 +47,7 @@ func benchConfig(b *testing.B, n int) monitor.Config {
 		for j := range monitor.HistSize {
 			rtt := base + float64((j*7+k)%11)
 			if j%17 == 0 {
-				rtt *= 3 // 偶發的慢回應
+				rtt *= 3 // occasional slow reply
 			}
 			d.UpdateStats(rtt, (j+k)%23 != 0, true)
 		}
@@ -56,8 +56,8 @@ func benchConfig(b *testing.B, n int) monitor.Config {
 	return cfg
 }
 
-// BenchmarkView 量測一次資料更新的完整成本：Update(dataMsg) 加上 View()。
-// 只在 -bench 時執行，不影響一般的 go test。以 ANSI256 輸出，與實際終端機一樣產生色碼
+// BenchmarkView measures the full cost of one data update: Update(dataMsg) plus View().
+// Runs only with -bench, leaving ordinary go test unaffected. Uses ANSI256 output so it emits color codes like a real terminal.
 func BenchmarkView(b *testing.B) {
 	prev := lipgloss.ColorProfile()
 	lipgloss.SetColorProfile(termenv.ANSI256)
@@ -85,7 +85,7 @@ func BenchmarkView(b *testing.B) {
 					tm, _ = tm.Update(dataMsg{})
 					out = len(tm.View())
 				}
-				// 每個畫面輸出的位元組數：跳脫序列越少，終端機每次重繪要處理的資料越少
+				// bytes output per frame: fewer escape sequences mean less data for the terminal to process per redraw
 				b.ReportMetric(float64(out), "bytes/frame")
 			})
 		}

@@ -17,15 +17,15 @@ func TestWithNotice(t *testing.T) {
 	if !strings.Contains(ansi.Strip(m.View()), text) {
 		t.Errorf("notice missing from the status line:\n%s", m.View())
 	}
-	// 按鍵之後仍在（釘在整個執行期間）
+	// still present after a key (pinned for the whole run)
 	if !strings.Contains(ansi.Strip(press(m, "l").View()), text) {
 		t.Error("notice should stay after a key press")
 	}
-	// 凍結時兩者並存
+	// both coexist while frozen
 	if v := ansi.Strip(press(m, "z").View()); !strings.Contains(v, text) || !strings.Contains(v, "FROZEN") {
 		t.Errorf("notice and FROZEN should both show:\n%s", v)
 	}
-	// New 套用選項；空字串等於沒有
+	// New applies the option; "" is the same as none
 	if nm := New(m.cfg, "h", "v", WithNotice(text)).(model); nm.notice != text {
 		t.Errorf("New did not apply WithNotice: %q", nm.notice)
 	}
