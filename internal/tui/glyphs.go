@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"os"
-	"runtime"
 	"slices"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -14,10 +12,10 @@ import (
 // 字元集：畫面上所有非 ASCII 的符號都經由 glyphSet 取得
 // ---------------------------------------------------------
 
-// 這些符號（▁…█、─│╭╮╰╯、▼▲、↑↓、±、—）都屬於東亞寬度不明確（Ambiguous）的字元。
-// 傳統 Windows 主控台（conhost）在 CJK 代碼頁（932／936／949／950）與預設的 CJK 字型下
-// 把它們畫成 2 格，版面卻以 1 格計算（uniseg），整行因此超出寬度而折行、畫面錯位（issue #12）。
-// ascii 字元集只用 ASCII，在任何終端機都是 1 格。
+// Symbols such as ▁…█, ─│, ▼▲, ↑↓, ±, — are East Asian Ambiguous width. The ascii set is an
+// opt-in for terminals that draw them 2 cells wide (issue #12). The unicode box corners are
+// square (┌┐└┘, WGL4) because Windows console fonts lack the arc corners and fall back to a
+// wide CJK font, which wraps the menu rows (issue #63).
 
 // glyphMode 是畫面使用的字元集；零值是 unicode，與 monitor.GlyphModes 中的具體名稱對應
 type glyphMode int
@@ -62,7 +60,7 @@ type glyphSet struct {
 
 var glyphSets = [glyphModes]glyphSet{
 	glyphUnicode: {
-		hRule: "─", vRule: "│", topL: "╭", topR: "╮", bottomL: "╰", bottomR: "╯",
+		hRule: "─", vRule: "│", topL: "┌", topR: "┐", bottomL: "└", bottomR: "┘",
 		sortDesc: "▼", sortAsc: "▲",
 		up: "↑", down: "↓",
 		plusMinus: "±", dash: "—",
@@ -97,14 +95,10 @@ func glyphModeNamed(name string) glyphMode {
 	return glyphUnicode
 }
 
-// ResolveGlyphs 把設定值（auto、unicode、ascii）解析成具體的字元集名稱：
-// auto 在偵測到會把寬度不明確的字元畫成 2 格的傳統 CJK 主控台時為 ascii，其他情況為 unicode。
-// 由 main 在建立畫面前呼叫；tui.New 本身不做偵測，測試因此不受執行環境影響
+// ResolveGlyphs maps the setting (auto, unicode, ascii) to a concrete glyph set name:
+// auto is always unicode; ascii only when chosen explicitly.
 func ResolveGlyphs(mode string) string {
 	if mode == "" || mode == monitor.DefaultGlyphs {
-		if legacyCJKConsole() {
-			return glyphModeNames[glyphASCII]
-		}
 		return glyphModeNames[glyphUnicode]
 	}
 	return mode
@@ -117,25 +111,4 @@ func Glyphs(m tea.Model) string {
 		return ""
 	}
 	return mm.glyphs.name()
-}
-
-// 偵測用的替換點：測試以假的作業系統、環境變數與代碼頁驗證判斷邏輯
-var (
-	hostOS          = runtime.GOOS
-	getenv          = os.Getenv
-	consoleOutputCP = consoleCP // 平台相關（glyphs_windows.go／glyphs_other.go）；取不到時回傳 0
-)
-
-// legacyCJKConsole：Windows 上、不在 Windows Terminal（WT_SESSION）或 VS Code 等會設定 TERM_PROGRAM
-// 的終端機中，且主控台輸出代碼頁是日、簡中、韓、繁中（932、936、949、950）時為 true。
-// Windows Terminal 把寬度不明確的字元畫成 1 格，不需要改用 ASCII
-func legacyCJKConsole() bool {
-	if hostOS != "windows" || getenv("WT_SESSION") != "" || getenv("TERM_PROGRAM") != "" {
-		return false
-	}
-	switch consoleOutputCP() {
-	case 932, 936, 949, 950:
-		return true
-	}
-	return false
 }

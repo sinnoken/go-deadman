@@ -653,7 +653,7 @@ func TestTimeoutFlag(t *testing.T) {
 	}
 }
 
-// fakeResolveGlyphs 讓 auto 固定解析成 auto（不偵測執行環境），並記錄每次解析的輸入
+// fakeResolveGlyphs makes auto resolve to the given name and records every input
 func fakeResolveGlyphs(t *testing.T, auto string) *[]string {
 	t.Helper()
 	prev := resolveGlyphs
@@ -691,8 +691,8 @@ func TestRunGlyphsFlag(t *testing.T) {
 		resolved   string // 交給 resolveGlyphs 的值
 		want       string
 	}{
-		{"default auto (legacy CJK console)", "ascii", []string{"-config", plain}, "auto", "ascii"},
-		{"default auto (other terminals)", "unicode", []string{"-config", plain}, "auto", "unicode"},
+		{"default auto (resolves to ascii)", "ascii", []string{"-config", plain}, "auto", "ascii"},
+		{"default auto (resolves to unicode)", "unicode", []string{"-config", plain}, "auto", "unicode"},
 		{"flag", "ascii", []string{"-config", plain, "-glyphs", "unicode"}, "unicode", "unicode"},
 		{"config", "unicode", []string{"-config", withASCII}, "ascii", "ascii"},
 		{"flag overrides config", "unicode", []string{"-config", withASCII, "-glyphs=unicode"}, "unicode", "unicode"},
@@ -729,7 +729,7 @@ func TestRunGlyphsInvalid(t *testing.T) {
 	}
 }
 
-// 字元集在第一次載入時決定，切換 preset 後沿用（內嵌 preset 沒有 glyphs:，不會改回 auto 重新偵測的結果）
+// The glyph set is fixed at first load and kept across preset switches (embedded presets have no glyphs:)
 func TestRunSwitchKeepsGlyphs(t *testing.T) {
 	fakeResolveGlyphs(t, "unicode")
 	p := writeConfig(t, "glyphs: ascii\n"+testConfig)

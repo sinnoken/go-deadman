@@ -150,7 +150,7 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 	dfFlag := fs.Bool("df", false, "set Don't Fragment on IPv4 probes (oversized probes show FRAG); -df=false overrides df: true in the config")
 	timeoutFlag := fs.Duration("timeout", 0, "probe timeout before a probe counts as lost, 100ms-60s; 0 keeps the config's timeout (default clamp(interval, 1s, 5s))")
 	paletteFlag := fs.String("palette", "", "latency colors ("+strings.Join(monitor.Palettes, ", ")+"); overrides palette: in the config (default "+monitor.DefaultPalette+")")
-	glyphsFlag := fs.String("glyphs", "", "screen glyphs ("+strings.Join(monitor.GlyphModes, ", ")+"); auto uses ascii in a legacy Windows console with a CJK code page; overrides glyphs: in the config (default "+monitor.DefaultGlyphs+")")
+	glyphsFlag := fs.String("glyphs", "", "screen glyphs ("+strings.Join(monitor.GlyphModes, ", ")+"); auto is unicode; overrides glyphs: in the config (default "+monitor.DefaultGlyphs+")")
 	if code, ok := parseArgs(fs, args, configPath, stderr); !ok {
 		return code
 	}
@@ -420,7 +420,7 @@ func applyGlyphsFlag(cfg *monitor.Config, fs *flag.FlagSet, glyphs string) error
 	return nil
 }
 
-// resolveGlyphs 把 auto 解析成 unicode 或 ascii（偵測終端機）；測試替換它以免結果隨執行環境改變
+// resolveGlyphs maps auto to unicode; tests replace it to exercise both sets
 var resolveGlyphs = tui.ResolveGlyphs
 
 // waitTimeout 等待 wait 返回，最多等 timeout；回傳是否在時限內完成。

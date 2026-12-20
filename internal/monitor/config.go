@@ -32,7 +32,7 @@ const (
 // Palettes 是可用的延遲配色，依畫面上 c 鍵循環的順序排列
 var Palettes = []string{"relative", "classic", "colorblind"}
 
-// GlyphModes 是可用的字元集：auto 在傳統 Windows CJK 主控台改用 ascii，其他情況用 unicode
+// GlyphModes lists the glyph sets; auto resolves to unicode
 var GlyphModes = []string{"auto", "unicode", "ascii"}
 
 // Config 是一份 preset 或 -config 檔的內容；由 LoadConfig 解析並驗證

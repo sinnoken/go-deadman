@@ -72,7 +72,7 @@ go-deadman my.yaml             # same: a single .yaml/.yml argument is the confi
 go-deadman -size 1472 -df      # probe size in bytes and Don't Fragment (override size:/df: in the config)
 go-deadman -palette classic    # latency colors: relative (default), classic, colorblind (overrides palette:)
 go-deadman -timeout 2s         # fixed probe timeout, 100ms-60s (default clamp(interval, 1s, 5s); overrides timeout:)
-go-deadman -glyphs ascii       # screen glyphs: auto (default), unicode, ascii (overrides glyphs:; see Windows below)
+go-deadman -glyphs ascii       # screen glyphs: auto (default, same as unicode), unicode, ascii (overrides glyphs:; see Windows below)
 go-deadman -version
 ```
 
@@ -112,9 +112,9 @@ The top line shows the version, hostname and probe mode on the left, and on the 
 
 Without it, each target **falls back** to the OS `ping` command automatically. The top line shows `native`, `fallback` or `mixed (n/m native)`. If native ICMP failed only temporarily (for example the network was not up yet at start-up), the target retries native ICMP after 30 s, backing off to every 2 minutes.
 
-### Windows console and CJK code pages
+### Windows console
 
-Windows Terminal (the default on Windows 11) is recommended. The legacy console window (conhost) with a Chinese, Japanese or Korean code page (`chcp` 950, 936, 932 or 949) and its default CJK font draws line, block and arrow characters such as `─ ▇ █ ▼ ↑` two cells wide, which pushes every line past the window edge. go-deadman detects that case (Windows, not inside Windows Terminal or VS Code, CJK console code page) and switches to ASCII glyphs: `-` and `|` lines, `+` box corners, `v` / `^` sort markers, and a `_ . : - = + *` HISTORY ramp with `X` for a lost probe. Force either style with `-glyphs unicode` / `-glyphs ascii` or `glyphs:` in the config.
+Windows Terminal (the default on Windows 11) is recommended. The screen uses Unicode line, block and arrow characters; the preset menu box uses square corners (`┌ ┐ └ ┘`) because console fonts such as Consolas lack rounded ones. If your terminal draws some of these characters two cells wide, switch to plain ASCII with `-glyphs ascii` or `glyphs: ascii` in the config: `-` and `|` lines, `+` box corners, `v` / `^` sort markers, and a `_ . : - = + *` HISTORY ramp with `X` for a lost probe. The glyph set is never switched automatically.
 
 ### Probe size and Don't Fragment
 
@@ -188,7 +188,7 @@ timeout: 2s        # optional: probe timeout, 100ms-60s (default clamp(interval,
 size: 56           # ICMP payload in bytes, 24-65500 (default 56); -size overrides it
 df: false          # Don't Fragment on IPv4 probes (default false); -df overrides it
 palette: relative  # latency colors: relative, classic or colorblind (default relative); -palette overrides it
-glyphs: auto       # screen glyphs: auto, unicode or ascii (default auto: ascii only in a legacy Windows CJK console); -glyphs overrides it
+glyphs: auto       # screen glyphs: auto (same as unicode), unicode or ascii (default auto); -glyphs overrides it
 devices:
   - name: "--- Public DNS"  # group header "── Public DNS ───"
   - name: "Cloudflare"
