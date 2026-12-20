@@ -156,10 +156,10 @@ func (m model) footer(probe, rowsInfo string) string {
 	left := footerKeys
 	hint := menuHint
 	keySt, alert := dimStyle, false
-	switch {
-	case m.menu.open:
+	switch scr := m.screen(); {
+	case scr == screenMenu:
 		left, hint = " "+glyphs.up+glyphs.down+": select  Enter: switch  Esc: close", ""
-	case m.help:
+	case scr == screenHelp:
 		left, hint = " ?/Esc: close help", ""
 		if rowsInfo != "" {
 			hint = "  " + glyphs.up + glyphs.down + ": scroll"

@@ -270,9 +270,9 @@ func (m model) boxLines(w, h int) []string {
 	return append(out, borderStyle.Render(glyphs.bottomL+bottom+glyphs.bottomR))
 }
 
-// menuOverlay pads the dimmed dashboard to the full screen height (footer stays on the last line), then overlays the box at the center.
-func (m model) menuOverlay(w, h int) string {
-	lines := strings.Split(m.dashboard(false), "\n")
+// menuOverlay pads the dimmed rows screen to the full screen height (footer stays on the last line), then overlays the box at the center.
+func (m model) menuOverlay(rows []row, w, h int) string {
+	lines := strings.Split(m.underMenu(rows), "\n")
 	if pad := m.height - len(lines); pad > 0 {
 		lines = slices.Insert(lines, len(lines)-1, make([]string, pad)...)
 	}

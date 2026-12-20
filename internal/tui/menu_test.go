@@ -466,7 +466,7 @@ func TestMenuLineWidths(t *testing.T) {
 					t.Fatalf("%dx%d: box line is %d cells, want %d: %q", width, height, lw, w, l)
 				}
 			}
-			base := strings.Split(m.dashboard(false), "\n")
+			base := strings.Split(m.underMenu(m.rows()), "\n")
 			if pad := height - len(base); pad > 0 {
 				base = slices.Insert(base, len(base)-1, make([]string, pad)...)
 			}

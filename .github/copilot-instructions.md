@@ -199,7 +199,14 @@ reports the module version from build info.
     menu cursor), the help rows and the footer hints all come from it; add a
     key here, not in `handleKey`. `global` rows (quit) work on every screen.
     Screen-specific keys (Esc in help, Enter/Esc/o in the menu) and the
-    menu/help/confirm footers stay in `handleKey`, `menuKey` and `footer`.
+    menu/help/confirm footers stay in `helpKey`, `menuKey` and `footer`.
+  - `screen.go` — `m.screen()` (`screenRows` / `screenHelp` / `screenMenu`)
+    is the one place that ranks the modes (menu over help over rows); keys,
+    the mouse wheel, `View` and the footer switch on it. `frame` draws the
+    status line, header, rule and footer around a `body` (header text, lines,
+    scroll info) from `rowsBody`, `helpBody` or `menuBody`; a new pane is one
+    more screen and body provider. Frozen (`z`) is not a screen: it only
+    swaps the rows' data source and adds a status item.
   - `tui.go` — Bubble Tea model, `handleKey`, `View`, `renderRow`. Redraws on
     `monitor.Updates()`, throttled to `renderFPS`; rows beyond
     `height - chromeRows` (5) scroll via `offset`. `c` cycles the palette

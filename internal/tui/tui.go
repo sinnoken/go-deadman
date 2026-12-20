@@ -118,9 +118,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	case tea.MouseMsg:
-		if m.menu.open {
-			break
-		}
 		step := 0
 		switch msg.Button {
 		case tea.MouseButtonWheelUp:
@@ -128,9 +125,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.MouseButtonWheelDown:
 			step = wheelRows
 		}
-		if m.help {
+		// the menu ignores the wheel
+		switch m.screen() {
+		case screenHelp:
 			m.helpOff = m.clampHelp(m.helpOff + step)
-		} else {
+		case screenRows:
 			m.offset = m.clampOffset(m.offset + step)
 		}
 	case confirmEndMsg:
@@ -156,9 +155,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // wheelRows is the number of rows each wheel notch scrolls.
 const wheelRows = 3
 
-// handleKey handles keys through the bindings table (bindings.go). Global bindings (q/Ctrl+C) work on every screen.
-// With the preset menu open, menuKey handles keys. With help open only ?/Esc (close) and scroll keys work;
-// all others are ignored so r cannot reset stats by accident while reading help.
+// handleKey handles keys. Global bindings (q/Ctrl+C) work on every screen; then the active screen picks the key:
+// the menu through menuKey, help through helpKey, the data rows through the bindings table (bindings.go).
 // Destructive bindings need two presses within confirmWindow (see confirm.go); any other key cancels a pending confirmation.
 func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := normalizeKey(msg.String())
@@ -169,16 +167,11 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	armed := m.confirm
 	m.confirm = confirmState{}
-	if m.menu.open {
+	switch m.screen() {
+	case screenMenu:
 		return m.menuKey(key)
-	}
-	if m.help {
-		if key == "?" || key == "esc" {
-			m.help, m.helpOff = false, 0
-		} else if off, ok := scrollTo(key, m.helpOff, m.visibleRows(), m.helpLineCount()); ok {
-			m.helpOff = m.clampHelp(off)
-		}
-		return m, nil
+	case screenHelp:
+		return m.helpKey(key)
 	}
 	switch {
 	case !bound:
@@ -234,92 +227,18 @@ func (m model) View() string {
 	if m.height == 0 || m.width == 0 {
 		return " Loading..."
 	}
-	if m.menu.open {
+	rows := m.rows()
+	switch m.screen() {
+	case screenHelp:
+		return m.frame(rows, m.helpBody())
+	case screenMenu:
 		if w, h, ok := m.menuBox(); ok {
-			return m.menuOverlay(w, h)
+			return m.menuOverlay(rows, w, h)
 		}
 		// too small for a box: the list goes full screen, replacing the data rows
-		return m.dashboard(true)
+		return m.frame(rows, m.menuBody())
 	}
-	return m.dashboard(false)
-}
-
-// dashboard draws the status line, header, data rows and footer; with menuList true the preset list replaces the data rows.
-func (m model) dashboard(menuList bool) string {
-	l := computeLayout(m.width, m.cols, m.loss.width())
-	var s strings.Builder
-
-	rows := m.rows()
-	probe := probeMode(m.cfg.Devices)
-	s.WriteString(m.statusLine(rows, probe) + "\n")
-
-	lossLabel, rttLabel, avgLabel, jitLabel := m.loss.label(), "RTT", "AVG", "JIT"
-	switch mark := m.sortMarkFor(); m.sort {
-	case sortLoss:
-		lossLabel += mark
-	case sortRTT:
-		rttLabel += mark
-	case sortAvg:
-		avgLabel += mark
-	case sortJit:
-		jitLabel += mark
-	}
-	header := strings.Repeat(" ", indW) + l.render(rowCells{
-		name: m.cols.label(), addr: "ADDRESS", loss: lossLabel,
-		rtt: rttLabel, avg: avgLabel, jit: jitLabel,
-	})
-	if l.hist > 0 {
-		header += strings.Repeat(" ", histGapW) + "HISTORY"
-	}
-	switch {
-	case menuList:
-		header = strings.Repeat(" ", indW) + "PRESETS"
-	case m.help:
-		header = strings.Repeat(" ", indW) + "KEYS"
-	}
-	s.WriteString(headerStyle.Render(truncWidth(header, m.width)) + "\n")
-	s.WriteString(dimStyle.Render(strings.Repeat(glyphs.hRule, m.width)) + "\n")
-
-	now := m.clock()
-	off := m.clampOffset(m.offset)
-	end := min(off+m.visibleRows(), len(rows))
-	rowsInfo := ""
-	switch {
-	case menuList:
-		lines, info := m.menuLines(m.width, m.visibleRows())
-		for _, line := range lines {
-			s.WriteString(line + "\n")
-		}
-		rowsInfo = info
-	case m.help:
-		lines := helpLines(m.width)
-		hOff := m.clampHelp(m.helpOff)
-		hEnd := min(hOff+m.visibleRows(), len(lines))
-		for _, line := range lines[hOff:hEnd] {
-			s.WriteString(line + "\n")
-		}
-		if hOff > 0 || hEnd < len(lines) {
-			rowsInfo = fmt.Sprintf("Lines %d-%d/%d", hOff+1, hEnd, len(lines))
-		}
-	default:
-		for _, r := range rows[off:end] {
-			if r.d.IsSeparator() {
-				s.WriteString(separatorLine(r.d.SeparatorLabel(), m.width) + "\n")
-				continue
-			}
-			fl := m.flashFor(r.d, now)
-			if m.frozen != nil {
-				fl = flashNone // a frozen view does not flash: a flash means a live state change
-			}
-			s.WriteString(renderRow(l, r.ds, m.cols, m.loss, m.pal, fl, m.spinFrame) + "\n")
-		}
-	}
-
-	if !m.help && !m.menu.open && (off > 0 || end < len(rows)) {
-		rowsInfo = fmt.Sprintf("Rows %d-%d/%d", off+1, end, len(rows))
-	}
-	s.WriteString("\n" + m.footer(probe, rowsInfo))
-	return s.String()
+	return m.frame(rows, m.rowsBody(rows))
 }
 
 // probeMode summarizes the probe path of all targets: native, fallback, or the native count when mixed.

@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 )
 
@@ -65,6 +66,17 @@ func helpLines(width int) []string {
 		}
 	}
 	return out
+}
+
+// helpKey handles keys on the help screen: ? and Esc close it and the scroll keys scroll it; all others are ignored
+// so r cannot reset stats by accident while reading help.
+func (m model) helpKey(key string) (tea.Model, tea.Cmd) {
+	if key == "?" || key == "esc" {
+		m.help, m.helpOff = false, 0
+	} else if off, ok := scrollTo(key, m.helpOff, m.visibleRows(), m.helpLineCount()); ok {
+		m.helpOff = m.clampHelp(off)
+	}
+	return m, nil
 }
 
 // helpLineCount is the total help line count at the current width.
