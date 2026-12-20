@@ -1,4 +1,4 @@
-// Package presets 內嵌所有監控目標清單（本目錄下的 *.yaml），執行時以名稱選擇。
+// Package presets embeds the monitoring target lists (*.yaml in this directory), selected by name at runtime.
 package presets
 
 import (
@@ -11,10 +11,10 @@ import (
 //go:embed *.yaml
 var files embed.FS
 
-// Default 是未指定 -preset 時使用的清單
+// Default is the list used when -preset is not given.
 const Default = "internet"
 
-// Names 回傳所有內嵌 preset 的名稱（不含副檔名），依字母排序
+// Names returns the embedded preset names (without extension), sorted alphabetically.
 func Names() []string {
 	entries, _ := files.ReadDir(".")
 	names := make([]string, 0, len(entries))
@@ -25,7 +25,7 @@ func Names() []string {
 	return names
 }
 
-// Get 回傳指定 preset 的 YAML 內容
+// Get returns the YAML content of the named preset.
 func Get(name string) ([]byte, error) {
 	data, err := files.ReadFile(name + ".yaml")
 	if err != nil {

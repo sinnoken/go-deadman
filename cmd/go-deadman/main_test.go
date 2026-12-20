@@ -28,9 +28,9 @@ func TestChoosePreset(t *testing.T) {
 		{"", `C:\tools\go-deadman-tasks.exe`, "tasks"},
 		{"", "/usr/local/bin/go-deadman-TASKS", "tasks"},
 		{"", "/usr/local/bin/go-deadman-internet", "internet"},
-		{"", "/usr/local/bin/tasks", presets.Default}, // 必須是 -<preset> 結尾
+		{"", "/usr/local/bin/tasks", presets.Default}, // must end with -<preset>
 		{"internet", `C:\tools\go-deadman-tasks.exe`, "internet"},
-		{"custom", "go-deadman", "custom"}, // 不存在的名稱交給 presets.Get 回報錯誤
+		{"custom", "go-deadman", "custom"}, // unknown name is left to presets.Get to report
 	}
 	for _, c := range cases {
 		if got := choosePreset(c.flag, c.exe); got != c.want {
@@ -49,7 +49,7 @@ func TestWritePresetList(t *testing.T) {
 	if len(lines) != len(names) {
 		t.Fatalf("%d lines for %d presets", len(lines), len(names))
 	}
-	// 每行依序對應一個 preset，且說明都從同一欄開始
+	// one line per preset, descriptions start in the same column
 	col := -1
 	for i, l := range lines {
 		data, _ := presets.Get(names[i])
@@ -73,12 +73,12 @@ func TestResolveVersion(t *testing.T) {
 	cases := []struct {
 		ldflags, buildInfo, want string
 	}{
-		{"v1.2.3", "v9.9.9", "v1.2.3"},                                   // ldflags 優先
-		{devVersion, "v1.4.0", "v1.4.0"},                                 // build info 帶有正式版本
-		{"", "v1.4.0", "v1.4.0"},                                         // 空字串視同未設定
-		{devVersion, "(devel)", devVersion},                              // 沒有 VCS 資訊的建置
-		{devVersion, "", devVersion},                                     // 讀不到 build info
-		{devVersion, "v0.0.0-20261208-abcdef", "v0.0.0-20261208-abcdef"}, // pseudo-version 照用
+		{"v1.2.3", "v9.9.9", "v1.2.3"},                                   // ldflags win
+		{devVersion, "v1.4.0", "v1.4.0"},                                 // build info has a release version
+		{"", "v1.4.0", "v1.4.0"},                                         // empty string counts as unset
+		{devVersion, "(devel)", devVersion},                              // build without VCS info
+		{devVersion, "", devVersion},                                     // build info unavailable
+		{devVersion, "v0.0.0-20261208-abcdef", "v0.0.0-20261208-abcdef"}, // pseudo-version is used as is
 	}
 	for _, c := range cases {
 		if got := resolveVersion(c.ldflags, c.buildInfo); got != c.want {
@@ -88,7 +88,7 @@ func TestResolveVersion(t *testing.T) {
 }
 
 func TestPresetFromExeEveryName(t *testing.T) {
-	// 每個 preset 都要能由執行檔名選到自己，即使另一個名稱是它的後綴（dns 之於 root-dns）
+	// every preset must be selectable by its exe name even if another name is its suffix (dns vs root-dns)
 	for _, n := range presets.Names() {
 		for _, exe := range []string{"go-deadman-" + n + ".exe", "/usr/local/bin/go-deadman-" + n, `C:\tools\GO-DEADMAN-` + strings.ToUpper(n) + ".EXE"} {
 			if got := choosePreset("", exe); got != n {
@@ -98,14 +98,14 @@ func TestPresetFromExeEveryName(t *testing.T) {
 	}
 }
 
-// runResult 是一次 run 的結果；views 記錄 ui 收到的畫面（以固定大小渲染），nil 表示 ui 沒被呼叫
+// runResult is the outcome of one run; views holds the screens ui received (rendered at a fixed size), nil if ui was not called.
 type runResult struct {
 	code           int
 	stdout, stderr string
 	views          []string
 }
 
-// runWith 以假的 ui 執行 run：ui 立即返回 uiErr，不啟動真正的畫面
+// runWith runs run with a fake ui that returns uiErr immediately, without starting the real TUI.
 func runWith(t *testing.T, uiErr error, args ...string) runResult {
 	t.Helper()
 	var out, errOut strings.Builder
@@ -115,13 +115,13 @@ func runWith(t *testing.T, uiErr error, args ...string) runResult {
 		r.views = append(r.views, m.View())
 		return m, uiErr
 	}
-	// 給足時間讓 worker 確實停止，避免殘留 goroutine 影響之後的測試
+	// give workers time to stop so no goroutine leaks into later tests
 	r.code = run(args, "go-deadman", &out, &errOut, ui, 10*time.Second)
 	r.stdout, r.stderr = out.String(), errOut.String()
 	return r
 }
 
-// writeConfig 寫出只含文件保留位址（不會解析名稱）的設定檔；worker 啟動後會因 ui 立即返回而被取消
+// writeConfig writes a config with only documentation-reserved addresses (no name resolution); workers are cancelled when ui returns at once.
 func writeConfig(t *testing.T, content string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "targets.yaml")
@@ -182,7 +182,7 @@ func TestRunConfigInvalid(t *testing.T) {
 
 func TestRunConfigOverridesPreset(t *testing.T) {
 	p := writeConfig(t, testConfig)
-	// -preset 指向不存在的名稱也不影響：有 -config 時不讀 preset
+	// a nonexistent -preset is irrelevant: -config skips presets
 	r := runWith(t, nil, "-preset", "no-such-preset", "-config", p)
 	if r.code != 0 || r.stderr != "" || len(r.views) != 1 {
 		t.Fatalf("%+v", r)
@@ -192,7 +192,7 @@ func TestRunConfigOverridesPreset(t *testing.T) {
 	}
 }
 
-// 位置參數：單一 .yaml／.yml 檔視同 -config，之後的旗標照常生效；其他剩餘參數一律以結束代碼 2 拒絕（issue #20）
+// Positional args: one .yaml/.yml file is treated as -config and later flags still apply; any other leftover is rejected with exit code 2 (issue #20).
 func TestRunPositionalConfig(t *testing.T) {
 	p := writeConfig(t, testConfig)
 	for _, args := range [][]string{{p}, {p, "-size", "128"}, {"-size", "128", p}, {"--", p}} {
@@ -213,7 +213,7 @@ func TestRunPositionalConfig(t *testing.T) {
 		t.Errorf(".YML: %+v", r)
 	}
 
-	// 找不到的檔案照 -config 的方式回報，而不是改跑預設 preset
+	// a missing file is reported like -config, not by running the default preset
 	missing := filepath.Join(t.TempDir(), "missing.yaml")
 	if r := runWith(t, nil, missing); r.code != 1 || !strings.Contains(r.stderr, "cannot read config file "+missing) || r.views != nil {
 		t.Errorf("missing: %+v", r)
@@ -243,7 +243,7 @@ func TestRunRejectsLeftoverArgs(t *testing.T) {
 	if r := runWith(t, nil, "x"); !strings.Contains(r.stderr, "-h") {
 		t.Errorf("leftover argument error should point at -h: %q", r.stderr)
 	}
-	// 設定檔之後的旗標錯誤仍與一般旗標錯誤相同
+	// flag errors after the config file behave like ordinary flag errors
 	if r := runWith(t, nil, p, "-no-such-flag"); r.code != 2 || !strings.Contains(r.stderr, "-no-such-flag") || r.views != nil {
 		t.Errorf("bad flag after the config file: %+v", r)
 	}
@@ -252,7 +252,7 @@ func TestRunRejectsLeftoverArgs(t *testing.T) {
 	}
 }
 
-// 使用者設定檔中不認得的鍵：照常載入，但在畫面啟動前於 stderr 警告（issue #25）
+// Unknown keys in a user config: loaded as usual, warned on stderr before the TUI starts (issue #25).
 func TestRunWarnsUnknownKeys(t *testing.T) {
 	p := writeConfig(t, "intervall: 5s\ndevices:\n  - name: doc-target\n    ip: \"192.0.2.1\"\n    hostname: x\n")
 	var stderrAtUI, viewAtUI string
@@ -270,7 +270,7 @@ func TestRunWarnsUnknownKeys(t *testing.T) {
 	if stderrAtUI != want {
 		t.Errorf("stderr before the UI = %q, want %q", stderrAtUI, want)
 	}
-	// 畫面結束後再印一次；狀態列上有簡短提示
+	// printed again after the TUI exits; the status line shows a short hint
 	if got := errOut.String(); got != want+want {
 		t.Errorf("stderr after exit = %q, want the warning twice", got)
 	}
@@ -280,7 +280,7 @@ func TestRunWarnsUnknownKeys(t *testing.T) {
 	if unknownKeysNotice(1) != "warning: 1 unknown config key (listed on exit)" {
 		t.Errorf("singular notice = %q", unknownKeysNotice(1))
 	}
-	// 內嵌 preset 不警告；沒有未知鍵的設定檔也不警告
+	// embedded presets do not warn; neither does a config without unknown keys
 	if r := runWith(t, nil, "-preset", "dns"); r.code != 0 || r.stderr != "" {
 		t.Errorf("preset: %+v", r)
 	}
@@ -322,7 +322,7 @@ func TestRunBadFlag(t *testing.T) {
 	if r.code != 2 || !strings.Contains(r.stderr, "-no-such-flag") || !strings.Contains(r.stderr, "-preset") || r.views != nil {
 		t.Errorf("%+v", r)
 	}
-	// -h 與 flag.ExitOnError 相同：印出說明、結束代碼 0
+	// -h prints usage and exits 0, like flag.ExitOnError
 	if r := runWith(t, nil, "-h"); r.code != 0 || !strings.Contains(r.stderr, "Usage of go-deadman") || r.views != nil {
 		t.Errorf("-h: %+v", r)
 	}
@@ -340,7 +340,7 @@ func TestWaitTimeout(t *testing.T) {
 	if !waitTimeout(func() {}, time.Second) {
 		t.Error("a wait that returns should finish in time")
 	}
-	// 卡住的 worker：逾時後仍要返回，不能讓程式無法結束
+	// stuck worker: must still return after the timeout so the program can exit
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	start := time.Now()
@@ -358,7 +358,7 @@ func TestRunPaletteFlag(t *testing.T) {
 	cases := []struct {
 		name string
 		args []string
-		want string // 頁尾結尾的配色名稱
+		want string // palette name at the end of the footer
 	}{
 		{"default", []string{"-config", plain}, monitor.DefaultPalette},
 		{"flag", []string{"-config", plain, "-palette", "colorblind"}, "colorblind"},
@@ -386,14 +386,14 @@ func TestRunPaletteInvalid(t *testing.T) {
 			t.Errorf("-palette %q: %+v, want stderr %q", v, r, want)
 		}
 	}
-	// -h 列出可用的配色
+	// -h lists the available palettes
 	r := runWith(t, nil, "-h")
 	if !strings.Contains(r.stderr, "-palette") || !strings.Contains(r.stderr, strings.Join(monitor.Palettes, ", ")) {
 		t.Errorf("help should list palettes: %q", r.stderr)
 	}
 }
 
-// footerOf 回傳畫面最後一行（頁尾）
+// footerOf returns the last screen line (the footer).
 func footerOf(view string) string {
 	return view[strings.LastIndex(view, "\n")+1:]
 }
@@ -404,7 +404,7 @@ func TestRunProbeFlags(t *testing.T) {
 	cases := []struct {
 		name string
 		args []string
-		want string // 頁尾中的封包設定
+		want string // packet settings in the footer
 	}{
 		{"default", []string{"-config", plain}, " | 56B | "},
 		{"flags", []string{"-config", plain, "-size", "1472", "-df"}, " | 1472B DF | "},
@@ -434,14 +434,14 @@ func TestRunSizeInvalid(t *testing.T) {
 			t.Errorf("-size %d: %+v, want stderr %q", size, r, want)
 		}
 	}
-	// 非數字由 flag 套件回報，結束代碼 2
+	// non-numeric values are reported by the flag package, exit code 2
 	if r := runWith(t, nil, "-config", p, "-size", "big"); r.code != 2 || !strings.Contains(r.stderr, "-size") || r.views != nil {
 		t.Errorf("-size big: %+v", r)
 	}
 }
 
 func TestApplyProbeFlagsSetProbeError(t *testing.T) {
-	// 未經 LoadConfig 的 Config：大小合法但 SetProbe 失敗
+	// Config not passed through LoadConfig: size is valid but SetProbe fails
 	fs := flag.NewFlagSet("x", flag.ContinueOnError)
 	if err := applyProbeFlags(monitor.Config{}, fs, 128, false, 0); err == nil || !strings.Contains(err.Error(), "cannot apply -size/-df/-timeout: ") {
 		t.Errorf("err = %v", err)
@@ -449,10 +449,10 @@ func TestApplyProbeFlagsSetProbeError(t *testing.T) {
 }
 
 // ---------------------------------------------------------
-// 執行中切換 preset
+// Preset switching at runtime
 // ---------------------------------------------------------
 
-// pickPreset 在畫面中開啟 preset 選單、移到 name 並按 Enter，回傳結束時的 model
+// pickPreset opens the preset menu in the UI, moves to name, presses Enter and returns the final model.
 func pickPreset(t *testing.T, m tea.Model, name string) tea.Model {
 	t.Helper()
 	idx := slices.Index(presets.Names(), name)
@@ -474,7 +474,7 @@ func pickPreset(t *testing.T, m tea.Model, name string) tea.Model {
 	return m
 }
 
-// keys 依序送出字元按鍵
+// keys sends character keys in order.
 func keys(m tea.Model, ks ...string) tea.Model {
 	for _, k := range ks {
 		m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
@@ -482,8 +482,8 @@ func keys(m tea.Model, ks ...string) tea.Model {
 	return m
 }
 
-// switchRun 以一連串的步驟執行 run：第 i 次呼叫 ui 時執行 steps[i]（收到以 200×40 渲染後的 model）。
-// 回傳結束代碼、stderr、每次 ui 收到的畫面與 shutdown 的結果（是否在時限內等到 worker 停止）
+// switchRun runs run through a series of steps: the i-th ui call executes steps[i] (given the model rendered at 200x40).
+// It returns the exit code, stderr, the screens each ui call received and the shutdown result (whether workers stopped in time).
 func switchRun(t *testing.T, steps []func(tea.Model) (tea.Model, error), args ...string) (code int, stderr string, views []string, waits []bool) {
 	t.Helper()
 	prev := shutdown
@@ -506,7 +506,7 @@ func switchRun(t *testing.T, steps []func(tea.Model) (tea.Model, error), args ..
 	return code, errOut.String(), views, waits
 }
 
-// markedPreset 回傳選單中標記為目前 preset 的名稱（沒有時為空字串）
+// markedPreset returns the preset marked as current in the menu, or "" if none.
 func markedPreset(t *testing.T, m tea.Model) string {
 	t.Helper()
 	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")})
@@ -524,7 +524,7 @@ func TestRunSwitchesPresets(t *testing.T) {
 	steps := []func(tea.Model) (tea.Model, error){
 		func(m tea.Model) (tea.Model, error) {
 			marks = append(marks, markedPreset(t, m))
-			// 執行中改變配色、封包大小、DF 與間隔，切換後應沿用（P、d 會清空統計，要按兩次）
+			// palette, packet size, DF and interval changed at runtime must carry over (P and d clear stats, so press twice)
 			m = keys(m, "c", "P", "P", "d", "d", "i")
 			return pickPreset(t, m, "root-dns"), nil
 		},
@@ -541,18 +541,18 @@ func TestRunSwitchesPresets(t *testing.T) {
 	if code != 0 || stderr != "" || len(views) != 3 {
 		t.Fatalf("code %d stderr %q views %d", code, stderr, len(views))
 	}
-	// 每次畫面結束都停止 worker 並等待
+	// every UI exit stops workers and waits
 	if len(waits) != 3 || slices.Contains(waits, false) {
 		t.Errorf("shutdown waits = %v, want 3 completed", waits)
 	}
-	// -config 時沒有目前的 preset；之後標記切換過去的 preset
+	// no current preset with -config; afterwards the preset switched to is marked
 	if want := []string{"", "root-dns", "dns"}; !slices.Equal(marks, want) {
 		t.Errorf("current presets = %q, want %q", marks, want)
 	}
 	if !strings.Contains(views[0], "doc-target") || strings.Contains(views[1], "doc-target") || !strings.Contains(views[1], "198.41.0.4") {
 		t.Errorf("second run should show root-dns targets:\n%s", views[1])
 	}
-	// 第一次：命令列的 -size／-palette；之後：執行中的 c、P、d、i 沿用到每個 preset
+	// first run: command-line -size/-palette; later: runtime c, P, d, i carry over to every preset
 	want1 := []string{"1472B ", "classic "}
 	wantNext := []string{"1400B DF", monitor.Palettes[2] + " ", " " + nextStep(time.Second) + " "}
 	for _, w := range want1 {
@@ -569,7 +569,7 @@ func TestRunSwitchesPresets(t *testing.T) {
 	}
 }
 
-// nextStep 是 i 從 cur 起的下一個間隔（monitor.IntervalSteps 中第一個較長的階）
+// nextStep is the next interval after cur in monitor.IntervalSteps (the first longer step).
 func nextStep(cur time.Duration) string {
 	for _, s := range monitor.IntervalSteps {
 		if s > cur {
@@ -669,7 +669,7 @@ func fakeResolveGlyphs(t *testing.T, auto string) *[]string {
 	return &seen
 }
 
-// glyphsOf 由表頭下的橫線判斷畫面用的字元集
+// glyphsOf infers the glyph set from the rule under the header.
 func glyphsOf(view string) string {
 	lines := strings.Split(view, "\n")
 	switch {
@@ -688,7 +688,7 @@ func TestRunGlyphsFlag(t *testing.T) {
 	cases := []struct {
 		name, auto string
 		args       []string
-		resolved   string // 交給 resolveGlyphs 的值
+		resolved   string // value passed to resolveGlyphs
 		want       string
 	}{
 		{"default auto (resolves to ascii)", "ascii", []string{"-config", plain}, "auto", "ascii"},

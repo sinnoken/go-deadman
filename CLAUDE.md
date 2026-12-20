@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-go-deadman 是以 Bubble Tea 製作的 TUI，持續對一組目標發送 ICMP ping，顯示丟包率、RTT、移動平均、jitter 與 sparkline。程式註解用繁體中文；README、畫面文字、`-h` 與所有使用者看得到的 CLI／設定錯誤與警告用英文。
+go-deadman 是以 Bubble Tea 製作的 TUI，持續對一組目標發送 ICMP ping，顯示丟包率、RTT、移動平均、jitter 與 sparkline。程式註解用簡潔的英文（說明原因與不變條件，不重述程式碼）；README、畫面文字、`-h` 與所有使用者看得到的 CLI／設定錯誤與警告用英文。
 
 完整的建置、架構、慣例與指標定義在 [.github/copilot-instructions.md](.github/copilot-instructions.md)，修改前先讀。發版與截圖步驟在 [docs/release.md](docs/release.md)。多 agent 分工見 [docs/agent-workflow.md](docs/agent-workflow.md)。
 

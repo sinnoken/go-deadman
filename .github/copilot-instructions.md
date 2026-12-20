@@ -79,8 +79,9 @@ reports the module version from build info.
   whole run (first load only), and prints the warning again after the TUI
   exits; the file still loads. Embedded presets are checked strictly by
   `presets/rules_test.go` instead.
-- Language: code comments are Traditional Chinese; README, TUI text, `-h`
-  and every user-facing CLI/config error or warning are English.
+- Language: code comments are English and concise (say why, not what; keep
+  invariants); README, TUI text, `-h` and every user-facing CLI/config error
+  or warning are English. Preset YAML header comments stay Chinese.
 - `cmd/go-deadman` `writePresetList` — `-list-presets` prints name, target count
   and `description`, aligned.
 - `presets` — embeds `*.yaml` (22 presets: `internet` overview, `tasks` LAN
