@@ -8,12 +8,12 @@ import (
 )
 
 // ---------------------------------------------------------
-// 說明畫面：以 ? 開關，取代資料列顯示所有按鍵
+// Help screen: toggled with ?, replaces the data rows to list every key.
 // ---------------------------------------------------------
 
-const helpKeyW = 22 // 按鍵欄寬度
+const helpKeyW = 22 // width of the key column
 
-// helpKeys 回傳說明的每一項
+// helpKeys returns the help entries.
 func helpKeys() [][2]string {
 	sortHelp := fmt.Sprintf("Next / previous sort: none, LOSS %[1]s%[2]s, RTT %[1]s%[2]s, AVG %[1]s%[2]s, JIT %[1]s%[2]s (%[1]s worst first, %[2]s best first)", glyphs.sortDesc, glyphs.sortAsc)
 	return [][2]string{
@@ -38,14 +38,14 @@ func helpKeys() [][2]string {
 	}
 }
 
-// helpMinDescW 是說明欄至少要有的寬度；按鍵欄之後放不下時，改為按鍵獨佔一行、說明縮排在下方
+// helpMinDescW is the minimum description width; if it does not fit after the key column, the key takes its own line and the description is indented below.
 const helpMinDescW = 20
 
-// helpStackIndent 是窄畫面（按鍵獨佔一行）時說明的縮排
+// helpStackIndent is the description indent on narrow screens (key on its own line).
 const helpStackIndent = 2
 
-// helpLines 回傳完整的說明，每行不超過 width：說明依寬度斷行，接續行對齊說明欄，不截斷任何文字。
-// 按鍵欄在補齊寬度後才上色。行數可能超過畫面，由 helpOff 捲動（issue #24）
+// helpLines returns the full help, each line within width: descriptions wrap by width and continuation lines align to the description column; nothing is truncated.
+// The key column is colored after padding. The line count may exceed the screen; helpOff scrolls (issue #24).
 func helpLines(width int) []string {
 	avail := width - indW
 	if avail <= 0 {
@@ -84,18 +84,18 @@ func helpLines(width int) []string {
 	return out
 }
 
-// helpLineCount 是目前寬度下說明的總行數
+// helpLineCount is the total help line count at the current width.
 func (m model) helpLineCount() int {
 	return len(helpLines(m.width))
 }
 
-// clampHelp 把說明的捲動位置限制在 0 到最後一頁的開頭之間
+// clampHelp limits the help scroll offset to 0 through the start of the last page.
 func (m model) clampHelp(off int) int {
 	return max(min(off, m.helpLineCount()-m.visibleRows()), 0)
 }
 
-// wrapText 以空白斷行，每行不超過 width 格（width < 1 視為 1）；比 width 長的單字硬切。
-// 至少回傳一行，讓沒有說明的項目也有按鍵那一行
+// wrapText wraps on spaces to at most width cells per line (width < 1 counts as 1); a word longer than width is cut.
+// It returns at least one line so an entry without a description still gets its key line.
 func wrapText(s string, width int) []string {
 	width = max(width, 1)
 	var lines []string
@@ -127,7 +127,7 @@ func wrapText(s string, width int) []string {
 	return lines
 }
 
-// widthPrefix 回傳 s 開頭不超過 width 格的最長前綴；第一個字元就超過時仍回傳它，避免呼叫端無窮迴圈
+// widthPrefix returns the longest prefix of s within width cells; if the first character already exceeds it, that character is returned anyway so callers cannot loop forever.
 func widthPrefix(s string, width int) string {
 	w := 0
 	for i, r := range s {
