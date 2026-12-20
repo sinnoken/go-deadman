@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"os"
 	"runtime"
 	"syscall"
@@ -46,12 +47,12 @@ var proBingDF = runtime.GOOS == "linux"
 // 而不是默默送出可被分段的封包
 var errDFUnsupported = errors.New("此平台的 native 路徑無法設定 DF，改用系統 ping")
 
-func newProBingSession(ip string, interval time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
-	df := effectiveDF(ip, opts)
+func newProBingSession(addr netip.Addr, interval time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
+	df := effectiveDF(addr, opts)
 	if df && !proBingDF {
 		return nil, errDFUnsupported
 	}
-	p, err := probing.NewPinger(ip)
+	p, err := probing.NewPinger(addr.String())
 	if err != nil {
 		return nil, err
 	}
@@ -173,9 +174,10 @@ func permanentNativeError(err error) bool {
 // 而 SNT 只計已結算的探測，丟棄不會讓統計失真，只是少了變更當下的幾筆樣本。
 //   - SetProbe：統計已重設、epoch 已遞增，舊 session 的結果即使被結算也會因 epoch 不符被 record 丟棄。
 //   - SetInterval：epoch 不變、統計不重設，變更前已結算的結果全數保留，新 session 的結果接續累計。
-func runNative(ctx context.Context, d *Device, ip string, probe *probeState) nativeExit {
+func (w worker) runNative(ctx context.Context, addr netip.Addr) nativeExit {
+	d := w.d
 	// opts、間隔與 epoch 在同一次加鎖內取得，必定是同一版設定（見 probeState.get）
-	cur := probe.snapshot()
+	cur := w.probe.snapshot()
 	opts, changed, epoch, interval := cur.opts, cur.changed, cur.gen, cur.interval
 	if changedNow(changed) {
 		return nativeChanged
@@ -183,7 +185,7 @@ func runNative(ctx context.Context, d *Device, ip string, probe *probeState) nat
 
 	// 送出與回覆走同一個 channel，保證 sent 一定先於對應的 recv 被處理
 	events := make(chan probeEvent, 100)
-	sess, err := newEchoSession(ip, interval, opts, echoHandlers{
+	sess, err := newEchoSession(addr, interval, opts, echoHandlers{
 		onSend: func(seq int) { events <- probeEvent{seq: seq, kind: evSend, at: time.Now()} },
 		onRecv: func(seq int, rtt time.Duration) {
 			events <- probeEvent{seq: seq, kind: evRecv, rtt: float64(rtt) / float64(time.Millisecond)}
@@ -274,13 +276,13 @@ func runNative(ctx context.Context, d *Device, ip string, probe *probeState) nat
 	}
 }
 
-// isIPv4 判斷 ip 是否為 IPv4 位址（含 IPv4-mapped IPv6）
-func isIPv4(ip string) bool {
-	return net.ParseIP(ip).To4() != nil
+// isIPv4 reports whether addr is IPv4, including IPv4-mapped IPv6.
+func isIPv4(addr netip.Addr) bool {
+	return addr.Unmap().Is4()
 }
 
 // effectiveDF 回傳實際要設定的 DF：只對 IPv4 有意義。IPv6 的路由器本來就不分段，
 // 且 macOS 的 -D、Windows 的 -f 都只支援 IPv4，所以 IPv6 一律忽略 DF。
-func effectiveDF(ip string, o ProbeOptions) bool {
-	return o.DF && isIPv4(ip)
+func effectiveDF(addr netip.Addr, o ProbeOptions) bool {
+	return o.DF && isIPv4(addr)
 }

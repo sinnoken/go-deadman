@@ -3,6 +3,7 @@ package monitor
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -69,7 +70,7 @@ func useCadenceSessions(t *testing.T, setup func(i int, s *cadenceSession)) (cre
 	t.Helper()
 	var mu sync.Mutex
 	var got []sessionCall
-	useSessionFactory(t, func(_ string, interval time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
+	useSessionFactory(t, func(_ netip.Addr, interval time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
 		mu.Lock()
 		i := len(got)
 		got = append(got, sessionCall{interval, opts})
@@ -111,7 +112,7 @@ func TestNativeRebuildsOnIntervalChange(t *testing.T) {
 			// 與 deviceWorker 相同的重建迴圈，但不加隨機起始延遲，發送時間才固定
 			exit := nativeChanged
 			for exit == nativeChanged {
-				exit = runNative(ctx, d, "192.0.2.1", cfg.probe)
+				exit = worker{d: d, probe: cfg.probe}.runNative(ctx, netip.MustParseAddr("192.0.2.1"))
 			}
 		}()
 
@@ -166,7 +167,7 @@ func TestNativeIntervalChangeUpdatesTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := loadProbeConfig(t, "interval: 100ms\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
 		d := cfg.Devices[0]
-		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", 0, cfg.probe) })
+		goWorker(t, func(ctx context.Context) { worker{d, 0, cfg.probe}.deviceWorker(ctx, netip.MustParseAddr("192.0.2.1")) })
 		advance(time.Second)
 		base := d.Snapshot().Snt
 
@@ -195,7 +196,7 @@ func TestIntervalAndProbeChangeTogether(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := loadProbeConfig(t, "interval: 100ms\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
 		d := cfg.Devices[0]
-		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", 0, cfg.probe) })
+		goWorker(t, func(ctx context.Context) { worker{d, 0, cfg.probe}.deviceWorker(ctx, netip.MustParseAddr("192.0.2.1")) })
 		advance(time.Second)
 
 		if err := cfg.SetInterval(200 * time.Millisecond); err != nil {
@@ -243,7 +244,7 @@ func useTimedPing(t *testing.T, took time.Duration) (calls func() []timedPing) {
 	var got []timedPing
 	orig := runPing
 	t.Cleanup(func() { runPing = orig })
-	runPing = func(ctx context.Context, _ string, timeout time.Duration, _ ProbeOptions) string {
+	runPing = func(ctx context.Context, _ netip.Addr, timeout time.Duration, _ ProbeOptions) string {
 		mu.Lock()
 		got = append(got, timedPing{time.Now(), timeout})
 		mu.Unlock()
@@ -276,7 +277,7 @@ func TestFallbackPicksUpNewInterval(t *testing.T) {
 		return append([]time.Duration(nil), bounds...)
 	}
 	sessions := 0
-	useSessionFactory(t, func(string, time.Duration, ProbeOptions, echoHandlers) (echoSession, error) {
+	useSessionFactory(t, func(netip.Addr, time.Duration, ProbeOptions, echoHandlers) (echoSession, error) {
 		sessions++ // 只在 worker goroutine 中呼叫
 		return nil, errors.New("no icmp")
 	})
@@ -285,7 +286,7 @@ func TestFallbackPicksUpNewInterval(t *testing.T) {
 		cfg := loadProbeConfig(t, "interval: 10s\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
 		d := cfg.Devices[0]
 		t0 := time.Now()
-		goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "192.0.2.1", 0, cfg.probe, 0) })
+		goWorker(t, func(ctx context.Context) { worker{d, 0, cfg.probe}.fallbackWorker(ctx, netip.MustParseAddr("192.0.2.1"), 0) })
 		advance(time.Second)
 		if got := calls(); len(got) != 1 || got[0].timeout != 5*time.Second { // clamp(10s, 1s, 5s)
 			t.Fatalf("before change: %+v, want one ping with a 5s timeout", got)
@@ -347,7 +348,7 @@ func TestFallbackInFlightPingSurvivesIntervalChange(t *testing.T) {
 		cfg := loadProbeConfig(t, "interval: 1s\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
 		d := cfg.Devices[0]
 		changed := make(chan fallbackExit, 1)
-		goWorker(t, func(ctx context.Context) { changed <- fallbackWorker(ctx, d, "192.0.2.1", 0, cfg.probe, 0) })
+		goWorker(t, func(ctx context.Context) { changed <- worker{d, 0, cfg.probe}.fallbackWorker(ctx, netip.MustParseAddr("192.0.2.1"), 0) })
 
 		advance(100 * time.Millisecond)
 		if err := cfg.SetInterval(2 * time.Second); err != nil {
@@ -379,14 +380,14 @@ func TestFallbackInFlightPingSurvivesIntervalChange(t *testing.T) {
 
 // fallback：系統 ping 回報的 RTT 超過明確設定的逾時，與 native 一樣記為丟包
 func TestFallbackLateReplyBeyondTimeoutIsLoss(t *testing.T) {
-	useSessionFactory(t, func(string, time.Duration, ProbeOptions, echoHandlers) (echoSession, error) {
+	useSessionFactory(t, func(netip.Addr, time.Duration, ProbeOptions, echoHandlers) (echoSession, error) {
 		return nil, errors.New("no icmp")
 	})
 	useFakePing(t, "64 bytes from 192.0.2.1: icmp_seq=1 ttl=64 time=600 ms")
 	synctest.Test(t, func(t *testing.T) {
 		cfg := loadProbeConfig(t, "interval: 1s\ntimeout: 300ms\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
 		d := cfg.Devices[0]
-		goWorker(t, func(ctx context.Context) { fallbackWorker(ctx, d, "192.0.2.1", 0, cfg.probe, 0) })
+		goWorker(t, func(ctx context.Context) { worker{d, 0, cfg.probe}.fallbackWorker(ctx, netip.MustParseAddr("192.0.2.1"), 0) })
 		advance(1500 * time.Millisecond)
 		if s := d.Snapshot(); s.Snt == 0 || s.Loss != s.Snt || s.HasRTT {
 			t.Fatalf("a 600 ms reply with a 300 ms timeout must count as loss: %+v", s)
@@ -407,9 +408,9 @@ func useStampedSessions(t *testing.T) (created func() []stampedSession) {
 	t.Helper()
 	var mu sync.Mutex
 	var got []stampedSession
-	useSessionFactory(t, func(ip string, interval time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
+	useSessionFactory(t, func(ip netip.Addr, interval time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
 		mu.Lock()
-		got = append(got, stampedSession{time.Now(), ip, interval, opts})
+		got = append(got, stampedSession{time.Now(), ip.String(), interval, opts})
 		mu.Unlock()
 		return &cadenceSession{h: h, interval: interval, rtt: time.Millisecond, stop: make(chan struct{})}, nil
 	})
@@ -451,7 +452,7 @@ func TestIntervalChangeStaggersNativeRebuild(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := loadProbeConfig(t, fourDevices)
 		for _, d := range cfg.Devices {
-			goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, d.IP, 0, cfg.probe) })
+			goWorker(t, func(ctx context.Context) { worker{d, 0, cfg.probe}.deviceWorker(ctx, netip.MustParseAddr(d.IP)) })
 		}
 		advance(time.Second)
 		if n := len(created()); n != 4 {
@@ -509,7 +510,7 @@ func TestStaggerWaitCanceled(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			deviceWorker(ctx, d, d.IP, 0, cfg.probe)
+			worker{d, 0, cfg.probe}.deviceWorker(ctx, netip.MustParseAddr(d.IP))
 		}()
 		advance(time.Second)
 		if err := cfg.SetInterval(5 * time.Second); err != nil {
@@ -542,7 +543,7 @@ func TestStaggerWaitFollowsLatestInterval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := loadProbeConfig(t, "interval: 100ms\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
 		d := cfg.Devices[0]
-		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, d.IP, 0, cfg.probe) })
+		goWorker(t, func(ctx context.Context) { worker{d, 0, cfg.probe}.deviceWorker(ctx, netip.MustParseAddr(d.IP)) })
 		advance(time.Second)
 
 		if err := cfg.SetInterval(2 * time.Second); err != nil { // 錯開 1s/2 = 500ms

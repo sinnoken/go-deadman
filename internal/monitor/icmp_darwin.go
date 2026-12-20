@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"sync"
 	"syscall"
@@ -23,11 +24,11 @@ func init() {
 	newEchoSession = newDarwinSession
 }
 
-func newDarwinSession(ip string, interval time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
-	if !effectiveDF(ip, opts) {
-		return newProBingSession(ip, interval, opts, h)
+func newDarwinSession(addr netip.Addr, interval time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
+	if !effectiveDF(addr, opts) {
+		return newProBingSession(addr, interval, opts, h)
 	}
-	return newDFSession(ip, interval, opts, true, h)
+	return newDFSession(addr, interval, opts, true, h)
 }
 
 const (
@@ -99,11 +100,11 @@ type dfSession struct {
 	once     sync.Once
 }
 
-func newDFSession(ip string, interval time.Duration, opts ProbeOptions, df bool, h echoHandlers) (*dfSession, error) {
-	v4 := net.ParseIP(ip).To4()
-	if v4 == nil {
-		return nil, fmt.Errorf("不是 IPv4 位址：%q", ip)
+func newDFSession(addr netip.Addr, interval time.Duration, opts ProbeOptions, df bool, h echoHandlers) (*dfSession, error) {
+	if !isIPv4(addr) {
+		return nil, fmt.Errorf("not an IPv4 address: %v", addr)
 	}
+	v4 := net.IP(addr.Unmap().AsSlice()) // 4-byte form, as echoMatch.dst expects
 	// ID 與 token 都隨機：同一台機器上的多個 session（每個目標一個）與其他 ping 程式
 	// 共用同一份 echo reply，靠這兩者分辨
 	var rnd [2 + echoTokenLen]byte

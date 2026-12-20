@@ -5,6 +5,7 @@ package monitor
 import (
 	"context"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -37,6 +38,13 @@ func preferIPv4(ips []net.IP) net.IP {
 	return ips[0]
 }
 
+// addrOf converts a resolver answer to netip.Addr. IPv4 comes back in 16-byte form, so it is
+// unmapped to match net.IP.String ("192.0.2.1", not "::ffff:192.0.2.1").
+func addrOf(ip net.IP) netip.Addr {
+	a, _ := netip.AddrFromSlice(ip)
+	return a.Unmap()
+}
+
 func nextBackoff(cur time.Duration) time.Duration {
 	if cur < dnsRetryMin {
 		return dnsRetryMin
@@ -66,64 +74,64 @@ func fillNameByPTR(ctx context.Context, d *Device, ip string) {
 
 // resolveUntilOK 解析 host 直到成功，回傳優先的位址；失敗時標記 DNSFail 並以退避重試。
 // ctx 取消時回傳 false。
-func resolveUntilOK(ctx context.Context, d *Device, host string) (string, bool) {
+func resolveUntilOK(ctx context.Context, d *Device, host string) (netip.Addr, bool) {
 	var backoff time.Duration
 	for {
 		if ips, err := lookupIP(ctx, host); err == nil && len(ips) > 0 {
-			ip := preferIPv4(ips).String()
-			d.setResolved(ip)
-			return ip, true
+			addr := addrOf(preferIPv4(ips))
+			d.setResolved(addr.String())
+			return addr, true
 		}
 		d.setDNSFail()
 
 		backoff = nextBackoff(backoff)
 		if !sleepCtx(ctx, backoff) {
-			return "", false
+			return netip.Addr{}, false
 		}
 	}
 }
 
-// followAddress 以 run 探測 ip，同時每 dnsRefresh 重新解析 host；優先位址改變時，取消 run、
+// followAddress 以 run 探測 addr，同時每 dnsRefresh 重新解析 host；優先位址改變時，取消 run、
 // 更新 ADDRESS，再以 run 探測新位址（deviceWorker 會先錯開再建立 session）。
 //
 // 換位址時統計不重設、epoch 不變：同一個服務換了節點仍是同一個目標，RTT 的變化本身就是
 // 使用者想看到的；舊 session 停止時仍在途的探測依 runNative／fallbackWorker 的規則丟棄或計入。
 // 重新解析失敗或沒有結果時繼續探測原本的位址，不標記 DNSFail（位址仍可能有效），下一輪再試。
 // run 只在 ctx 取消時返回；ctx 取消後 followAddress 等 run 結束才返回。
-func followAddress(ctx context.Context, d *Device, host, ip string, run func(ctx context.Context, ip string)) {
+func followAddress(ctx context.Context, d *Device, host string, addr netip.Addr, run func(ctx context.Context, addr netip.Addr)) {
 	for {
 		rctx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			run(rctx, ip)
+			run(rctx, addr)
 		}()
-		next := waitAddressChange(ctx, host, ip)
+		next := waitAddressChange(ctx, host, addr)
 		cancel()
 		<-done
-		if next == "" {
+		if !next.IsValid() {
 			return
 		}
-		ip = next
-		d.setResolved(ip)
+		addr = next
+		d.setResolved(addr.String())
 	}
 }
 
-// waitAddressChange 每 dnsRefresh 重新解析 host，直到目前的 ip 不在答案中時回傳新的優先位址
+// waitAddressChange 每 dnsRefresh 重新解析 host，直到目前的 addr 不在答案中時回傳新的優先位址
 // （解析器會輪替多筆 A 記錄，只是順序變動不算位址改變）；
-// ctx 取消時回傳空字串
-func waitAddressChange(ctx context.Context, host, ip string) string {
+// ctx 取消時回傳零值 netip.Addr
+func waitAddressChange(ctx context.Context, host string, addr netip.Addr) netip.Addr {
 	for {
 		if !sleepCtx(ctx, dnsRefresh) {
-			return ""
+			return netip.Addr{}
 		}
 		ips, err := lookupIP(ctx, host)
 		if err != nil || len(ips) == 0 {
 			continue
 		}
-		if slices.ContainsFunc(ips, func(a net.IP) bool { return a.String() == ip }) {
+		if slices.ContainsFunc(ips, func(a net.IP) bool { return addrOf(a) == addr }) {
 			continue
 		}
-		return preferIPv4(ips).String()
+		return addrOf(preferIPv4(ips))
 	}
 }
