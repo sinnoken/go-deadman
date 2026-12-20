@@ -9,24 +9,24 @@ import (
 )
 
 // ---------------------------------------------------------
-// 探測設定：p／P 切換大小、d 切換 DF（兩者都要按兩次，見 confirm.go）、i／I 切換間隔
+// Probe settings: p/P change size, d toggles DF (both need two presses, see confirm.go), i/I change the interval.
 // ---------------------------------------------------------
 
-// nextSize 回傳 monitor.SizeSteps 中比 cur 大（dir > 0）或小（dir < 0）的最近一階；
-// 已在該方向的盡頭時回傳 cur（不繞回，issue #21）。
-// cur 不在 SizeSteps 中（例如 -size 300）時同樣取下一個較大／較小的階，不必先對齊。
+// nextSize returns the nearest step in monitor.SizeSteps larger (dir > 0) or smaller (dir < 0) than cur;
+// at the end in that direction it returns cur (no wraparound, issue #21).
+// If cur is not in SizeSteps (e.g. -size 300) it likewise takes the next larger/smaller step, with no prior alignment.
 func nextSize(cur, dir int) int {
 	return nextStep(monitor.SizeSteps, cur, dir)
 }
 
-// nextInterval 與 nextSize 相同，但對象是 monitor.IntervalSteps（i／I）；
-// 設定檔的 interval 不在階梯上（例如 1.5s）時取下一個較長／較短的階
+// nextInterval is like nextSize but over monitor.IntervalSteps (i/I);
+// if the config's interval is off the ladder (e.g. 1.5s) it takes the next longer/shorter step.
 func nextInterval(cur time.Duration, dir int) time.Duration {
 	return nextStep(monitor.IntervalSteps, cur, dir)
 }
 
-// nextStep 回傳遞增排列的 steps 中比 cur 大（dir > 0）或小（dir < 0）的最近一階；
-// 該方向沒有下一階時回傳 cur：連按 I 停在最短間隔，不會跳到 5 分鐘
+// nextStep returns the nearest step in ascending steps larger (dir > 0) or smaller (dir < 0) than cur;
+// with no further step in that direction it returns cur: repeated I stops at the shortest interval and never jumps to 5 minutes.
 func nextStep[T cmp.Ordered](steps []T, cur T, dir int) T {
 	if dir > 0 {
 		for _, s := range steps {
@@ -58,7 +58,7 @@ func (m *model) setProbe(o monitor.ProbeOptions) {
 	}
 }
 
-// probeLabel 是頁尾的封包設定，例如 "56B" 或 "1472B DF"
+// probeLabel is the footer's packet setting, e.g. "56B" or "1472B DF".
 func probeLabel(o monitor.ProbeOptions) string {
 	s := strconv.Itoa(o.Size) + "B"
 	if o.DF {

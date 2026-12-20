@@ -8,29 +8,29 @@ import (
 )
 
 // ---------------------------------------------------------
-// 排序：只改變畫面上的順序，不重排 cfg.Devices
+// Sorting: changes only the on-screen order, never cfg.Devices.
 // ---------------------------------------------------------
 
-// sortMode 決定資料列的順序，以 s 循環切換
+// sortMode sets the row order; s cycles it.
 type sortMode int
 
 const (
-	sortConfig sortMode = iota // 設定檔順序（含分隔列）
-	sortLoss                   // 丟包率高者在前（依目前 LOSS 欄模式），同值再依 RTT
-	sortRTT                    // RTT 高者在前；失敗或尚無 RTT 的列最差，排最前
-	sortAvg                    // AVG 高者在前；尚無成功 RTT 的列最差
-	sortJit                    // JIT 高者在前；尚無相鄰成功配對的列最差
+	sortConfig sortMode = iota // config order (including separator rows)
+	sortLoss                   // highest loss first (per the current LOSS column mode), ties by RTT
+	sortRTT                    // highest RTT first; failed rows or rows without RTT are worst and come first
+	sortAvg                    // highest AVG first; rows without a successful RTT are worst
+	sortJit                    // highest JIT first; rows without an adjacent successful pair are worst
 	sortModes
 )
 
-// 排序欄表頭的標記寬度：▼／v 由差到好（預設），▲／^ 由好到差（S 切換），符號由字元集決定。
-// lossMode.width 與 numW 都預留了這個寬度
+// Width of the sort marker on the column header: ▼/v worst first (default), ▲/^ best first (S toggles); the glyphs come from the glyph set.
+// lossMode.width and numW both reserve this width.
 const sortMarkW = 1
 
-// nextSort 依序循環：不排序 → LOSS▼ → LOSS▲ → RTT▼ → RTT▲ → AVG▼ → AVG▲ → JIT▼ → JIT▲ → 不排序。
-// step 為 1 往後（s）、-1 往前（S）
+// nextSort cycles: none, LOSS▼, LOSS▲, RTT▼, RTT▲, AVG▼, AVG▲, JIT▼, JIT▲, none.
+// step is 1 for forward (s) and -1 for backward (S).
 func nextSort(s sortMode, asc bool, step int) (sortMode, bool) {
-	// 狀態編號：0 為不排序，之後每欄兩個（▼、▲）
+	// state index: 0 is unsorted, then two per column (▼, ▲)
 	idx := 0
 	if s != sortConfig {
 		idx = 1 + (int(s)-1)*2
@@ -46,7 +46,7 @@ func nextSort(s sortMode, asc bool, step int) (sortMode, bool) {
 	return sortMode(1 + (idx-1)/2), (idx-1)%2 == 1
 }
 
-// mark 回傳目前方向的表頭標記
+// mark returns the header marker for the current direction.
 func (m model) sortMarkFor() string {
 	if m.sortAsc {
 		return glyphs.sortAsc
@@ -54,7 +54,7 @@ func (m model) sortMarkFor() string {
 	return glyphs.sortDesc
 }
 
-// label 是頁尾顯示的排序欄名稱
+// label is the sort column name shown in the footer.
 func (s sortMode) label(lm lossMode) string {
 	switch s {
 	case sortLoss:
@@ -70,13 +70,13 @@ func (s sortMode) label(lm lossMode) string {
 	}
 }
 
-// row 是畫面上的一列；分隔列的 ds 為零值
+// row is one on-screen row; a separator row has a zero-value ds.
 type row struct {
 	d  *monitor.Device
 	ds monitor.Snapshot
 }
 
-// rowCount 是畫面上的列數（排序時不含分隔列），與 rows() 的長度一致但不取快照
+// rowCount is the number of on-screen rows (separators excluded when sorting); it matches len(rows()) without taking snapshots.
 func (m model) rowCount() int {
 	if m.sort == sortConfig {
 		return len(m.cfg.Devices)
@@ -90,7 +90,7 @@ func (m model) rowCount() int {
 	return n
 }
 
-// rows 依目前排序回傳畫面上的列；排序時隱藏分隔列，同值維持設定順序
+// rows returns the on-screen rows in the current order; separators are hidden when sorting and ties keep config order.
 func (m model) rows() []row {
 	out := make([]row, 0, len(m.cfg.Devices))
 	for _, d := range m.cfg.Devices {
@@ -106,7 +106,7 @@ func (m model) rows() []row {
 		slices.SortStableFunc(out, func(a, b row) int {
 			c := m.sort.compare(a.ds, b.ds, m.loss)
 			if m.sortAsc {
-				return -c // 由好到差：沒有數值的列（最差）自然排到最後
+				return -c // best first: rows without a value (worst) naturally go last
 			}
 			return c
 		})
@@ -114,10 +114,10 @@ func (m model) rows() []row {
 	return out
 }
 
-// compare 回傳負值表示 a 應排在 b 前面（較差者在前）
-// 次要 key：LOSS 同值（多數目標都是 0%）時改比 AVG 而非最近一次 RTT，因為 AVG 變化慢，
-// 同值的那一大群才不會每秒重新排序、列上下跳動。AVG 同值時改比丟包，JIT 與 RTT 同值時比 AVG。
-// 都相同時由 SortStableFunc 維持設定順序。
+// compare returns negative if a should come before b (worse first).
+// Secondary keys: when LOSS ties (most targets are 0%) compare AVG, not the latest RTT, because AVG changes slowly
+// and the big tied group does not reshuffle and jump every second. AVG ties compare loss; JIT and RTT ties compare AVG.
+// If all tie, SortStableFunc keeps config order.
 func (s sortMode) compare(a, b monitor.Snapshot, lm lossMode) int {
 	avg := func() int { return compareValue(!a.HasRTT, !b.HasRTT, a.AvgRTT, b.AvgRTT) }
 	loss := func() int { return cmp.Compare(lm.rate(b), lm.rate(a)) }
@@ -135,7 +135,7 @@ func (s sortMode) compare(a, b monitor.Snapshot, lm lossMode) int {
 	return c
 }
 
-// compareValue：沒有數值的列最差、排最前，其餘數值高者在前（由差到好）
+// compareValue: rows without a value are worst and come first; otherwise higher values first (worst to best).
 func compareValue(aNone, bNone bool, a, b float64) int {
 	switch {
 	case aNone && bNone:
@@ -148,7 +148,7 @@ func compareValue(aNone, bNone bool, a, b float64) int {
 	return cmp.Compare(b, a)
 }
 
-// compareRTT：沒有可用 RTT（失敗、DNS 失敗、尚無結果）的列排最前，其餘 RTT 高者在前
+// compareRTT: rows without a usable RTT (failed, DNS failure, no result yet) come first; otherwise higher RTT first.
 func compareRTT(a, b monitor.Snapshot) int {
 	aBad, bBad := noRTT(a), noRTT(b)
 	switch {
@@ -166,7 +166,7 @@ func noRTT(ds monitor.Snapshot) bool {
 	return isDown(ds) || !ds.HasRTT
 }
 
-// snapshot 回傳目標要顯示的資料：凍結時用按下 z 當下保存的 Snapshot，否則即時讀取
+// snapshot returns the data to show for a target: the Snapshot saved when z was pressed while frozen, otherwise a live read.
 func (m model) snapshot(d *monitor.Device) monitor.Snapshot {
 	if ds, ok := m.frozen[d]; ok {
 		return ds
@@ -174,7 +174,7 @@ func (m model) snapshot(d *monitor.Device) monitor.Snapshot {
 	return d.Snapshot()
 }
 
-// freeze 保存所有目標目前的 Snapshot，供 z 凍結畫面使用
+// freeze saves every target's current Snapshot for the z frozen view.
 func freeze(devices []*monitor.Device) map[*monitor.Device]monitor.Snapshot {
 	out := make(map[*monitor.Device]monitor.Snapshot, len(devices))
 	for _, d := range devices {

@@ -11,26 +11,26 @@ import (
 )
 
 // ---------------------------------------------------------
-// preset 選單：o 開啟，在儀表板中央疊一個方框；Enter 結束畫面並要求切換 preset
+// Preset menu: o opens a box over the middle of the dashboard; Enter ends the UI and requests a preset switch.
 // ---------------------------------------------------------
 
-// PresetInfo 是選單中的一個 preset，資料與 -list-presets 相同
+// PresetInfo is one preset in the menu, with the same data as -list-presets.
 type PresetInfo struct {
 	Name        string
 	Targets     int
 	Description string
 }
 
-// WithPresets 啟用 o 的 preset 選單。list 在第一次開啟選單時才呼叫；current 是目前執行中的 preset，
-// 以 -config 讀取外部設定檔時為空字串（選單不標記任何項目）。未設定時 o 沒有作用。
+// WithPresets enables the o preset menu. list is called when the menu is first opened; current is the running preset,
+// or "" when loaded with -config (no item is marked). Without it, o does nothing.
 func WithPresets(list func() ([]PresetInfo, error), current string) Option {
 	return func(m *model) {
 		m.menu.list, m.menu.current = list, current
 	}
 }
 
-// NextPreset 回傳使用者在選單中選定、要切換過去的 preset；m 是畫面結束時的 model。
-// 一般的結束（q、Ctrl+C）回傳 false。
+// NextPreset returns the preset the user chose in the menu to switch to; m is the model at exit.
+// A normal exit (q, Ctrl+C) returns false.
 func NextPreset(m tea.Model) (string, bool) {
 	mm, ok := m.(model)
 	if !ok || mm.menu.next == "" {
@@ -39,8 +39,8 @@ func NextPreset(m tea.Model) (string, bool) {
 	return mm.menu.next, true
 }
 
-// Palette 回傳畫面結束時的延遲配色名稱（執行中可能已用 c 改變），讓切換後的 preset 沿用；
-// m 不是本套件的 model 時回傳空字串
+// Palette returns the latency palette name at exit (c may have changed it) so the switched-to preset keeps it;
+// it returns "" when m is not this package's model.
 func Palette(m tea.Model) string {
 	mm, ok := m.(model)
 	if !ok {
@@ -53,31 +53,31 @@ type presetMenu struct {
 	list    func() ([]PresetInfo, error)
 	current string
 
-	loaded bool // 已呼叫過 list；結果在畫面存續期間不變
+	loaded bool // list has been called; the result is stable while the UI runs
 	items  []PresetInfo
-	err    string // list 失敗時顯示的訊息
+	err    string // message shown when list fails
 
 	open   bool
 	cursor int
-	offset int    // 第一個可見項目的索引；繪製時依可見列數再修正
-	next   string // Enter 選定的 preset
+	offset int    // index of the first visible item; corrected at draw time for the visible row count
+	next   string // preset chosen with Enter
 }
 
 const (
 	menuTitle  = "Presets"
-	menuMinW   = 50 // 畫面比這窄或比 menuMinH 矮時，不畫方框，改用全螢幕清單
+	menuMinW   = 50 // narrower than this or shorter than menuMinH: no box, use a full-screen list
 	menuMinH   = 12
-	menuMargin = 2 // 方框與畫面四邊至少保留的距離，讓狀態列與頁尾露出來
-	countW     = 3 // 目標數欄寬
+	menuMargin = 2 // minimum distance between the box and each screen edge, so the status line and footer show
+	countW     = 3 // target count column width
 )
 
 var (
 	borderStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
 	cursorStyle = lipgloss.NewStyle().Reverse(true).Bold(true)
-	fadedStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("240")) // 選單下方變暗的儀表板
+	fadedStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("240")) // dashboard dimmed beneath the menu
 )
 
-// openMenu 開啟選單，游標停在目前的 preset（沒有時停在第一項）
+// openMenu opens the menu with the cursor on the current preset (or the first item if none).
 func (m *model) openMenu() {
 	if m.menu.list == nil {
 		return
@@ -96,7 +96,7 @@ func (m *model) openMenu() {
 	m.menu.offset = 0
 }
 
-// menuKey 處理選單開啟時的按鍵；q／Ctrl+C 已在 handleKey 處理，其餘未列出的按鍵一律忽略
+// menuKey handles keys while the menu is open; q/Ctrl+C are handled in handleKey, and any other unlisted key is ignored.
 func (m model) menuKey(key string) (tea.Model, tea.Cmd) {
 	n, page := len(m.menu.items), m.menuRows()
 	cur := m.menu.cursor
@@ -110,7 +110,7 @@ func (m model) menuKey(key string) (tea.Model, tea.Cmd) {
 		}
 		m.menu.open = false
 		if name := m.menu.items[cur].Name; name != m.menu.current {
-			// 由 main 停止目前的 worker、載入新 preset 後重新開始畫面
+			// main stops the current workers, loads the new preset and restarts the UI
 			m.menu.next = name
 			return m, tea.Quit
 		}
@@ -123,13 +123,13 @@ func (m model) menuKey(key string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// keepVisible 調整捲動位置，讓 cur 落在 rows 列的可見範圍內，且不捲過清單結尾
+// keepVisible adjusts the scroll so cur is within the rows visible and never scrolls past the list end.
 func keepVisible(off, cur, rows, n int) int {
 	off = max(min(off, cur), cur-rows+1)
 	return max(min(off, n-rows), 0)
 }
 
-// menuBox 回傳方框的寬高（含邊框）；畫面太小時 ok 為 false，改用全螢幕清單
+// menuBox returns the box width and height (including border); ok is false when the screen is too small, falling back to a full-screen list.
 func (m model) menuBox() (w, h int, ok bool) {
 	if m.width < menuMinW || m.height < menuMinH {
 		return 0, 0, false
@@ -139,7 +139,7 @@ func (m model) menuBox() (w, h int, ok bool) {
 	return w, h, true
 }
 
-// menuRows 是一頁可顯示的選單項目數
+// menuRows is the number of menu items per page.
 func (m model) menuRows() int {
 	if _, h, ok := m.menuBox(); ok {
 		return h - 2
@@ -147,7 +147,7 @@ func (m model) menuRows() int {
 	return m.visibleRows()
 }
 
-// nameW 是名稱欄寬度：最長的 preset 名稱
+// nameW is the name column width: the longest preset name.
 func (m model) nameW() int {
 	w := 0
 	for _, p := range m.menu.items {
@@ -156,7 +156,7 @@ func (m model) nameW() int {
 	return w
 }
 
-// menuNaturalW 是不截斷時最寬一項的寬度，至少容得下標題
+// menuNaturalW is the width of the widest item untruncated, at least wide enough for the title.
 func (m model) menuNaturalW() int {
 	w := lipgloss.Width(menuTitle) + 6
 	if m.menu.err != "" {
@@ -168,7 +168,7 @@ func (m model) menuNaturalW() int {
 	return w
 }
 
-// itemSegs 把一項拆成可分別上色的片段：游標、目前標記、名稱、目標數、說明
+// itemSegs splits an item into separately colored segments: cursor, current marker, name, target count, description.
 func (m model) itemSegs(p PresetInfo, cursor bool, nameW int) []styledText {
 	ptr, mark := "  ", "  "
 	if cursor {
@@ -194,8 +194,8 @@ func joinedSegsW(segs []styledText) int {
 	return w
 }
 
-// renderSegs 依序輸出各片段，總寬恰為 w：超出時截斷，不足時補空白。
-// plain 不為 nil 時忽略各片段的樣式，整行套用 plain（游標所在的反白列）。
+// renderSegs emits the segments in order with total width exactly w: truncating on overflow, padding otherwise.
+// When plain is non-nil the segment styles are ignored and the whole line uses plain (the highlighted cursor row).
 func renderSegs(segs []styledText, w int, plain *lipgloss.Style) string {
 	var b, raw strings.Builder
 	avail := w
@@ -218,7 +218,7 @@ func renderSegs(segs []styledText, w int, plain *lipgloss.Style) string {
 	return b.String() + pad
 }
 
-// menuLines 回傳最多 rows 行、每行恰為 width 寬的選單項目，以及捲動時的位置提示（例如 "Rows 3-12/22"）
+// menuLines returns at most rows lines of menu items, each exactly width wide, plus a position hint while scrolling (e.g. "Rows 3-12/22").
 func (m model) menuLines(width, rows int) ([]string, string) {
 	if m.menu.err != "" || len(m.menu.items) == 0 {
 		msg := m.menu.err
@@ -247,7 +247,7 @@ func (m model) menuLines(width, rows int) ([]string, string) {
 	return out, info
 }
 
-// boxLines 畫出 w×h 的方框：標題在上框線，捲動時位置提示在下框線
+// boxLines draws a w x h box: title on the top border, the scroll position hint on the bottom border.
 func (m model) boxLines(w, h int) []string {
 	inner := w - 2
 	items, info := m.menuLines(inner, h-2)
@@ -270,7 +270,7 @@ func (m model) boxLines(w, h int) []string {
 	return append(out, borderStyle.Render(glyphs.bottomL+bottom+glyphs.bottomR))
 }
 
-// menuOverlay 把變暗的儀表板補滿整個畫面高度（頁尾留在最後一行），再把方框疊在中央
+// menuOverlay pads the dimmed dashboard to the full screen height (footer stays on the last line), then overlays the box at the center.
 func (m model) menuOverlay(w, h int) string {
 	lines := strings.Split(m.dashboard(false), "\n")
 	if pad := m.height - len(lines); pad > 0 {
@@ -286,9 +286,9 @@ func (m model) menuOverlay(w, h int) string {
 
 const sgrReset = "\x1b[0m"
 
-// overlay 把 box 的每一行蓋在 base 的第 y 行起、第 x 欄的位置，回傳新的各行；base 不會被修改。
-// 以 ANSI 感知的方式切割，方框左右兩側的文字與樣式保持原樣；切點落在寬字元（CJK）中間時，
-// 該字元以空白取代，讓兩側的欄位不移動。
+// overlay covers base with box's lines starting at row y, column x and returns the new lines; base is not modified.
+// It slices ANSI-aware, keeping text and styles on both sides of the box; a cut through a wide (CJK) character
+// replaces that character with spaces so the columns on both sides do not shift.
 func overlay(base, box []string, x, y int) []string {
 	out := slices.Clone(base)
 	for i, b := range box {
@@ -301,7 +301,7 @@ func overlay(base, box []string, x, y int) []string {
 
 		left := ansi.Truncate(line, x, "")
 		if strings.Contains(left, "\x1b") {
-			left += sgrReset // 不讓左側未結束的樣式延續到方框
+			left += sgrReset // do not let an unterminated style on the left leak into the box
 		}
 		left += strings.Repeat(" ", x-ansi.StringWidth(left))
 
