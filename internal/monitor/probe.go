@@ -1,7 +1,6 @@
 package monitor
 
 import (
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -67,23 +66,11 @@ var IntervalSteps = []time.Duration{
 	5 * time.Second, time.Minute, 5 * time.Minute,
 }
 
-// currentInterval 回傳目前的探測間隔；p 為 nil 時回傳 fallback
-func (p *probeState) currentInterval(fallback time.Duration) time.Duration {
-	if p == nil {
-		return fallback
-	}
+// currentInterval returns the current probe interval
+func (p *probeState) currentInterval() time.Duration {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.intervalOr(fallback)
-}
-
-// intervalOr 回傳設定的間隔；尚未設定（例如未經 LoadConfig 直接建立的 probeState）時用 fallback。
-// 呼叫端須持有 p.mu。
-func (p *probeState) intervalOr(fallback time.Duration) time.Duration {
-	if p.interval > 0 {
-		return p.interval
-	}
-	return fallback
+	return p.interval
 }
 
 // setInterval 變更間隔並通知 worker；與目前相同時回傳 false。
@@ -102,7 +89,7 @@ func (p *probeState) setInterval(d time.Duration) bool {
 
 // CurrentInterval 回傳目前的探測間隔（執行中可能已被 SetInterval 改變）
 func (c Config) CurrentInterval() time.Duration {
-	return c.probe.currentInterval(c.interval)
+	return c.probe.currentInterval()
 }
 
 // SetInterval 在執行中變更探測間隔：worker 以新間隔重建探測 session（逾時隨之變為
@@ -111,17 +98,14 @@ func (c Config) SetInterval(d time.Duration) error {
 	if d < minInterval {
 		return fmt.Errorf("interval %s is below the minimum %s", d, minInterval)
 	}
-	if c.probe == nil {
-		return errors.New("config was not created by LoadConfig; cannot change the probe interval")
-	}
 	if c.probe.setInterval(d) {
 		signalUpdate()
 	}
 	return nil
 }
 
-func newProbeState(o ProbeOptions) *probeState {
-	return &probeState{opts: o, changed: make(chan struct{})}
+func newProbeState(o ProbeOptions, interval time.Duration) *probeState {
+	return &probeState{opts: o, interval: interval, changed: make(chan struct{})}
 }
 
 // probeSnapshot 是同一次加鎖內讀到的探測設定：opts、interval 與 gen 必定屬於同一個時間點，
@@ -133,24 +117,19 @@ type probeSnapshot struct {
 	gen      uint64
 }
 
-// snapshot 在同一次加鎖內讀取目前的設定。p 為 nil（未經 LoadConfig 建立的 Config）時
-// 視為預設值、間隔為 fallback，且永不變更（changed 為 nil）。
-func (p *probeState) snapshot(fallback time.Duration) probeSnapshot {
-	if p == nil {
-		return probeSnapshot{opts: ProbeOptions{Size: DefaultSize}, interval: fallback}
-	}
+// snapshot reads the current settings under one lock
+func (p *probeState) snapshot() probeSnapshot {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return probeSnapshot{opts: p.opts, interval: p.intervalOr(fallback), changed: p.changed, gen: p.gen}
+	return probeSnapshot{opts: p.opts, interval: p.interval, changed: p.changed, gen: p.gen}
 }
 
 // get 在同一次加鎖內回傳目前的設定、「下次變更時會關閉」的 channel 與設定版本。
 // worker 以這個版本作為結果的 epoch，所以 epoch 必定對應它建立 session 時用的設定；
 // 若改成另外讀 Device 的 epoch，SetProbe 關閉 channel 到重設該 Device 之間的空檔裡
 // 重建的 session 會拿到舊 epoch，結果全被丟棄，該目標就停在 Snt=0。
-// 未經 LoadConfig 建立的 Config（p 為 nil）視為預設值且永不變更。
 func (p *probeState) get() (ProbeOptions, <-chan struct{}, uint64) {
-	s := p.snapshot(0)
+	s := p.snapshot()
 	return s.opts, s.changed, s.gen
 }
 
@@ -179,9 +158,6 @@ func (c Config) Probe() ProbeOptions {
 func (c Config) SetProbe(o ProbeOptions) error {
 	if err := o.Validate(); err != nil {
 		return err
-	}
-	if c.probe == nil {
-		return errors.New("config was not created by LoadConfig; cannot change the probe settings")
 	}
 	gen, ok := c.probe.set(o)
 	if !ok {

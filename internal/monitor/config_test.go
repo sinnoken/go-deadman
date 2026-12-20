@@ -20,8 +20,8 @@ func TestLoadConfigPresets(t *testing.T) {
 			t.Errorf("preset %s: %v", name, err)
 			continue
 		}
-		if cfg.interval != time.Second {
-			t.Errorf("preset %s: interval = %v, want 1s", name, cfg.interval)
+		if cfg.CurrentInterval() != time.Second {
+			t.Errorf("preset %s: interval = %v, want 1s", name, cfg.CurrentInterval())
 		}
 		checkPresetContent(t, name, cfg)
 	}
@@ -66,8 +66,8 @@ devices:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.interval != time.Second || cfg.Jitter != defaultJitter {
-		t.Errorf("defaults = %v / %v", cfg.interval, cfg.Jitter)
+	if cfg.CurrentInterval() != time.Second || cfg.Jitter != defaultJitter {
+		t.Errorf("defaults = %v / %v", cfg.CurrentInterval(), cfg.Jitter)
 	}
 	d := cfg.Devices
 	if d[0].Name != "router" || d[0].isSep || !d[0].Loading {

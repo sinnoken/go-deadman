@@ -100,7 +100,7 @@ func TestQuitKeysReturnQuitMsg(t *testing.T) {
 }
 
 func TestInitRedrawsImmediately(t *testing.T) {
-	msgs := collect(New(monitor.Config{}, "h", "v").Init())
+	msgs := collect(New(testModel(t, 80).cfg, "h", "v").Init())
 	if count[dataMsg](msgs) != 1 || len(msgs) != 2 {
 		t.Errorf("Init msgs = %#v, want dataMsg and a title", msgs)
 	}
@@ -114,7 +114,7 @@ func TestInitRedrawsImmediately(t *testing.T) {
 	case <-monitor.Updates():
 	default:
 	}
-	batch, ok := New(monitor.Config{}, "h", "v").Init()().(tea.BatchMsg)
+	batch, ok := New(testModel(t, 80).cfg, "h", "v").Init()().(tea.BatchMsg)
 	if !ok {
 		t.Fatal("Init should return a batch")
 	}

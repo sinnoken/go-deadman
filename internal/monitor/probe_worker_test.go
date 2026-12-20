@@ -82,7 +82,7 @@ func TestNativeRebuildsSessionOnProbeChange(t *testing.T) {
 		// 在 bubble 內載入：設定變更的 channel 必須屬於 bubble，worker 的 select 才算 durable 阻塞
 		cfg := loadProbeConfig(t, "interval: 100ms\ndevices:\n  - ip: 192.0.2.1\n")
 		d := cfg.Devices[0]
-		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", testInterval, 0.1, cfg.probe) })
+		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", 0.1, cfg.probe) })
 
 		advance(300 * time.Millisecond)
 		if s := d.Snapshot(); s.Snt != 1 || s.LastRTT != 10 {
@@ -245,7 +245,7 @@ func TestFallbackPicksUpNewOptions(t *testing.T) {
 		// 在 bubble 內載入：設定變更的 channel 必須屬於 bubble，worker 的 select 才算 durable 阻塞
 		cfg := loadProbeConfig(t, "interval: 100ms\ndevices:\n  - ip: 192.0.2.1\n")
 		d := cfg.Devices[0]
-		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", testInterval, 0.1, cfg.probe) })
+		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", 0.1, cfg.probe) })
 
 		advance(time.Second)
 		if s := d.Snapshot(); s.Snt < 2 || s.LastRTT != 7 || s.Native {
@@ -302,7 +302,7 @@ func TestFallbackFragNeeded(t *testing.T) {
 				cfg := loadProbeConfig(t, yaml)
 				d := cfg.Devices[0]
 				goWorker(t, func(ctx context.Context) {
-					fallbackWorker(ctx, d, "192.0.2.1", testInterval, 0.1, cfg.probe, 0)
+					fallbackWorker(ctx, d, "192.0.2.1", 0.1, cfg.probe, 0)
 				})
 				advance(time.Second)
 				s := d.Snapshot()
@@ -328,7 +328,7 @@ func TestDFUnsupportedUsesSystemPing(t *testing.T) {
 		// 在 bubble 內載入：設定變更的 channel 必須屬於 bubble，worker 的 select 才算 durable 阻塞
 		cfg := loadProbeConfig(t, "interval: 100ms\nsize: 1472\ndf: true\ndevices:\n  - ip: 192.0.2.1\n")
 		d := cfg.Devices[0]
-		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", testInterval, 0.1, cfg.probe) })
+		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", 0.1, cfg.probe) })
 		advance(time.Second)
 		if s := d.Snapshot(); s.Snt < 1 || s.Native || s.LastRTT != 3.5 {
 			t.Errorf("Snt=%d Native=%v LastRTT=%v", s.Snt, s.Native, s.LastRTT)
@@ -422,12 +422,12 @@ func TestWorkersRestartWhenChangedBeforeStart(t *testing.T) {
 		return nil, errors.New("unreachable")
 	})
 	// 模擬：worker 讀到的設定已過時，同時拿到的 channel 已關閉
-	stale := newProbeState(ProbeOptions{Size: DefaultSize})
+	stale := newTestProbe(testInterval)
 	close(stale.changed)
-	if got := runNative(context.Background(), &Device{}, "192.0.2.1", testInterval, stale); got != nativeChanged {
+	if got := runNative(context.Background(), &Device{}, "192.0.2.1", stale); got != nativeChanged {
 		t.Errorf("runNative = %v, want nativeChanged", got)
 	}
-	if got := fallbackWorker(context.Background(), &Device{}, "192.0.2.1", testInterval, 0.1, stale, 0); got != fallbackChanged {
+	if got := fallbackWorker(context.Background(), &Device{}, "192.0.2.1", 0.1, stale, 0); got != fallbackChanged {
 		t.Errorf("fallbackWorker = %v, want fallbackChanged", got)
 	}
 }
@@ -446,7 +446,7 @@ func TestRebuildBeforeResetStillRecords(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := loadProbeConfig(t, "interval: 100ms\ndevices:\n  - name: a\n    ip: 192.0.2.1\n")
 		d := cfg.Devices[0]
-		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", testInterval, 0.1, cfg.probe) })
+		goWorker(t, func(ctx context.Context) { deviceWorker(ctx, d, "192.0.2.1", 0.1, cfg.probe) })
 		advance(300 * time.Millisecond)
 
 		gen, _ := cfg.probe.set(ProbeOptions{Size: 1472})

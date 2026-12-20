@@ -141,17 +141,26 @@ func TestProbeKeysResetStats(t *testing.T) {
 	}
 }
 
-func TestProbeKeysWithoutLoadConfig(t *testing.T) {
-	// 未經 LoadConfig 的 Config 無法變更設定：按鍵不改變任何狀態，也不清除閃爍
-	m := model{width: 120, height: 40, flashes: map[*monitor.Device]flash{nil: {kind: flashDown}}}
-	for _, key := range []string{"p", "P", "d"} {
-		m = pressTwice(m, key)
+// A rejected change leaves the options, interval and flashes alone and shows the error
+func TestRejectedProbeChangeShowsNotice(t *testing.T) {
+	m := testModel(t, 120)
+	m.flashes = map[*monitor.Device]flash{nil: {kind: flashDown}}
+	probe, interval := m.cfg.Probe(), m.cfg.CurrentInterval()
+
+	m.setProbe(monitor.ProbeOptions{Size: 1})
+	if m.cfg.Probe() != probe || len(m.flashes) != 1 {
+		t.Errorf("a rejected SetProbe changed state: %+v, flashes %d", m.cfg.Probe(), len(m.flashes))
 	}
-	if o := m.cfg.Probe(); o != (monitor.ProbeOptions{Size: monitor.DefaultSize}) {
-		t.Errorf("probe changed: %+v", o)
+	if !strings.Contains(m.notice, "size 1 must be between") {
+		t.Errorf("notice = %q, want the SetProbe error", m.notice)
 	}
-	if len(m.flashes) != 1 {
-		t.Error("a failed SetProbe must not end flashes")
+
+	m.setInterval(time.Nanosecond)
+	if m.cfg.CurrentInterval() != interval {
+		t.Errorf("a rejected SetInterval changed the interval to %s", m.cfg.CurrentInterval())
+	}
+	if !strings.Contains(m.notice, "below the minimum") {
+		t.Errorf("notice = %q, want the SetInterval error", m.notice)
 	}
 }
 
@@ -292,13 +301,5 @@ func TestIntervalKeysStepAndClamp(t *testing.T) {
 	m.help = true
 	if press(m, "i").cfg.CurrentInterval() != m.cfg.CurrentInterval() {
 		t.Error("i should be ignored while help is open")
-	}
-}
-
-func TestIntervalKeysWithoutLoadConfig(t *testing.T) {
-	m := model{width: 120, height: 20}
-	m = press(press(m, "i"), "I")
-	if f := footerOf(m.View()); strings.Contains(f, "0s") || !strings.Contains(f, "56B") {
-		t.Errorf("footer without a loaded config: %q", f)
 	}
 }

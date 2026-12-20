@@ -254,7 +254,7 @@ func TestDarwinDFNativeEndToEnd(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		deviceWorker(ctx, d, "127.0.0.1", 100*time.Millisecond, 0, cfg.probe)
+		deviceWorker(ctx, d, "127.0.0.1", 0, cfg.probe)
 	}()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) && d.Snapshot().Snt < 3 {
