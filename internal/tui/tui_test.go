@@ -14,7 +14,7 @@ import (
 	"github.com/sinnoken/go-deadman/internal/monitor"
 )
 
-// testModel 建立含各種狀態的目標；給了 probe 時先套用該探測設定（SetProbe 會重設統計，所以要在寫入結果之前）
+// testModel builds targets in assorted states; with a probe given it applies those settings first (SetProbe resets stats, so it must come before results are written).
 func testModel(t *testing.T, width int, probe ...monitor.ProbeOptions) model {
 	t.Helper()
 	cfg, err := monitor.LoadConfig([]byte(`
@@ -157,7 +157,7 @@ func press(m model, key string) model {
 	return next.(model)
 }
 
-// pressTwice 連按兩次同一個鍵：會清空統計的按鍵（r、p／P、d）要按兩次才生效
+// pressTwice presses the same key twice: stats-clearing keys (r, p/P, d) take effect only on the second press.
 func pressTwice(m model, key string) model {
 	return press(press(m, key), key)
 }
@@ -174,7 +174,7 @@ func TestViewFitsHeight(t *testing.T) {
 			}
 		}
 	}
-	// 說明畫面在矮視窗也不超出高度
+	// help does not exceed the height even in a short window
 	for height := 1; height <= 30; height++ {
 		m := presetModel(t, 120, height)
 		m.help = true
@@ -205,7 +205,7 @@ func TestScrolling(t *testing.T) {
 		t.Error("j/k should scroll by one row")
 	}
 
-	// 視窗放大到能顯示全部時，offset 歸零且不顯示 Rows 提示
+	// when the window is enlarged enough to show everything, offset returns to 0 and the Rows hint disappears
 	m = press(m, "end")
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 80})
 	if v := next.(model).View(); strings.Contains(v, "Rows ") || !strings.Contains(v, first) {
@@ -249,9 +249,9 @@ func TestViewFitsWidthAllModes(t *testing.T) {
 	})
 }
 
-// forEachModeView 建立涵蓋每種畫面模式的 model（寬度 20–200），交給 fn 檢查：
-// 每個 colMode × lossMode × 排序（兩個方向）、每種配色與群組標題、DF 大封包與 FRAG、
-// 說明畫面（含捲動到中間與結尾）、等待確認的頁尾提示、等待中的目標、凍結畫面與 preset 選單
+// forEachModeView builds models covering every screen mode (widths 20-200) and hands them to fn:
+// every colMode x lossMode x sort (both directions), each palette and group title, DF with a large packet and FRAG,
+// help (including scrolled to the middle and end), the confirm prompt in the footer, waiting targets, the frozen view and the preset menu.
 func forEachModeView(t *testing.T, fn func(m model, what string)) {
 	t.Helper()
 	for cols := range colModes {
@@ -268,7 +268,7 @@ func forEachModeView(t *testing.T, fn func(m model, what string)) {
 			}
 		}
 	}
-	// 每種配色（名稱長度不同）與群組標題、狀態列；凍結時狀態列多一項
+	// each palette (names differ in length), group titles and the status line; frozen adds one status item
 	for p := range palettes {
 		for width := 20; width <= 200; width++ {
 			m := statusModel(t, width)
@@ -282,7 +282,7 @@ func forEachModeView(t *testing.T, fn func(m model, what string)) {
 			fn(press(m, "z"), "notice frozen palette "+p.name())
 		}
 	}
-	// DF 開啟且封包很大時頁尾最長；最近一次失敗為 FRAG 的列；fallback 的 jitter（±／+/-）也在頁尾
+	// with DF on and a large packet the footer is longest; a row whose latest failure is FRAG; the fallback jitter (±, +/-) is in the footer too
 	for _, size := range []int{monitor.SizeSteps[len(monitor.SizeSteps)-1], monitor.MaxSize} {
 		for lm := range lossModes {
 			for width := 20; width <= 200; width++ {
@@ -293,24 +293,24 @@ func forEachModeView(t *testing.T, fn func(m model, what string)) {
 			}
 		}
 	}
-	// 說明畫面、等待中的目標（轉圈指示）與 preset 選單（方框與全螢幕清單）
+	// help, waiting targets (spinner indicator) and the preset menu (box and full-screen list)
 	for width := 20; width <= 200; width++ {
 		m := testModel(t, width)
 		m.help = true
 		fn(m, "help")
-		// 24 列的說明可捲動：中間與結尾（頁尾有 Lines 與捲動提示）
+		// 24-row help scrolls: middle and end (the footer has Lines and the scroll hint)
 		h := presetModel(t, width, 24)
 		h = press(press(h, "?"), "j")
 		fn(h, "help scrolled")
 		fn(press(h, "end"), "help end")
-		// 按了一次 d、p 等待確認：頁尾換成提示
+		// after one d or p press awaiting confirmation: the footer shows the prompt
 		c := testModel(t, width)
 		fn(press(c, "d"), "confirm DF")
 		fn(press(c, "p"), "confirm size")
 		p := presetModel(t, width, 20)
 		p.spinFrame = 3
 		fn(p, "pending")
-		// 選單疊在整個 internet 儀表板上、較耗時；TestMenuFitsScreen 已逐一檢查每個寬度，這裡取樣即可
+		// the menu over the whole internet dashboard is slow; TestMenuFitsScreen already checks every width, so sampling is enough here
 		if width%4 != 0 && (width < menuMinW-1 || width > menuMinW+1) {
 			continue
 		}
@@ -323,7 +323,7 @@ func forEachModeView(t *testing.T, fn func(m model, what string)) {
 
 func TestLossKeyCycles(t *testing.T) {
 	m := testModel(t, 120)
-	// d[0]：150 筆、每 7 筆掉 1 筆 → 累計 22/150；最近 50 筆為另一個比例
+	// d[0]: 150 results, 1 lost every 7: 22/150 cumulative; the last 50 have a different ratio
 	ds := m.cfg.Devices[0].Snapshot()
 	want := []struct {
 		header, cell string
@@ -422,7 +422,7 @@ func TestQuitKey(t *testing.T) {
 func TestBarLevel(t *testing.T) {
 	top := len(glyphs.bars) - 1
 	cases := map[float64]int{
-		0.3:  0,   // 未滿 1ms 視為 1ms
+		0.3:  0,   // under 1ms counts as 1ms
 		1:    0,   // ▁
 		2.4:  1,   // ▂
 		6:    2,   // ▃
@@ -430,7 +430,7 @@ func TestBarLevel(t *testing.T) {
 		34:   4,   // ▅
 		80:   5,   // ▆
 		200:  top, // ▇
-		5000: top, // 再高也只到 ▇，█ 留給丟包
+		5000: top, // no higher than ▇ however large; █ is reserved for loss
 	}
 	for rtt, want := range cases {
 		if got := barLevel(rtt); got != want {
@@ -447,7 +447,7 @@ func TestRenderHistory(t *testing.T) {
 	}{{2.5, true}, {300, true}, {0, false}, {35, true}} {
 		d.UpdateStats(p.rtt, p.ok, true)
 	}
-	// 最新在左：35、丟包、300、2.5
+	// newest on the left: 35, loss, 300, 2.5
 	if got, want := renderHistory(d.Snapshot(), 10, palClassic.paintFor(d.Snapshot())), "▅█▇▂"; got != want {
 		t.Errorf("renderHistory = %q, want %q", got, want)
 	}
@@ -478,7 +478,7 @@ func TestFlashAndTitleOnStateChange(t *testing.T) {
 		m = next.(model)
 	}
 
-	// 第一次結果：d[1] 最近一次失敗、d[3] DNS 失敗 → 閃爍；d[0] 成功 → 不閃
+	// first results: d[1] latest failed, d[3] DNS failed: flash; d[0] succeeded: no flash
 	update(dataMsg{})
 	if m.flashFor(d[1], now) != flashDown || m.flashFor(d[3], now) != flashDown || m.flashFor(d[0], now) != flashNone {
 		t.Fatalf("first results: flashes = %+v", m.flashes)
@@ -487,7 +487,7 @@ func TestFlashAndTitleOnStateChange(t *testing.T) {
 		t.Fatalf("title = %q", m.title)
 	}
 
-	// 沒有狀態變化時不重新閃爍
+	// no flash again without a state change
 	now = now.Add(2 * flashDur)
 	update(flashEndMsg{})
 	if len(m.flashes) != 0 {
@@ -498,7 +498,7 @@ func TestFlashAndTitleOnStateChange(t *testing.T) {
 		t.Fatalf("unchanged states should not flash: %+v", m.flashes)
 	}
 
-	// d[1] 恢復 → 綠色閃爍，標題改為 1 down
+	// d[1] recovers: green flash, title becomes 1 down
 	d[1].UpdateStats(5, true, false)
 	update(dataMsg{})
 	if m.flashFor(d[1], now) != flashUp || m.title != "go-deadman — 1 down" {
@@ -508,14 +508,14 @@ func TestFlashAndTitleOnStateChange(t *testing.T) {
 		t.Error("flash should end after flashDur")
 	}
 
-	// 閃爍中的畫面仍不超出寬度
+	// a flashing frame still stays within the width
 	for i, line := range strings.Split(m.View(), "\n") {
 		if w := lipgloss.Width(line); w > m.width {
 			t.Fatalf("line %d is %d cells", i, w)
 		}
 	}
 
-	// 全部恢復 → 標題回到程式名稱
+	// all recovered: title returns to the program name
 	d[3].DNSFail = false
 	d[3].UpdateStats(5, true, false)
 	update(dataMsg{})
@@ -569,7 +569,7 @@ func TestJitterNeedsAPair(t *testing.T) {
 		t.Fatalf("one success: HasRTT=%v HasJitter=%v", ds.HasRTT, ds.HasJitter)
 	}
 	l := computeLayout(120, colsBoth, lossW)
-	// 欄位：名稱、位址、LOSS50、RTT、AVG、JIT、HISTORY
+	// columns: name, address, LOSS50, RTT, AVG, JIT, HISTORY
 	row := renderRow(l, ds, colsBoth, lossWindow, palClassic, flashNone, 0)
 	if f := strings.Fields(row); len(f) < 6 || f[3] != "5.00" || f[5] != "-" {
 		t.Errorf("JIT should be - without a pair: %q", row)
@@ -577,7 +577,7 @@ func TestJitterNeedsAPair(t *testing.T) {
 }
 
 func TestFooterJitterOnlyInFallback(t *testing.T) {
-	m := testModel(t, 200) // d[0] native、d[1] fallback → mixed
+	m := testModel(t, 200) // d[0] native, d[1] fallback: mixed
 	if v := m.View(); !strings.Contains(v, " 1s ±10%"+sepDot) {
 		t.Fatalf("mixed mode should show the fallback jitter:\n%s", v)
 	}
@@ -593,7 +593,7 @@ func TestFooterJitterOnlyInFallback(t *testing.T) {
 }
 
 func TestUnresolvedAddress(t *testing.T) {
-	m := testModel(t, 120) // d[3] DNS 失敗、尚無 IP
+	m := testModel(t, 120) // d[3] DNS failed, no IP yet
 	if v := m.View(); !strings.Contains(v, "unresolved") {
 		t.Fatalf("DNS failure should show unresolved:\n%s", v)
 	}
@@ -604,7 +604,7 @@ func FuzzTruncWidth(f *testing.F) {
 		f.Add(s, 5)
 	}
 	f.Fuzz(func(t *testing.T, s string, w int) {
-		// 名稱來自 YAML（解析器拒絕不合法的 UTF-8）或 DNS，不會是無效位元組
+		// names come from YAML (the parser rejects invalid UTF-8) or DNS, so invalid bytes cannot occur
 		if !utf8.ValidString(s) {
 			t.Skip()
 		}

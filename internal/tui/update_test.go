@@ -13,17 +13,17 @@ import (
 	"github.com/sinnoken/go-deadman/internal/monitor"
 )
 
-// pendingMsg 代表在 cmdWait 內沒有回傳的 cmd（例如 flashDur 的 tick），不等它完成
+// pendingMsg stands for a cmd that did not return within cmdWait (e.g. flashDur's tick); it is not awaited.
 type pendingMsg struct{}
 
-const cmdWait = 200 * time.Millisecond // 足以等到 renderFPS 的 frame tick，遠短於 flashDur
+const cmdWait = 200 * time.Millisecond // long enough for renderFPS's frame tick, far shorter than flashDur
 
-// pump 只用來觸發 monitor.Updates()，讓 waitForUpdate 立即返回
+// pump only triggers monitor.Updates() so waitForUpdate returns at once.
 var pump = &monitor.Device{}
 
-// collect 執行 cmd 並攤平 tea.BatchMsg。等待期間持續送出資料更新通知，
-// 因此 waitForUpdate 會立即回傳 dataMsg，不會遺留卡在 channel 上的 goroutine；
-// 逾時未回傳的 cmd 記為 pendingMsg（其 goroutine 在 tick 到期後自行結束）。
+// collect runs a cmd and flattens tea.BatchMsg. It keeps sending data update notices while waiting,
+// so waitForUpdate returns a dataMsg immediately and no goroutine is left stuck on the channel;
+// a cmd that times out is recorded as pendingMsg (its goroutine ends by itself when the tick expires).
 func collect(cmd tea.Cmd) []tea.Msg {
 	if cmd == nil {
 		return nil
@@ -55,7 +55,7 @@ func collect(cmd tea.Cmd) []tea.Msg {
 	}
 }
 
-// titles 取出 tea.SetWindowTitle 產生的標題（訊息型別未匯出，以型別名稱辨識）
+// titles extracts the titles produced by tea.SetWindowTitle (the message type is unexported, so it is matched by type name).
 func titles(msgs []tea.Msg) []string {
 	var out []string
 	for _, msg := range msgs {
@@ -92,7 +92,7 @@ func TestQuitKeysReturnQuitMsg(t *testing.T) {
 			t.Errorf("%s: msgs = %#v, want tea.QuitMsg", msg, msgs)
 		}
 	}
-	// 其他按鍵不結束程式
+	// other keys do not quit
 	_, cmd := presetModel(t, 80, 20).Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
 	if cmd != nil {
 		t.Error("unbound key should return no command")
@@ -108,8 +108,8 @@ func TestInitRedrawsImmediately(t *testing.T) {
 		t.Errorf("Init title = %q, want %q", got, appTitle)
 	}
 
-	// 不送任何通知：重繪不依賴 monitor.Updates()（切換 preset 後前一個程式的等待者可能吃掉通知），
-	// Init 也不直接等待通知，等待者只由 dataMsg → frameMsg 排出，同一程式只有一個
+	// Send no notice: redraw must not depend on monitor.Updates() (after a preset switch the previous program's waiter may swallow a notice);
+	// Init does not wait for a notice directly either; the waiter is scheduled only via dataMsg -> frameMsg, so one program has a single waiter.
 	select {
 	case <-monitor.Updates():
 	default:
@@ -129,7 +129,7 @@ func TestInitRedrawsImmediately(t *testing.T) {
 			}
 		case <-time.After(cmdWait):
 			t.Errorf("Init command blocked without a monitor update")
-			// 讓卡住的 goroutine 結束
+			// let the stuck goroutine finish
 			(&monitor.Device{}).UpdateStats(1, true, true)
 		}
 	}
@@ -143,7 +143,7 @@ func TestFrameWaitsForMonitorUpdate(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("frameMsg should wait for the next update")
 	}
-	// 先清掉之前遺留的通知，確認 cmd 確實在等待 monitor 更新
+	// first drain leftover notices, to confirm the cmd is really waiting for a monitor update
 	select {
 	case <-monitor.Updates():
 	default:
@@ -158,7 +158,7 @@ func TestFrameWaitsForMonitorUpdate(t *testing.T) {
 	d := &monitor.Device{}
 	deadline := time.After(2 * time.Second)
 	for {
-		// 其他測試遺留的 waitForUpdate 可能搶走一次通知，所以重複觸發直到收到
+		// a waitForUpdate left by another test may steal a notice, so retrigger until one arrives
 		d.UpdateStats(1, true, true)
 		select {
 		case msg := <-res:
@@ -201,12 +201,12 @@ func TestDataMsgTitleOnlyOnChange(t *testing.T) {
 		t.Errorf("a new flash should schedule its end tick: %#v", msgs)
 	}
 
-	b.UpdateStats(0, false, true) // 仍然失敗：標題不變、不閃爍
+	b.UpdateStats(0, false, true) // still failing: title unchanged, no flash
 	if msgs := step(); len(titles(msgs)) != 0 || count[pendingMsg](msgs) != 0 {
 		t.Errorf("unchanged state: %#v", msgs)
 	}
 
-	// 一個恢復、一個轉為失敗：失敗數不變，所以標題不重設，但兩者都閃爍
+	// one recovers, one goes down: the down count is unchanged so the title is not reset, but both flash
 	b.UpdateStats(5, true, true)
 	a.UpdateStats(0, false, true)
 	if msgs := step(); len(titles(msgs)) != 0 || count[pendingMsg](msgs) != 1 {
@@ -241,7 +241,7 @@ func TestTrackStatesIgnoresTargetsWithoutResults(t *testing.T) {
 		t.Error("loading target should not schedule a flash")
 	}
 
-	// 第一個結果是成功：不閃爍，標題維持不變
+	// the first result is a success: no flash, title unchanged
 	d.UpdateStats(5, true, true)
 	m, cmd = m.Update(dataMsg{})
 	got = m.(model)
@@ -288,7 +288,7 @@ func TestScrollKeys(t *testing.T) {
 			}
 		}
 	}
-	// 邊界：在頂端往上、在底端往下都不動
+	// boundary: up at the top and down at the bottom do nothing
 	m := base
 	if next, _ := m.Update(runes("k")); next.(model).offset != 0 {
 		t.Error("k at the top should stay at 0")
@@ -320,6 +320,6 @@ func TestProgramQuitsHeadless(t *testing.T) {
 	if ctx.Err() != nil {
 		t.Error("program should quit on q, not on the context deadline")
 	}
-	// frameMsg 排出的 waitForUpdate 可能仍卡在 monitor.Updates()；送一次通知讓它結束
+	// a waitForUpdate scheduled by frameMsg may still be stuck on monitor.Updates(); send one notice to end it
 	(&monitor.Device{}).UpdateStats(1, true, true)
 }
