@@ -13,7 +13,7 @@ import (
 )
 
 func TestPaletteOrderMatchesMonitor(t *testing.T) {
-	// c 依 monitor.Palettes 的順序循環，零值是預設配色
+	// c cycles in monitor.Palettes order; the zero value is the default palette
 	if !slices.Equal(paletteNames[:], monitor.Palettes) {
 		t.Errorf("paletteNames %v, monitor.Palettes %v", paletteNames, monitor.Palettes)
 	}
@@ -32,15 +32,15 @@ func TestPaletteOrderMatchesMonitor(t *testing.T) {
 
 func TestBaseline(t *testing.T) {
 	cases := []struct {
-		results []float64 // 負值代表丟包
+		results []float64 // negative means loss
 		want    float64
 		ok      bool
 	}{
 		{nil, 0, false},
 		{[]float64{-1, -1}, 0, false},
 		{[]float64{30, 10, 20}, 20, true},
-		{[]float64{40, 10, -1, 30, 20}, 25, true}, // 偶數筆取中間兩筆平均，丟包不計
-		{[]float64{5, 5, 5, 500}, 5, true},        // 偶發的尖峰不影響中位數
+		{[]float64{40, 10, -1, 30, 20}, 25, true}, // an even count averages the middle two; loss is not counted
+		{[]float64{5, 5, 5, 500}, 5, true},        // an occasional spike does not affect the median
 	}
 	for _, c := range cases {
 		got, ok := baseline(snapshotOf(c.results...))
@@ -48,7 +48,7 @@ func TestBaseline(t *testing.T) {
 			t.Errorf("baseline(%v) = %v, %v; want %v, %v", c.results, got, ok, c.want, c.ok)
 		}
 	}
-	// 只看 History（最多 HistSize 筆）：早已滑出的值不影響
+	// only History counts (at most HistSize entries): values long gone do not matter
 	results := make([]float64, monitor.HistSize+10)
 	for i := range results {
 		results[i] = 7
@@ -64,16 +64,16 @@ func TestIsSlow(t *testing.T) {
 		rtt, base, jitter float64
 		want              bool
 	}{
-		{15, 10, 0, false},  // 剛好 1.5 倍不算
-		{16, 10, 0, false},  // 超過 1.5 倍但只多 6ms（< 10ms）
-		{20, 10, 0, false},  // 多 10ms 不算，要大於
-		{20.1, 10, 0, true}, // 1.5 倍以上且多出 > 10ms
+		{15, 10, 0, false},  // exactly 1.5x does not count
+		{16, 10, 0, false},  // over 1.5x but only 6ms more (< 10ms)
+		{20, 10, 0, false},  // 10ms more does not count; it must be greater
+		{20.1, 10, 0, true}, // 1.5x or more and more than 10ms over
 		{151, 100, 0, true},
-		{140, 100, 0, false},    // 多 40ms 但未達 1.5 倍
-		{155, 100, 20, false},   // jitter 20 → 門檻 60ms
-		{161, 100, 20, true},    // 多 61ms
-		{40, 10, 2, true},       // 3×jitter = 6 < 10，以 10ms 為準
-		{0.5, 0.1, 0.01, false}, // 低延遲目標的小波動：倍數大但絕對量小
+		{140, 100, 0, false},    // 40ms more but under 1.5x
+		{155, 100, 20, false},   // jitter 20 gives a 60ms threshold
+		{161, 100, 20, true},    // 61ms more
+		{40, 10, 2, true},       // 3 x jitter = 6 < 10, so 10ms applies
+		{0.5, 0.1, 0.01, false}, // small wobble on a low-latency target: big ratio, small absolute amount
 	}
 	for _, c := range cases {
 		if got := isSlow(c.rtt, c.base, c.jitter); got != c.want {
@@ -82,7 +82,7 @@ func TestIsSlow(t *testing.T) {
 	}
 }
 
-// steady 回傳 n 筆 rtt 之後接著 last 的結果（最新一筆是 last）
+// steady returns n results of rtt followed by last (the newest is last).
 func steady(rtt float64, n int, last float64) []float64 {
 	r := make([]float64, n, n+1)
 	for i := range r {
@@ -96,7 +96,7 @@ const (
 	sgrViolet = "177"
 )
 
-// colourCheck 檢查 SGR 參數是否為某個配色的顏色
+// colourCheck checks whether an SGR parameter is a palette's color.
 type colourCheck func([]string) bool
 
 func basic(code string) colourCheck {
@@ -110,15 +110,15 @@ func TestPaletteColoursRTTCell(t *testing.T) {
 		name    string
 		results []float64
 		cell    string
-		want    [palettes]colourCheck // relative、classic、colorblind
+		want    [palettes]colourCheck // relative, classic, colorblind
 	}{
-		// 穩定的 10ms：大家都是「正常」
+		// steady 10ms: everything is "normal"
 		{"steady low", steady(10, 20, 10), "10.0", [palettes]colourCheck{basic(sgrBrightGrn), basic(sgrBrightGrn), c256(sgrTeal)}},
-		// 穩定的 300ms：classic 依絕對值為紅，relative 視為該目標的正常值
+		// steady 300ms: classic is red by absolute value, relative treats it as this target's normal
 		{"steady high", steady(300, 20, 300), "300", [palettes]colourCheck{basic(sgrBrightGrn), basic(sgrBrightRed), c256(sgrTeal)}},
-		// 平常 10ms 突然 200ms：relative 黃、colorblind 紫，都不用紅色
+		// usually 10ms, suddenly 200ms: relative yellow, colorblind violet, none red
 		{"spike", steady(10, 20, 200), "200", [palettes]colourCheck{basic(sgrBrightYel), basic(sgrBrightRed), c256(sgrViolet)}},
-		// 平常 10ms 變 40ms：classic 仍是綠
+		// usually 10ms, now 40ms: classic is still green
 		{"mild spike", steady(10, 20, 40), "40.0", [palettes]colourCheck{basic(sgrBrightYel), basic(sgrBrightGrn), c256(sgrViolet)}},
 	}
 	for _, c := range cases {
@@ -134,7 +134,7 @@ func TestPaletteColoursRTTCell(t *testing.T) {
 
 func TestPaletteJitterRaisesThreshold(t *testing.T) {
 	withANSI(t)
-	// 在 10 與 70 之間交替：中位數 40、jitter 60 → 門檻 180ms，100ms 不算慢
+	// alternating 10 and 70: median 40, jitter 60 gives a 180ms threshold, so 100ms is not slow
 	var results []float64
 	for i := range 41 {
 		results = append(results, 10+60*float64(i%2))
@@ -148,7 +148,7 @@ func TestPaletteJitterRaisesThreshold(t *testing.T) {
 	if p := styleAt(t, row, "100"); !hasParams(p, sgrBrightGrn) {
 		t.Errorf("jittery target at 100ms: style %v, want normal", p)
 	}
-	// 同樣的 100ms 在穩定的目標上就是慢
+	// the same 100ms is slow on a steady target
 	row = renderRow(wideLayout, snapshotOf(steady(40, 40, 100)...), colsBoth, lossWindow, palRelative, flashNone, 0)
 	if p := styleAt(t, row, "100"); !hasParams(p, sgrBrightYel) {
 		t.Errorf("steady target at 100ms: style %v, want slow", p)
@@ -157,10 +157,10 @@ func TestPaletteJitterRaisesThreshold(t *testing.T) {
 
 func TestPaletteHistoryBars(t *testing.T) {
 	withANSI(t)
-	// 最新在左：200（尖峰）、丟包、10…
+	// newest on the left: 200 (spike), loss, 10, ...
 	ds := snapshotOf(append(steady(10, 20, -1), 200)...)
 	spike, normal := glyphs.bars[barLevel(200)], glyphs.bars[barLevel(10)]
-	want := map[palette][2]colourCheck{ // 尖峰、平常
+	want := map[palette][2]colourCheck{ // spike, usual
 		palRelative:   {basic(sgrBrightYel), basic(sgrBrightGrn)},
 		palClassic:    {basic(sgrBrightRed), basic(sgrBrightGrn)},
 		palColorblind: {c256(sgrViolet), c256(sgrTeal)},
@@ -173,7 +173,7 @@ func TestPaletteHistoryBars(t *testing.T) {
 		if got := styleAt(t, h, normal); !w[1](got) {
 			t.Errorf("%s: normal bar style %v", p.name(), got)
 		}
-		// 丟包在任何配色下都是紅色 █
+		// loss is red █ in every palette
 		if got := styleAt(t, h, glyphs.loss); !hasParams(got, sgrBrightRed) {
 			t.Errorf("%s: loss bar style %v", p.name(), got)
 		}
@@ -207,7 +207,7 @@ func TestPaletteKeyCyclesWithoutReset(t *testing.T) {
 	if after := m.cfg.Devices[0].Snapshot(); after.Snt != before.Snt || after.History != before.History {
 		t.Error("changing the palette must not reset statistics")
 	}
-	// 說明畫面開啟時 c 被忽略
+	// c is ignored while help is open
 	m.help = true
 	if press(m, "c").pal != m.pal {
 		t.Error("c should be ignored while help is open")
@@ -231,7 +231,7 @@ func TestNewStartsFromConfigPalette(t *testing.T) {
 	}
 }
 
-// colouredRunes 把含 SGR 的字串拆成可見字元與各自生效中的 SGR 參數（以分號串接；未上色為空字串）
+// colouredRunes splits an SGR string into visible characters and the SGR parameters in effect for each (joined by semicolons; empty if uncolored).
 func colouredRunes(s string) (text []rune, colour []string) {
 	var cur []string
 	seqs := sgrsOf(s)
@@ -255,7 +255,7 @@ func colouredRunes(s string) (text []rune, colour []string) {
 	return text, colour
 }
 
-// openings 計算非 reset 的 SGR 數，即輸出中上色的段數
+// openings counts non-reset SGR sequences, i.e. colored runs in the output.
 func openings(s string) int {
 	n := 0
 	for _, q := range sgrsOf(s) {
@@ -284,11 +284,11 @@ func TestHistorySingleRunForSameColour(t *testing.T) {
 	}
 }
 
-// TestHistoryRunsMatchPerBar：合併成段後，每個字元的顏色仍與逐柱上色完全相同，
-// 顏色交界處開新的一段，丟包柱永遠是紅色
+// TestHistoryRunsMatchPerBar: after merging into runs each character's color still equals per-bar coloring;
+// a new run starts at color boundaries and loss bars are always red.
 func TestHistoryRunsMatchPerBar(t *testing.T) {
 	withANSI(t)
-	// 最新在左：平常、尖峰、連續丟包、中等延遲、再回到平常
+	// newest on the left: usual, spike, consecutive loss, medium latency, back to usual
 	var res []float64
 	res = append(res, steady(10, 12, 10)...)
 	res = append(res, 80, 80, 90, 10, 10, -1, -1, -1, 300, 300, 10, 200, -1, 10)

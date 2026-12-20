@@ -14,11 +14,11 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// recTarget 記錄每次底層 Write，可模擬只寫入一部分
+// recTarget records each underlying Write and can simulate a partial write.
 type recTarget struct {
 	mu     sync.Mutex
 	writes [][]byte
-	limit  int // >0 時每次最多寫入 limit 位元組並回傳 err
+	limit  int // when > 0, each write takes at most limit bytes and returns err
 	err    error
 }
 
@@ -43,7 +43,7 @@ func (r *recTarget) all() [][]byte {
 	return r.writes
 }
 
-// tea 以 term.File（Read/Write/Close/Fd）判斷 TTY，SyncOutput 必須符合
+// tea detects a TTY via term.File (Read/Write/Close/Fd); SyncOutput must satisfy it.
 var _ syncTarget = (*SyncOutput)(nil)
 
 func TestSyncOutputBracketsEachWrite(t *testing.T) {
@@ -78,7 +78,7 @@ func TestSyncOutputEmptyWrite(t *testing.T) {
 	}
 }
 
-// io.WriteString 不可繞過 Write（tea 的 renderer.execute 用它送出控制序列）
+// io.WriteString must not bypass Write (tea's renderer.execute sends control sequences with it).
 func TestSyncOutputNoStringWriterBypass(t *testing.T) {
 	var w io.Writer = NewSyncOutput(os.Stdout)
 	if _, ok := w.(io.StringWriter); ok {
@@ -101,10 +101,10 @@ func TestSyncOutputShortWrite(t *testing.T) {
 		wantN int
 		want  error
 	}{
-		{limit: 3, err: boom, wantN: 0, want: boom},                             // 連開頭序列都沒寫完
-		{limit: len(syncBegin) + 2, err: boom, wantN: 2, want: boom},            // 寫了 p 的前 2 個位元組
-		{limit: len(syncBegin) + 5, err: nil, wantN: 5, want: nil},              // p 寫完但結束序列沒寫完：n 不超過 len(p)
-		{limit: len(syncBegin) + 4, err: nil, wantN: 4, want: io.ErrShortWrite}, // 底層沒回報錯誤也要回報短寫入
+		{limit: 3, err: boom, wantN: 0, want: boom},                             // not even the begin sequence was fully written
+		{limit: len(syncBegin) + 2, err: boom, wantN: 2, want: boom},            // wrote the first 2 bytes of p
+		{limit: len(syncBegin) + 5, err: nil, wantN: 5, want: nil},              // p fully written but the end sequence not: n does not exceed len(p)
+		{limit: len(syncBegin) + 4, err: nil, wantN: 4, want: io.ErrShortWrite}, // a short write must be reported even if the underlying writer returned no error
 	}
 	for _, c := range cases {
 		s := &SyncOutput{f: &recTarget{limit: c.limit, err: c.err}}
@@ -138,20 +138,20 @@ func TestSyncOutputPassThrough(t *testing.T) {
 	if string(got) != syncBegin+"abc"+syncEnd {
 		t.Fatalf("管線內容 = %q", got)
 	}
-	// Read 轉給底層：已關閉的寫入端不可讀
+	// Read forwards to the underlying file: a closed write end is not readable
 	if _, err := s.Read(make([]byte, 1)); err == nil {
 		t.Fatal("Read 應轉給底層檔案並回報錯誤")
 	}
 }
 
-// quitModel 畫出固定文字後立刻結束
+// quitModel draws fixed text and quits immediately.
 type quitModel struct{}
 
 func (quitModel) Init() tea.Cmd                       { return tea.Quit }
 func (quitModel) Update(tea.Msg) (tea.Model, tea.Cmd) { return quitModel{}, nil }
 func (quitModel) View() string                        { return "sync-frame-ok" }
 
-// runSyncProgram 以全螢幕模式跑一次 tea.Program，輸出經 SyncOutput；ctx 逾時代表卡住
+// runSyncProgram runs a tea.Program in alt-screen mode with output through SyncOutput; a ctx timeout means it hung.
 func runSyncProgram(t *testing.T, out io.Writer) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -168,7 +168,7 @@ func runSyncProgram(t *testing.T, out io.Writer) {
 	}
 }
 
-// 每一次 renderer 的寫入都是完整的一對同步序列，畫面內容照常送出
+// every renderer write is a complete pair of sync sequences, with the screen content sent as usual
 func TestSyncOutputTeaProgramWrites(t *testing.T) {
 	rec := &recTarget{}
 	runSyncProgram(t, &SyncOutput{f: rec})
@@ -189,12 +189,12 @@ func TestSyncOutputTeaProgramWrites(t *testing.T) {
 		t.Error("畫面內容沒有輸出")
 	}
 	if last := string(writes[len(writes)-1]); !strings.Contains(last, "\x1b[?1049l") && !strings.Contains(last, "\x1b[?25h") {
-		// 結束時 tea 會離開全螢幕並顯示游標；最後一次寫入是其中之一
+		// on exit tea leaves the alt screen and shows the cursor; the last write is one of those
 		t.Errorf("最後一次寫入 = %q，應為還原終端機狀態的序列", last)
 	}
 }
 
-// 經真正的 *os.File（管線，非 TTY）跑完整個 Program：不會卡住，序列成對且依序出現
+// run a whole Program through a real *os.File (a pipe, not a TTY): it does not hang and the sequences appear paired and in order
 func TestSyncOutputTeaProgramPipe(t *testing.T) {
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -214,7 +214,7 @@ func TestSyncOutputTeaProgramPipe(t *testing.T) {
 	if !strings.Contains(out, "sync-frame-ok") {
 		t.Fatalf("輸出沒有畫面內容：%q", out)
 	}
-	// 去掉成對的序列後不可殘留任何同步序列，且開頭與結尾都是完整的一對
+	// after removing the pairs no sync sequence may remain, and both start and end are complete pairs
 	rest := out
 	for rest != "" {
 		if !strings.HasPrefix(rest, syncBegin) {

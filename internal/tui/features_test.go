@@ -17,7 +17,7 @@ import (
 )
 
 // ---------------------------------------------------------
-// r：重設統計
+// r: reset stats
 // ---------------------------------------------------------
 
 func TestResetKeyClearsStats(t *testing.T) {
@@ -57,14 +57,14 @@ func TestResetKeyClearsStats(t *testing.T) {
 		}
 	}
 
-	// 重設後：仍失敗的目標（DNS 失敗、d[1] 再次失敗）不會因重設而再閃一次
+	// after the reset, targets still down (DNS failure, d[1] failing again) do not flash again
 	d[1].UpdateStats(0, false, false)
 	next, _ = m.Update(dataMsg{})
 	m = next.(model)
 	if len(m.flashes) != 0 {
 		t.Errorf("unchanged states after reset should not flash: %+v", m.flashes)
 	}
-	// 真正的狀態改變仍然閃爍
+	// a real state change still flashes
 	d[1].UpdateStats(5, true, false)
 	next, _ = m.Update(dataMsg{})
 	if next.(model).flashFor(d[1], now) != flashUp {
@@ -73,7 +73,7 @@ func TestResetKeyClearsStats(t *testing.T) {
 }
 
 // ---------------------------------------------------------
-// s：排序
+// s: sort
 // ---------------------------------------------------------
 
 func sortModel(t *testing.T) model {
@@ -102,14 +102,14 @@ devices:
 			dev.UpdateStats(rtt, true, true)
 		}
 	}
-	probe(d[0], 0, 20) // alpha：無丟包、20ms
-	probe(d[2], 1, 5)  // bravo：10%、5ms
-	probe(d[3], 1, 50) // charlie：10%、50ms（與 bravo 同丟包率，RTT 較高排前）
-	// delta：尚無結果（無 RTT，視為最差）
+	probe(d[0], 0, 20) // alpha: no loss, 20ms
+	probe(d[2], 1, 5)  // bravo: 10%, 5ms
+	probe(d[3], 1, 50) // charlie: 10%, 50ms (same loss as bravo, higher RTT so it comes first)
+	// delta: no result yet (no RTT, counted as worst)
 	return model{cfg: cfg, width: 120, height: 20, hostname: "h", version: "v"}
 }
 
-// order 回傳 names 在畫面中出現的順序
+// order returns the order in which names appear on screen.
 func order(t *testing.T, v string, names ...string) []string {
 	t.Helper()
 	type pos struct {
@@ -170,13 +170,13 @@ func TestSortKeyCycles(t *testing.T) {
 		} else if !strings.Contains(v, c.header) || !strings.Contains(v, c.footer) {
 			t.Errorf("sort %d: want %q and %q:\n%s", c.sort, c.header, c.footer, v)
 		}
-		// 每欄都有 ▼、▲ 兩個狀態；這裡只看 ▼，▲ 由 keys_test.go 的 TestSortCycle 涵蓋
+		// each column has ▼ and ▲ states; only ▼ is checked here, ▲ is covered by TestSortCycle in keys_test.go
 		m = press(m, "s")
 		if m.sortAsc {
 			m = press(m, "s")
 		}
 	}
-	// RTT 之後還有 AVG、JIT 的 ▼▲，再回到設定順序
+	// after RTT come the ▼▲ of AVG and JIT, then back to config order
 	for range 6 {
 		if m.sort == sortConfig {
 			break
@@ -186,7 +186,7 @@ func TestSortKeyCycles(t *testing.T) {
 	if m.sort != sortConfig {
 		t.Error("s should cycle back to config order")
 	}
-	// 排序只影響畫面，不重排設定
+	// sorting affects only the screen, not the config order
 	if m.cfg.Devices[0].Name != "alpha" || !m.cfg.Devices[1].IsSeparator() {
 		t.Error("sorting must not reorder cfg.Devices")
 	}
@@ -198,11 +198,11 @@ func TestSortLossFollowsLossMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	old, recent := cfg.Devices[0], cfg.Devices[1]
-	// old-loss：前 50 筆全掉、後 50 筆全通 → 累計 50%、最近 50 筆 0%
+	// old-loss: first 50 all lost, last 50 all OK: 50% cumulative, 0% over the last 50
 	for i := range 100 {
 		old.UpdateStats(5, i >= 50, true)
 	}
-	// new-loss：90 筆通、最後 10 筆掉 → 累計 10%、最近 50 筆 20%；最後一筆成功以免算成失敗列
+	// new-loss: 90 OK then the last 10 lost: 10% cumulative, 20% over the last 50; the last result is a success so it is not counted as a down row
 	for i := range 101 {
 		recent.UpdateStats(5, i < 90 || i == 100, true)
 	}
@@ -214,7 +214,7 @@ func TestSortLossFollowsLossMode(t *testing.T) {
 	if got := order(t, m.View(), "old-loss", "new-loss"); got[0] != "old-loss" {
 		t.Errorf("LOSS sort: %v", got)
 	}
-	m.loss = lossCount // 次數模式以累計丟包率排序
+	m.loss = lossCount // count mode sorts by the cumulative loss rate
 	if got := order(t, m.View(), "old-loss", "new-loss"); got[0] != "old-loss" {
 		t.Errorf("LOST/SNT sort: %v", got)
 	}
@@ -244,7 +244,7 @@ func TestSortKeepsOffsetValid(t *testing.T) {
 	if v := m.View(); !strings.Contains(v, "/"+strconv.Itoa(targets)+" ") {
 		t.Errorf("footer should count only targets:\n%s", v)
 	}
-	// 回到設定順序（列數變多）與視窗放大（列數變少）時 offset 都要有效
+	// offset must stay valid both on returning to config order (more rows) and on enlarging the window (fewer rows)
 	m.sort = sortConfig
 	m.offset = len(m.cfg.Devices) + 10
 	if n := strings.Count(m.View(), "\n") + 1; n > m.height {
@@ -279,7 +279,7 @@ func TestCompareRTT(t *testing.T) {
 }
 
 // ---------------------------------------------------------
-// ?：說明畫面
+// ?: help screen
 // ---------------------------------------------------------
 
 func TestHelpToggle(t *testing.T) {
@@ -299,7 +299,7 @@ func TestHelpToggle(t *testing.T) {
 		t.Errorf("help should replace the target rows:\n%s", v)
 	}
 
-	// 說明開啟時其他按鍵與滾輪一律忽略
+	// other keys and the wheel are ignored while help is open
 	for _, k := range []string{"tab", "l", "s", "r", "j", "end", "p", "P", "d"} {
 		m = press(m, k)
 	}
@@ -325,7 +325,7 @@ func TestHelpToggle(t *testing.T) {
 	if next.(model).help {
 		t.Error("Esc should close help")
 	}
-	// Esc 在一般畫面沒有作用
+	// Esc does nothing on the normal screen
 	if next, _ := testModel(t, 120).Update(tea.KeyMsg{Type: tea.KeyEsc}); next.(model).help {
 		t.Error("Esc outside help should do nothing")
 	}
@@ -342,16 +342,16 @@ func TestHelpLinesFit(t *testing.T) {
 			if w := lipgloss.Width(l); w > width {
 				t.Fatalf("width %d: %q is %d cells", width, l, w)
 			}
-			// 不截斷：說明斷行而不是以 .. 結尾（issue #24）
+			// no truncation: help wraps instead of ending with .. (issue #24)
 			if strings.Contains(l, "..") {
 				t.Fatalf("width %d: truncated help line %q", width, l)
 			}
 			text.WriteString(ansi.Strip(l) + "\n")
 		}
 		if width < 30 {
-			continue // 極窄時長單字會被硬切
+			continue // at extreme narrowness a long word is cut hard
 		}
-		// 每一項的按鍵與完整說明都在（空白正規化後連續出現）
+		// every entry's key and full description are present (consecutive after whitespace normalization)
 		all := strings.Join(strings.Fields(text.String()), " ")
 		for _, k := range helpKeys() {
 			for _, part := range k {
@@ -361,7 +361,7 @@ func TestHelpLinesFit(t *testing.T) {
 			}
 		}
 	}
-	// 寬畫面：按鍵欄之後接說明；80 欄時長說明斷成數行，接續行對齊說明欄
+	// wide screen: description follows the key column; at 80 columns long descriptions wrap and continuation lines align to the description column
 	lines := helpLines(80)
 	cont := 0
 	for _, l := range lines {
@@ -377,7 +377,7 @@ func TestHelpLinesFit(t *testing.T) {
 	}
 }
 
-// 80x24 時說明可捲動到每一行，頁尾顯示位置與捲動提示（issue #24）
+// at 80x24 help scrolls to every line, and the footer shows the position and scroll hint (issue #24)
 func TestHelpScrolls(t *testing.T) {
 	m := presetModel(t, 80, 24)
 	m = press(m, "?")
@@ -436,12 +436,12 @@ func TestHelpScrolls(t *testing.T) {
 			t.Errorf("%q from %d: offset %d, want %d", c.key, c.from, got, c.want)
 		}
 	}
-	// 滾輪捲動說明，不動資料列
+	// the wheel scrolls help, not the data rows
 	next, _ := m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress})
 	if h := next.(model); h.helpOff != last-wheelRows || h.offset != 0 {
 		t.Errorf("wheel up in help: help %d rows %d", h.helpOff, h.offset)
 	}
-	// 關閉再開啟回到頂端；放大視窗時位置跟著修正
+	// closing and reopening returns to the top; enlarging the window corrects the position
 	if h := press(press(m, "?"), "?"); h.helpOff != 0 {
 		t.Errorf("reopened help should start at the top: %d", h.helpOff)
 	}
@@ -455,20 +455,20 @@ func TestHelpScrolls(t *testing.T) {
 func TestFooterKeyHintsFirst(t *testing.T) {
 	const keys = " ?: help  q: quit  s: sort  p: size  d: DF  c: colors"
 	for width := 20; width <= 200; width++ {
-		m := presetModel(t, width, 20) // 需要捲動，頁尾最長
+		m := presetModel(t, width, 20) // needs scrolling, so the footer is longest
 		m.sort = sortLoss
 		footer := footerOf(m.View())
 		if w := lipgloss.Width(footer); w > width {
 			t.Fatalf("width %d: footer is %d cells: %q", width, w, footer)
 		}
-		// 按鍵提示在左區開頭，窄畫面時最後才被截斷
+		// key hints are at the start of the left area and truncated last when narrow
 		if !strings.HasPrefix(footer, " ?: help") {
 			t.Errorf("width %d: footer lost the help hint: %q", width, footer)
 		}
 		if width >= lipgloss.Width(keys) && !strings.HasPrefix(footer, keys) {
 			t.Errorf("width %d: footer should start with all key hints: %q", width, footer)
 		}
-		// 右區靠右對齊：有設定項時頁尾剛好填滿寬度並以一個空白結尾
+		// the right area is right-aligned: with settings present the footer fills the width and ends with one space
 		if strings.Contains(footer, "Rows ") && (lipgloss.Width(footer) != width || !strings.HasSuffix(footer, " ")) {
 			t.Errorf("width %d: settings should be right-aligned: %q", width, footer)
 		}
@@ -480,12 +480,12 @@ func TestFooterKeyHintsFirst(t *testing.T) {
 	if f := footerOf(m.View()); !strings.HasSuffix(f, full) || !strings.HasPrefix(f, keys+"  ") {
 		t.Errorf("wide footer = %q, want keys and %q", f, full)
 	}
-	// 80 欄：按鍵提示完整，右區依重要性保留捲動位置與封包大小，其餘依序捨棄
+	// 80 columns: key hints complete; the right area keeps scroll position and packet size by importance and drops the rest in order
 	m.width = 80
 	if f, want := footerOf(m.View()), fmt.Sprintf("Rows 1-%d/%d | 56B ", m.visibleRows(), n); !strings.HasPrefix(f, keys) || !strings.HasSuffix(f, want) {
 		t.Errorf("80-column footer = %q, want suffix %q", f, want)
 	}
-	// 說明畫面：只有關閉與捲動提示；右側是說明的捲動位置，不顯示 Rows
+	// help screen: only close and scroll hints; the right side is the help scroll position, with no Rows
 	m.help = true
 	if f := footerOf(m.View()); !strings.HasPrefix(f, " ?/Esc: close help  ↑↓: scroll") || strings.Contains(f, "Rows") || !strings.Contains(f, fmt.Sprintf("Lines 1-%d/", m.visibleRows())) {
 		t.Errorf("help footer = %q", f)
@@ -493,7 +493,7 @@ func TestFooterKeyHintsFirst(t *testing.T) {
 }
 
 func TestFooterDropsLeastImportantFirst(t *testing.T) {
-	m := testModel(t, 200) // 不需捲動：沒有 Rows
+	m := testModel(t, 200) // no scrolling needed: no Rows
 	m.sort = sortRTT
 	m.pal = palColorblind
 	want := []string{
@@ -520,7 +520,7 @@ func TestFooterDropsLeastImportantFirst(t *testing.T) {
 }
 
 // ---------------------------------------------------------
-// 滑鼠滾輪
+// Mouse wheel
 // ---------------------------------------------------------
 
 func TestMouseWheelScrolls(t *testing.T) {
@@ -542,7 +542,7 @@ func TestMouseWheelScrolls(t *testing.T) {
 	if m.offset != wheelRows {
 		t.Errorf("one notch up: offset %d", m.offset)
 	}
-	wheel(tea.MouseButtonWheelLeft) // 其他滑鼠事件不動
+	wheel(tea.MouseButtonWheelLeft) // other mouse events do nothing
 	wheel(tea.MouseButtonLeft)
 	if m.offset != wheelRows {
 		t.Errorf("non-wheel events should not scroll: offset %d", m.offset)
@@ -562,7 +562,7 @@ func TestMouseWheelScrolls(t *testing.T) {
 }
 
 // ---------------------------------------------------------
-// 等待第一筆結果的轉圈動畫
+// Spinner while waiting for the first result
 // ---------------------------------------------------------
 
 func TestSpinnerTicksOnlyWhilePending(t *testing.T) {
@@ -575,7 +575,7 @@ func TestSpinnerTicksOnlyWhilePending(t *testing.T) {
 		t.Fatal("precondition: target should await its first result")
 	}
 
-	// New 依目前狀態決定是否動畫，Init 與之一致
+	// New decides whether to animate from the current state, and Init agrees
 	nm := New(cfg, "h", "v").(model)
 	if !nm.spinning || count[spinMsg](collect(nm.Init())) != 1 {
 		t.Error("New/Init should start the spinner while a target is pending")
@@ -586,7 +586,7 @@ func TestSpinnerTicksOnlyWhilePending(t *testing.T) {
 	if count[spinMsg](collect(cmd)) != 1 || !m.(model).spinning {
 		t.Fatal("dataMsg with a pending target should start the spinner")
 	}
-	// 已在動畫中：不再排第二條 tick 鏈
+	// already animating: no second tick chain
 	m, cmd = m.Update(dataMsg{})
 	if count[spinMsg](collect(cmd)) != 0 {
 		t.Error("a running spinner should not be scheduled twice")
@@ -597,7 +597,7 @@ func TestSpinnerTicksOnlyWhilePending(t *testing.T) {
 		t.Error("spinMsg should advance and schedule the next frame")
 	}
 
-	// 第一筆結果到達：下一個 spinMsg 停止動畫，之後的 dataMsg 也不再排程
+	// first result arrives: the next spinMsg stops the animation and later dataMsgs do not schedule it again
 	d.UpdateStats(5, true, true)
 	m, cmd = m.Update(spinMsg{})
 	if cmd != nil || m.(model).spinning {
@@ -624,7 +624,7 @@ func TestSpinnerStopsWhileFrozen(t *testing.T) {
 		t.Fatal("precondition: spinner should run while targets are pending")
 	}
 
-	// 凍結：已排出的 spinMsg 到達時不推進影格、不排下一格
+	// frozen: an already scheduled spinMsg neither advances the frame nor schedules the next
 	m, _ = m.Update(runes("z"))
 	frame := m.(model).spinFrame
 	view := m.View()
@@ -635,13 +635,13 @@ func TestSpinnerStopsWhileFrozen(t *testing.T) {
 	if m.View() != view {
 		t.Error("frozen view changed after a spinMsg")
 	}
-	// 凍結中的資料更新也不重新開始動畫
+	// a data update while frozen does not restart the animation either
 	m, cmd = m.Update(dataMsg{})
 	if count[spinMsg](collect(cmd)) != 0 || m.(model).spinning {
 		t.Error("frozen: dataMsg must not restart the spinner")
 	}
 
-	// 解除凍結：仍有等待中的目標，動畫恢復
+	// unfrozen: targets still wait, so the animation resumes
 	m, cmd = m.Update(runes("z"))
 	if count[spinMsg](collect(cmd)) != 1 || !m.(model).spinning {
 		t.Fatal("unfreeze with pending targets should restart the spinner")
@@ -651,7 +651,7 @@ func TestSpinnerStopsWhileFrozen(t *testing.T) {
 		t.Error("spinner should advance again after unfreeze")
 	}
 
-	// 凍結期間目標都有了結果：解除凍結時不再開始動畫
+	// every target got a result while frozen: unfreezing does not start the animation
 	m, _ = m.Update(runes("z"))
 	m, _ = m.Update(spinMsg{})
 	a.UpdateStats(5, true, true)
@@ -682,7 +682,7 @@ func TestRowIndicator(t *testing.T) {
 		t.Errorf("idle row: %q", got)
 	}
 
-	// 畫面上等待中的列顯示目前影格
+	// a waiting row on screen shows the current frame
 	m := presetModel(t, 120, 20)
 	m.spinFrame = 1
 	if v := m.View(); !strings.Contains(v, "\n"+spinFrames[1]+" ") {
@@ -691,7 +691,7 @@ func TestRowIndicator(t *testing.T) {
 }
 
 // ---------------------------------------------------------
-// Fuzz：格式化輸出的寬度與丟包規則
+// Fuzz: width of formatted output and the loss rules
 // ---------------------------------------------------------
 
 func FuzzFormatLoss(f *testing.F) {
@@ -723,7 +723,7 @@ func FuzzFormatLoss(f *testing.F) {
 func FuzzCompactCount(f *testing.F) {
 	seeds := []int{0, 99_999, 100_000, 9_999_999, 10_000_000, math.MaxInt32, math.MaxInt}
 	if strconv.IntSize == 64 {
-		// 超過 32 位元 int 的種子只在 64 位元平台加入；寫成常數會讓 windows/386 編譯失敗
+		// seeds beyond 32-bit int are added only on 64-bit platforms; as constants they would break the windows/386 build
 		for _, big := range []int64{9_999_999_999, 10_000_000_000} {
 			seeds = append(seeds, int(big))
 		}
@@ -742,7 +742,7 @@ func FuzzCompactCount(f *testing.F) {
 }
 
 func TestResetKeepsDownCountInTitle(t *testing.T) {
-	m := testModel(t, 120) // d[1] 最近一次失敗、d[3] DNS 失敗 → 2 down
+	m := testModel(t, 120) // d[1] latest failed, d[3] DNS failed: 2 down
 	next, _ := m.Update(dataMsg{})
 	m = next.(model)
 	if m.title != "go-deadman — 2 down" {
@@ -751,7 +751,7 @@ func TestResetKeepsDownCountInTitle(t *testing.T) {
 	m = pressTwice(m, "r")
 	next, _ = m.Update(dataMsg{})
 	m = next.(model)
-	// d[1] 重設後尚無結果，沿用上次的斷線狀態；d[3] 仍是 DNS 失敗
+	// d[1] has no result after the reset and keeps its previous down state; d[3] is still DNS-failed
 	if m.title != "go-deadman — 2 down" {
 		t.Fatalf("after reset the down count should not drop until new results: %q", m.title)
 	}

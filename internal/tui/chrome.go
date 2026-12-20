@@ -11,21 +11,21 @@ import (
 )
 
 // ---------------------------------------------------------
-// 畫面外框：頂端狀態列、分隔列的群組標題、頁尾
+// Screen chrome: top status line, group titles on separator rows, footer
 // ---------------------------------------------------------
 
 const (
 	appName = "go-deadman"
-	// 狀態列與頁尾各項之間的分隔。用 ASCII 的 |：· 屬於東亞寬度不明確的字元，
-	// 在部分 Windows／CJK 終端機會畫成 2 格，與其他平台顯示不同、也會讓欄位錯位
+	// Separator between status and footer items. ASCII "|" on purpose: "·" has ambiguous East Asian
+	// width and renders 2 cells wide on some Windows/CJK terminals, misaligning columns.
 	sepDot  = " | "
-	minGapW = 2 // 左右兩區之間至少保留的空白
-	edgeW   = 1 // 右區結尾保留的空白，與左區開頭的空白對稱
+	minGapW = 2 // minimum gap between the left and right areas
+	edgeW   = 1 // trailing space on the right area, mirroring the left area's leading space
 )
 
-// statusLine 是頂端的一行狀態：左側為程式名稱、版本、主機名稱與探測路徑，右側為目標數、
-// 有丟包的目標數與失敗數。寬度不夠時先由前往後捨棄右側項目（失敗數最後才捨棄），
-// 都放不下時只顯示左側並截斷，標題永遠優先。
+// statusLine is the top line: program name, version, host and probe path on the left; target,
+// lossy and down counts on the right. When narrow, right items are dropped front to back (down count last);
+// if nothing fits, only the left side is shown, truncated. The title always wins.
 func (m model) statusLine(rows []row, probe string) string {
 	info := []string{appName}
 	for _, v := range []string{m.version, m.hostname, probe} {
@@ -63,13 +63,13 @@ func (m model) statusLine(rows []row, probe string) string {
 		{fmt.Sprintf("%d with loss", lossy), lossSt},
 		{fmt.Sprintf("%d down", down), downSt},
 	}
-	// 提示與凍結標記不隨其他項目捨棄（見下方 keep）；提示在前，FROZEN 仍在最後
+	// The hint and frozen marker are never dropped with the other items (see keep below); hint first, FROZEN last.
 	keep := 0
 	if m.notice != "" {
 		right = append(right, styledText{m.notice, warnStyle})
 		keep++
 	}
-	// 凍結時放在最後：寬度不夠時最後才被捨棄，不會讓人誤以為畫面是即時的
+	// FROZEN goes last and is dropped last, so a stale view is never mistaken for live.
 	if m.frozen != nil {
 		right = append(right, styledText{"FROZEN (z)", warnStyle.Bold(true)})
 		keep++
@@ -78,11 +78,11 @@ func (m model) statusLine(rows []row, probe string) string {
 	for len(right) > keep && joinedWidth(right) > avail {
 		right = right[1:]
 	}
-	// 提示與 FROZEN 並存仍放不下時先捨棄提示，凍結標記留到最後
+	// If hint plus FROZEN still do not fit, drop the hint first and keep the frozen marker.
 	if m.notice != "" && m.frozen != nil && joinedWidth(right) > avail {
 		right = right[1:]
 	}
-	// 只剩提示或 FROZEN 仍放不下時改截短左側（保留程式名稱）；連名稱加上它們都放不下才省略
+	// If even that does not fit, truncate the left side (keeping the name); omit them only when the name plus them cannot fit.
 	if len(right) > 0 && joinedWidth(right) > avail {
 		room := m.width - joinedWidth(right) - minGapW - edgeW
 		if room >= lipgloss.Width(" "+appName) {
@@ -93,7 +93,7 @@ func (m model) statusLine(rows []row, probe string) string {
 	}
 
 	left = truncWidth(left, m.width)
-	// 程式名稱用標題樣式，其餘灰色；截斷落在名稱內時整段都是標題樣式
+	// The program name uses the title style, the rest is gray; a cut inside the name stays title-styled.
 	n := min(len(left), len(" "+appName))
 	out := titleStyle.Render(left[:n]) + dimStyle.Render(left[n:])
 	if len(right) == 0 {
@@ -103,7 +103,7 @@ func (m model) statusLine(rows []row, probe string) string {
 	return out + strings.Repeat(" ", gap) + joinStyled(right) + " "
 }
 
-// styledText 是一段純文字與它的樣式；先以純文字量寬，排定後才上色
+// styledText is plain text plus its style; width is measured on the plain text, then colored.
 type styledText struct {
 	text  string
 	style lipgloss.Style
@@ -128,12 +128,12 @@ func joinStyled(items []styledText) string {
 	return strings.Join(parts, dimStyle.Render(sepDot))
 }
 
-// separatorLine 畫出分隔列："--- Name" 是群組標題「── Name ───…」，
-// 未命名的 "---" 維持灰色虛線
+// separatorLine draws a separator row: "--- Name" becomes a group title "── Name ───…";
+// an unnamed "---" stays a gray dashed line.
 func separatorLine(label string, width int) string {
 	head := strings.Repeat(" ", indW) + strings.Repeat(glyphs.hRule, 2) + " "
 	headW := lipgloss.Width(head)
-	// 名稱後至少留一個空白與一段橫線
+	// leave at least one space after the name and a run of rules
 	if label = truncWidth(label, width-headW-2); label == "" {
 		return dimStyle.Render(truncWidth(strings.Repeat(" ", indW)+strings.Repeat("-", max(width-indW, 0)), width))
 	}
@@ -141,20 +141,20 @@ func separatorLine(label string, width int) string {
 	return dimStyle.Render(head) + labelStyle.Render(label) + dimStyle.Render(tail)
 }
 
-// footerItem 是頁尾的一項；prio 越小越重要，寬度不夠時從 prio 最大的開始捨棄，顯示順序不變。
-// key 為 true 的是接在左區按鍵提示後面、可捨棄的提示，其餘在右區。
+// footerItem is one footer entry; lower prio matters more and higher prio is dropped first when narrow; display order is unchanged.
+// key items trail the left-area key hints and are droppable; the rest go in the right area.
 type footerItem struct {
 	text string
 	prio int
 	key  bool
 }
 
-// menuHint 是 preset 選單可用時加在按鍵提示後面的一項；比封包大小以外的設定項重要，空間不夠時先於它們保留
+// menuHint is added after the key hints when the preset menu is available; it outranks the settings other than packet size, so it survives longer.
 const menuHint = "  o: presets"
 
-// footer 分成左右兩區：左側是按鍵提示，右側（靠右對齊）是目前的設定與捲動、排序狀態。
-// 寬度不夠時先捨棄右側較不重要的項目，按鍵提示保留到最後才截斷；完整按鍵清單在說明畫面。
-// 等待確認（r、p／P、d 按了一次）時，左側改為醒目的確認提示。
+// footer has two areas: key hints on the left, right-aligned current settings, scroll and sort state on the right.
+// When narrow, less important right items go first and key hints are truncated last; the full key list is on the help screen.
+// While a confirmation is pending (r, p/P, d pressed once), the left side shows a prominent confirm prompt.
 func (m model) footer(probe, rowsInfo string) string {
 	left := " ?: help  q: quit  s: sort  p: size  d: DF  c: colors"
 	hint := menuHint
@@ -174,12 +174,12 @@ func (m model) footer(probe, rowsInfo string) string {
 		hint = ""
 	}
 
-	// 設定的 jitter 只套用在 fallback 的送出間隔，native 時不顯示，避免與 JIT 欄混淆
+	// The configured jitter applies only to the fallback send interval; hidden for native to avoid confusion with the JIT column.
 	interval := intervalLabel(m.cfg)
 	if interval != "" && probe != "native" && probe != "-" {
 		interval += fmt.Sprintf(" %s%.f%%", glyphs.plusMinus, m.cfg.Jitter*100)
 	}
-	// 捲動位置與封包設定最重要：後者改變會重設統計，窄畫面也要看得到目前用的是哪個大小
+	// Scroll position and packet settings matter most: changing the latter resets stats, so the current size must be visible even when narrow.
 	items := []footerItem{
 		{rowsInfo, 0, false},
 		{hint, 2, true},
@@ -217,7 +217,7 @@ func (m model) footer(probe, rowsInfo string) string {
 	return dimStyle.Render(keys + rest)
 }
 
-// footerText 回傳左區（按鍵提示加上 key 項）與右區（其餘各項以 sepDot 連接）的文字
+// footerText returns the left area (key hints plus key items) and the right area (other items joined by sepDot).
 func footerText(left string, items []footerItem) (string, string) {
 	keys := []string{left}
 	var parts []string

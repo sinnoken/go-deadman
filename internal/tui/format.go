@@ -11,16 +11,16 @@ import (
 )
 
 // ---------------------------------------------------------
-// 欄位內容的格式化與上色
+// Formatting and coloring of column values
 // ---------------------------------------------------------
 
-// lossMode 決定 LOSS 欄的內容，以 l 循環切換
+// lossMode selects what the LOSS column shows; l cycles it.
 type lossMode int
 
 const (
-	lossWindow lossMode = iota // 最近 WindowSize 筆的丟包率（預設）
-	lossTotal                  // 啟動以來的累計丟包率
-	lossCount                  // 丟包數 / 已結算探測數（SNT）
+	lossWindow lossMode = iota // loss rate over the last WindowSize probes (default)
+	lossTotal                  // cumulative loss rate since start
+	lossCount                  // lost count / settled probes (SNT)
 	lossModes
 )
 
@@ -35,8 +35,8 @@ func (lm lossMode) label() string {
 	}
 }
 
-// width 是 LOSS 欄在此模式下的寬度：容納最長的值，以及表頭加上排序標記，
-// 因此切換排序時欄寬不變
+// width is the LOSS column width in this mode: it fits the longest value and the header plus sort marker,
+// so toggling the sort does not change the column width.
 func (lm lossMode) width() int {
 	if lm == lossCount {
 		return max(lossCntW, lipgloss.Width(lm.label())+sortMarkW)
@@ -44,7 +44,7 @@ func (lm lossMode) width() int {
 	return max(lossW, lipgloss.Width(lm.label())+sortMarkW)
 }
 
-// rate 是用來上色的丟包率；次數模式以累計丟包率為準
+// rate is the loss rate used for coloring; count mode uses the cumulative rate.
 func (lm lossMode) rate(ds monitor.Snapshot) float64 {
 	if lm == lossWindow {
 		return ds.WindowLossRate()
@@ -63,8 +63,8 @@ func (lm lossMode) cell(ds monitor.Snapshot) string {
 	}
 }
 
-// compactCount 讓次數在長時間執行後仍放得進 lossCntW：非負數最多 5 字元。
-// 100000 起以 k、M、G、T、P 縮寫（最多 4 位數加單位）；64 位元 int 的上限是 9223P
+// compactCount keeps counts within lossCntW after long runs: at most 5 chars for non-negative values.
+// From 100000 it abbreviates with k, M, G, T, P (up to 4 digits plus a unit); the 64-bit int maximum is 9223P.
 func compactCount(n int) string {
 	if n < 100_000 {
 		return strconv.Itoa(n)
@@ -78,8 +78,8 @@ func compactCount(n int) string {
 	return fmt.Sprintf("%d%c", n/div, units[i])
 }
 
-// lossCellStyle 是正常列 LOSS 欄的顏色：LOSS50 尚未累積滿 WindowSize 筆時以灰色表示
-// 樣本不足（例如剛啟動時 1/3 丟包會顯示 33%），其餘依丟包率上色
+// lossCellStyle is the LOSS color for a normal row: gray while LOSS50 has fewer than WindowSize samples
+// (e.g. 1/3 lost right after start shows 33%); otherwise colored by loss rate.
 func lossCellStyle(lm lossMode, ds monitor.Snapshot) *lipgloss.Style {
 	if lm == lossWindow && ds.Snt > 0 && ds.HistCount < monitor.WindowSize {
 		return &dimStyle
@@ -87,7 +87,7 @@ func lossCellStyle(lm lossMode, ds monitor.Snapshot) *lipgloss.Style {
 	return lossStyle(lm.rate(ds))
 }
 
-// lossStyle 依丟包率上色：0（或無法計算的 NaN）不上色、<5% 黃、其餘紅
+// lossStyle colors by loss rate: 0 (or NaN) uncolored, <5% yellow, otherwise red.
 func lossStyle(rate float64) *lipgloss.Style {
 	switch {
 	case rate <= 0 || math.IsNaN(rate):
@@ -99,8 +99,8 @@ func lossStyle(rate float64) *lipgloss.Style {
 	}
 }
 
-// formatLoss 回傳最多 5 字元的丟包率字串；非零丟包永遠不會顯示成 0%，
-// 未滿 100% 也不會被進位成 100%。無法計算的 NaN 顯示 "-"，負值與超過 100 的值夾在 0%～100%。
+// formatLoss returns a loss string of at most 5 chars; nonzero loss never shows as 0%
+// and a rate below 100% never rounds up to 100%. NaN shows "-"; negatives and values over 100 clamp to 0%-100%.
 func formatLoss(rate float64) string {
 	switch {
 	case math.IsNaN(rate):
@@ -118,8 +118,8 @@ func formatLoss(rate float64) string {
 	}
 }
 
-// fmtMs 依數值大小調整小數位數，最多 numW 字元（99999 ms 以上才會被截斷）：
-// <1ms 3 位、<10ms 2 位、<100ms 1 位，其餘取整數
+// fmtMs picks decimals by magnitude, at most numW chars (truncated only from 99999 ms):
+// <1ms 3 decimals, <10ms 2, <100ms 1, otherwise an integer.
 func fmtMs(v float64, ok bool) string {
 	switch {
 	case !ok:

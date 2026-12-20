@@ -13,10 +13,10 @@ import (
 )
 
 // ---------------------------------------------------------
-// r、p／P、d：按兩次才清空統計（issue #21）
+// r, p/P, d: two presses to clear stats (issue #21)
 // ---------------------------------------------------------
 
-// confirmModel 是封包大小在第二階（P 也有下一階）、時鐘固定的 testModel
+// confirmModel is a testModel with packet size at the second step (P also has a next step) and a fixed clock.
 func confirmModel(t *testing.T, now *time.Time) model {
 	t.Helper()
 	m := testModel(t, 160, monitor.ProbeOptions{Size: 128})
@@ -69,7 +69,7 @@ func TestConfirmExpiresAndCancels(t *testing.T) {
 	d := m.cfg.Devices[0]
 	snt := d.Snapshot().Snt
 
-	// 期限過後的第二次按下只重新提示
+	// a second press after the window only prompts again
 	m = press(m, "r")
 	first := m.confirm.seq
 	now = now.Add(confirmWindow)
@@ -77,7 +77,7 @@ func TestConfirmExpiresAndCancels(t *testing.T) {
 		t.Fatalf("a late second press should only ask again: snt %d confirm %+v", d.Snapshot().Snt, m.confirm)
 	}
 
-	// 舊的 tick 不清除新的等待；對應的 tick 清除提示
+	// a stale tick does not clear the new wait; the matching tick clears the prompt
 	next, cmd := m.Update(confirmEndMsg{seq: first})
 	if m = next.(model); m.confirm.key != "r" || cmd != nil {
 		t.Error("a stale expiry must not clear the new prompt")
@@ -90,7 +90,7 @@ func TestConfirmExpiresAndCancels(t *testing.T) {
 		t.Error("r after the prompt expired should only ask again")
 	}
 
-	// 其他按鍵（含 Esc、捲動、另一個破壞性按鍵）取消等待
+	// any other key (Esc, scroll, another destructive key) cancels the wait
 	for _, other := range []string{"c", "esc", "j", "p", "?"} {
 		m := press(confirmModel(t, &now), "r")
 		d := m.cfg.Devices[0]
@@ -109,7 +109,7 @@ func TestConfirmExpiresAndCancels(t *testing.T) {
 		}
 	}
 
-	// 選單與說明開啟時不受影響：按鍵在那裡被忽略
+	// unaffected while the menu or help is open: keys are ignored there
 	m = press(confirmModel(t, &now), "?")
 	if m = press(m, "r"); m.confirm.key != "" {
 		t.Error("r in help should not ask for confirmation")
@@ -132,7 +132,7 @@ func TestConfirmFooterFits(t *testing.T) {
 			}
 		}
 	}
-	// 頁尾的提示以醒目的樣式顯示
+	// the footer prompt uses a prominent style
 	withANSI(t)
 	m := press(confirmModel(t, &now), "d")
 	if f := footerOf(m.View()); !strings.HasPrefix(f, warnStyle.Bold(true).Render(" Press d again to turn DF on (resets statistics)")) {
@@ -140,7 +140,7 @@ func TestConfirmFooterFits(t *testing.T) {
 	}
 }
 
-// 注音鍵盤（大千以外的配置位置不同）不可對應到結束或會清空統計的按鍵
+// Zhuyin keys (other layouts place them differently) must not map to quit or stats-clearing keys.
 func TestZhuyinNeverMapsToDestructiveKeys(t *testing.T) {
 	for _, k := range []string{"r", "p", "P", "d"} {
 		if !slices.Contains(destructiveKeys, k) {

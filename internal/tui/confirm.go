@@ -8,28 +8,28 @@ import (
 )
 
 // ---------------------------------------------------------
-// 會清空統計的按鍵（r、p／P、d）：第一次按下只在頁尾提示，confirmWindow 內再按同一個鍵才生效（issue #21）
+// Keys that clear stats (r, p/P, d): the first press only prompts in the footer; pressing the same key again within confirmWindow takes effect (issue #21).
 // ---------------------------------------------------------
 
-// confirmWindow 是第二次按下的期限；只有等待確認時會排程一個到期的 tick，平常不計時重繪
+// confirmWindow is the deadline for the second press; a tick is scheduled only while confirming, never a permanent redraw timer.
 const confirmWindow = 2 * time.Second
 
-// destructiveKeys 是會清空統計、需要按兩次的按鍵。注音鍵盤也刻意不對應到這些鍵與 q（見 keys.go）
+// destructiveKeys clear stats and need two presses. Zhuyin keys deliberately do not map to these or q (see keys.go).
 var destructiveKeys = []string{"r", "p", "P", "d"}
 
-// confirmState 是等待第二次按下的按鍵；key 為空字串表示沒有等待中的確認
+// confirmState is the key awaiting a second press; an empty key means nothing is pending.
 type confirmState struct {
 	key    string
-	prompt string // 頁尾顯示的提示
+	prompt string // prompt shown in the footer
 	until  time.Time
-	seq    int // 對應排程的 confirmEndMsg；之後的按鍵已取代這次等待時，舊的 tick 不清除新的狀態
+	seq    int // matches the scheduled confirmEndMsg; a stale tick must not clear state set by a later key
 }
 
-// confirmEndMsg 在等待期限到期時送出，清除尚未確認的提示並重繪
+// confirmEndMsg fires when the window expires, clearing the unconfirmed prompt and redrawing.
 type confirmEndMsg struct{ seq int }
 
-// guard 處理會清空統計的按鍵：armed 是這次按鍵之前等待中的確認（handleKey 已先取消）。
-// 同一個鍵在期限內第二次按下才執行；沒有可做的變更時（例如 p 已是最大的一階）什麼都不做，也不提示。
+// guard handles stats-clearing keys: armed is the confirmation pending before this press (handleKey already cancelled it).
+// The same key pressed again in time acts; if there is nothing to change (e.g. p already at the largest step), do nothing and show no prompt.
 func (m model) guard(key string, armed confirmState) (tea.Model, tea.Cmd) {
 	prompt, apply := m.destructive(key)
 	if apply == nil {
@@ -46,18 +46,18 @@ func (m model) guard(key string, armed confirmState) (tea.Model, tea.Cmd) {
 	return m, tea.Tick(confirmWindow, func(time.Time) tea.Msg { return confirmEndMsg{seq: seq} })
 }
 
-// destructive 回傳按鍵的確認提示與確認後要執行的動作；沒有可做的變更時 apply 為 nil
+// destructive returns the key's confirm prompt and the action to run once confirmed; apply is nil when there is nothing to change.
 func (m model) destructive(key string) (prompt string, apply func(*model)) {
 	switch key {
 	case "r":
 		return "Press r again to reset all statistics", func(mm *model) {
 			mm.resetStats()
 			if mm.frozen != nil {
-				mm.frozen = freeze(mm.cfg.Devices) // 凍結中重設：畫面也要看得到統計已清空
+				mm.frozen = freeze(mm.cfg.Devices) // reset while frozen: the view must also show the cleared stats
 			}
 		}
 	case "p", "P":
-		// p 往大、P 往小，到兩端時停住
+		// p goes up, P goes down, stopping at both ends
 		o := m.cfg.Probe()
 		dir := 1
 		if key == "P" {
@@ -81,7 +81,7 @@ func (m model) destructive(key string) (prompt string, apply func(*model)) {
 	return "", nil
 }
 
-// endConfirm 處理 confirmEndMsg：只清除排出這個 tick 的那次等待
+// endConfirm handles confirmEndMsg: clears only the wait that scheduled this tick.
 func (m *model) endConfirm(msg confirmEndMsg) {
 	if m.confirm.key != "" && m.confirm.seq == msg.seq {
 		m.confirm = confirmState{}

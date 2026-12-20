@@ -13,8 +13,8 @@ import (
 	"github.com/sinnoken/go-deadman/internal/monitor"
 )
 
-// withANSI 讓 lipgloss 在測試中實際輸出 ANSI 色碼（測試沒有 TTY，預設為 Ascii 而不上色）。
-// 修改的是全域 renderer，使用它的測試不可呼叫 t.Parallel。
+// withANSI makes lipgloss emit real ANSI color codes in tests (there is no TTY, so the default is Ascii with no color).
+// It changes the global renderer, so tests using it must not call t.Parallel.
 func withANSI(t *testing.T) {
 	t.Helper()
 	prev := lipgloss.ColorProfile()
@@ -24,7 +24,7 @@ func withANSI(t *testing.T) {
 
 var sgrRe = regexp.MustCompile("\x1b\\[([0-9;]*)m")
 
-// sgr 是一段 SGR 序列：pos 為在字串中的位置，params 為以分號分隔的參數
+// sgr is one SGR sequence: pos is its position in the string, params the semicolon-separated parameters.
 type sgr struct {
 	pos    int
 	params []string
@@ -42,7 +42,7 @@ func sgrsOf(s string) []sgr {
 	return out
 }
 
-// styleAt 回傳 substr 第一次出現處生效中的 SGR 參數（未上色時為 nil）
+// styleAt returns the SGR parameters in effect at the first occurrence of substr (nil if uncolored).
 func styleAt(t *testing.T, s, substr string) []string {
 	t.Helper()
 	at := strings.Index(s, substr)
@@ -63,7 +63,7 @@ func styleAt(t *testing.T, s, substr string) []string {
 	return cur
 }
 
-// hasParams 檢查 SGR 參數包含 want 的每一項（順序不拘）
+// hasParams checks the SGR parameters include every item of want (any order).
 func hasParams(params []string, want ...string) bool {
 	for _, w := range want {
 		if !slices.Contains(params, w) {
@@ -73,7 +73,7 @@ func hasParams(params []string, want ...string) bool {
 	return true
 }
 
-// has256 檢查是否以 38;5;n 設定 256 色前景
+// has256 checks for a 256-color foreground set with 38;5;n.
 func has256(params []string, n string) bool {
 	for i := 0; i+2 < len(params); i++ {
 		if params[i] == "38" && params[i+1] == "5" && params[i+2] == n {
@@ -90,19 +90,19 @@ const (
 	sgrBrightYel = "93" // lipgloss.Color("11")
 )
 
-// snapshotOf 依序寫入探測結果後回傳快照；名稱與位址固定，方便在列中定位
+// snapshotOf writes probe results in order and returns the snapshot; name and address are fixed to make locating them in the row easy.
 func snapshotOf(results ...float64) monitor.Snapshot {
 	d := &monitor.Device{Name: "target", IP: "192.0.2.1"}
 	for _, r := range results {
-		d.UpdateStats(max(r, 0), r >= 0, true) // 負值代表丟包
+		d.UpdateStats(max(r, 0), r >= 0, true) // negative means loss
 	}
 	return d.Snapshot()
 }
 
 var wideLayout = computeLayout(120, colsBoth, lossW)
 
-// assertWholeRow 檢查整列只有一組外層樣式：列首 SGR 含 want，之後到 reset 之間沒有內層 SGR，
-// 且 reset 落在 HISTORY 之前（HISTORY 的柱狀字元在 reset 之後才自行上色）
+// assertWholeRow checks the whole row has one outer style: the leading SGR contains want, no inner SGR before the reset,
+// and the reset comes before HISTORY (HISTORY's bars color themselves after the reset).
 func assertWholeRow(t *testing.T, row string, want ...string) {
 	t.Helper()
 	seqs := sgrsOf(row)
@@ -127,7 +127,7 @@ func assertWholeRow(t *testing.T, row string, want ...string) {
 
 func TestFlashRowStyles(t *testing.T) {
 	withANSI(t)
-	ds := snapshotOf(5, -1) // 最近一次失敗
+	ds := snapshotOf(5, -1) // the latest probe failed
 	down := renderRow(wideLayout, ds, colsBoth, lossWindow, palClassic, flashDown, 0)
 	assertWholeRow(t, down, sgrReverse, sgrBrightRed)
 	if !strings.Contains(down, "FAIL") {
@@ -145,7 +145,7 @@ func TestFailedRowSuppressesCellColours(t *testing.T) {
 	if hasParams(sgrsOf(row)[0].params, sgrReverse) {
 		t.Error("a failed row that is not flashing must not be reversed")
 	}
-	// reset 之後的 HISTORY 仍各自上色：丟包為紅色 █
+	// HISTORY after the reset is still colored per bar: loss is a red █
 	if p := styleAt(t, row, glyphs.loss); !hasParams(p, sgrBrightRed) {
 		t.Errorf("history loss bar style = %v", p)
 	}
@@ -166,7 +166,7 @@ func TestLatencyColourBoundaries(t *testing.T) {
 	}
 	for _, c := range cases {
 		row := renderRow(wideLayout, snapshotOf(c.rtt), colsBoth, lossWindow, palClassic, flashNone, 0)
-		// RTT 欄在 AVG 欄之前，第一次出現的數值就是 RTT
+		// the RTT column precedes AVG, so the first number is the RTT
 		p := styleAt(t, row, c.cell)
 		if !hasParams(p, c.want) || len(p) != 1 {
 			t.Errorf("RTT %v: style %v, want only %s", c.rtt, p, c.want)
@@ -179,20 +179,20 @@ func TestLatencyColourBoundaries(t *testing.T) {
 
 func TestLossCellColours(t *testing.T) {
 	withANSI(t)
-	// LOSS50 樣本未滿 WindowSize：即使 50% 丟包也以灰色表示
+	// LOSS50 has fewer than WindowSize samples: gray even at 50% loss
 	row := renderRow(wideLayout, snapshotOf(-1, 5), colsBoth, lossWindow, palClassic, flashNone, 0)
 	if p := styleAt(t, row, "50%"); !has256(p, "245") {
 		t.Errorf("LOSS50 with few samples: style %v, want 38;5;245", p)
 	}
 
-	// 累計丟包率：1% 黃、5% 紅、0 不上色
+	// cumulative loss rate: 1% yellow, 5% red, 0 uncolored
 	results := func(lost int) []float64 {
 		r := make([]float64, 100)
 		for i := range r {
 			r[i] = 5
 		}
 		for i := range lost {
-			r[i] = -1 // 丟包放在最前面，最近一次仍成功
+			r[i] = -1 // loss goes first, so the latest probe still succeeded
 		}
 		return r
 	}
@@ -215,7 +215,7 @@ func TestLossCellColours(t *testing.T) {
 		}
 	}
 
-	// LOSS50 滿 WindowSize 筆後改依丟包率上色：1/50 = 2% 黃
+	// once LOSS50 has WindowSize entries it colors by loss rate: 1/50 = 2% yellow
 	full := make([]float64, monitor.WindowSize)
 	for i := range full {
 		full[i] = 5
@@ -232,7 +232,7 @@ func TestViewFlashReachesScreen(t *testing.T) {
 	m := testModel(t, 120)
 	now := time.Unix(1_000_000, 0)
 	m.now = func() time.Time { return now }
-	m.trackStates(now) // d[1] 最近一次失敗、d[3] DNS 失敗 → flashDown
+	m.trackStates(now) // d[1] latest failed, d[3] DNS failed: flashDown
 	if m.flashFor(m.cfg.Devices[1], now) != flashDown {
 		t.Fatal("d[1] should be flashing down")
 	}
@@ -246,7 +246,7 @@ func TestViewFlashReachesScreen(t *testing.T) {
 		t.Errorf("flashing row in View: style %v, want reverse red", p)
 	}
 
-	// 閃爍結束後回到一般失敗列：紅字但不反白
+	// after the flash ends it is an ordinary down row: red text, not highlighted
 	now = now.Add(2 * flashDur)
 	for l := range strings.SplitSeq(m.View(), "\n") {
 		if strings.Contains(l, "168.95.1.1") {

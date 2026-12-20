@@ -9,18 +9,18 @@ import (
 	"github.com/sinnoken/go-deadman/internal/monitor"
 )
 
-// footerOf 回傳畫面最後一行（頁尾）
+// footerOf returns the last screen line (footer).
 func footerOf(view string) string {
 	return view[strings.LastIndex(view, "\n")+1:]
 }
 
-// statusOf 回傳畫面第一行（狀態列）
+// statusOf returns the first screen line (status line).
 func statusOf(view string) string {
 	first, _, _ := strings.Cut(view, "\n")
 	return first
 }
 
-// statusModel：正常、有丟包、最近一次失敗、DNS 失敗各一，外加一個尚無結果的目標與分隔列
+// statusModel: one normal, one lossy, one last-failed, one DNS-failed, plus a target with no result and a separator row.
 func statusModel(t *testing.T, width int) model {
 	t.Helper()
 	cfg, err := monitor.LoadConfig([]byte(`
@@ -56,16 +56,16 @@ func TestStatusLineCounts(t *testing.T) {
 	if !strings.HasPrefix(line, " go-deadman v1.2.3 | test-host | native ") {
 		t.Errorf("left side = %q", line)
 	}
-	// 失敗的目標不重複算進「有丟包」；分隔列不算目標
+	// a failed target is not also counted as lossy; separators are not targets
 	if !strings.HasSuffix(line, "5 targets | 1 with loss | 2 down ") || lipgloss.Width(line) != 120 {
 		t.Errorf("right side = %q", line)
 	}
-	// 排序時分隔列被隱藏，計數不變
+	// separators are hidden while sorting; the counts do not change
 	m.sort = sortRTT
 	if line := statusOf(m.View()); !strings.HasSuffix(line, "5 targets | 1 with loss | 2 down ") {
 		t.Errorf("sorted = %q", line)
 	}
-	// 主機名稱與版本缺少時不留空白欄位
+	// no blank column when hostname and version are missing
 	m.hostname, m.version = "", ""
 	if line := statusOf(m.View()); !strings.HasPrefix(line, " go-deadman native ") {
 		t.Errorf("without host/version = %q", line)
@@ -88,7 +88,7 @@ func TestStatusLineColours(t *testing.T) {
 		t.Errorf("down count style %v, want bold red", p)
 	}
 
-	// 沒有丟包與失敗：with loss 灰色，down 為配色的「正常」色
+	// no loss and no failures: "with loss" is gray and down uses the palette's normal color
 	m := testModel(t, 200)
 	m.cfg.Devices = m.cfg.Devices[:1]
 	m.cfg.Devices[0].ResetStats()
@@ -118,12 +118,12 @@ func TestStatusLineTruncation(t *testing.T) {
 		if w := lipgloss.Width(line); w > width {
 			t.Fatalf("width %d: status line is %d cells: %q", width, w, line)
 		}
-		// 右側由前往後捨棄：有 targets 就一定有 with loss，有 with loss 就一定有 down
+		// right items drop front to back: targets implies with loss, which implies down
 		has := func(s string) bool { return strings.Contains(line, s) }
 		if (has("targets") && !has("with loss")) || (has("with loss") && !has("down")) {
 			t.Errorf("width %d: right side dropped out of order: %q", width, line)
 		}
-		// 標題優先：放不下右側時左側仍以程式名稱開頭
+		// title first: when the right side does not fit, the left still starts with the program name
 		if width >= 13 && !strings.HasPrefix(line, " go-deadman") || width >= 5 && !strings.HasPrefix(line, " go") {
 			t.Errorf("width %d: title lost: %q", width, line)
 		}
@@ -165,7 +165,7 @@ func TestSeparatorLine(t *testing.T) {
 			}
 		}
 	}
-	// 放不下名稱時退回未命名的虛線
+	// when the name does not fit, fall back to the unnamed dashed line
 	if got := separatorLine("Cloud edge", 7); got != "  -----" {
 		t.Errorf("too narrow = %q", got)
 	}

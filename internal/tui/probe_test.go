@@ -10,7 +10,7 @@ import (
 )
 
 // ---------------------------------------------------------
-// p／P：封包大小、d：DF
+// p/P: probe size; d: DF
 // ---------------------------------------------------------
 
 func TestNextSize(t *testing.T) {
@@ -18,11 +18,11 @@ func TestNextSize(t *testing.T) {
 	cases := []struct{ cur, dir, want int }{
 		{56, 1, 128},
 		{1400, 1, 1472},
-		{last, 1, last}, // 停在兩端，不繞回
+		{last, 1, last}, // clamps at the ends, no wrap
 		{first, -1, first},
 		{1024, -1, 512},
-		{300, 1, 512},  // 不在 SizeSteps：下一個較大的階
-		{300, -1, 256}, // 不在 SizeSteps：下一個較小的階
+		{300, 1, 512},  // off the SizeSteps ladder: next larger step
+		{300, -1, 256}, // off the SizeSteps ladder: next smaller step
 		{monitor.MinSize, 1, first},
 		{monitor.MinSize, -1, monitor.MinSize},
 		{monitor.MaxSize, 1, monitor.MaxSize},
@@ -44,7 +44,7 @@ func TestSizeKeysStepAndClamp(t *testing.T) {
 			t.Fatalf("p #%d: size %d, want %d", i, got, steps[i])
 		}
 	}
-	// 最大一階再按 p：停住，不提示、不重設統計（issue #21）
+	// p at the largest step: stays, no prompt, no stats reset (#21)
 	d := m.cfg.Devices[0]
 	d.UpdateStats(1, true, true)
 	snt := d.Snapshot().Snt
@@ -67,7 +67,7 @@ func TestSizeKeysStepAndClamp(t *testing.T) {
 		t.Error("p/P must not change DF")
 	}
 
-	// 由設定檔或 -size 給的非階梯大小
+	// a size off the ladder, from the config or -size
 	for key, want := range map[string]int{"p": 512, "P": 256} {
 		m := testModel(t, 120, monitor.ProbeOptions{Size: 300, DF: true})
 		m = pressTwice(m, key)
@@ -104,9 +104,9 @@ func TestDFKeyToggles(t *testing.T) {
 
 func TestProbeKeysResetStats(t *testing.T) {
 	for _, key := range []string{"p", "P", "d"} {
-		m := testModel(t, 120, monitor.ProbeOptions{Size: 128}) // P 在最小一階時不動作，從第二階開始
+		m := testModel(t, 120, monitor.ProbeOptions{Size: 128}) // P does nothing at the smallest step, so start at the second
 		if key == "d" {
-			// 第一次按下只提示，不重設
+			// the first press only prompts; nothing is reset
 			if pm := press(m, key); pm.cfg.Devices[0].Snapshot().Snt == 0 || pm.cfg.Probe().DF {
 				t.Fatal("a single d must not change the probe or reset statistics")
 			}
@@ -132,7 +132,7 @@ func TestProbeKeysResetStats(t *testing.T) {
 		if v := m.View(); strings.Contains(v, "12346") || strings.Contains(v, "FAIL ") {
 			t.Errorf("%s: view still shows old results:\n%s", key, v)
 		}
-		// 上下線狀態保留：仍失敗的目標不再閃爍
+		// up/down state is kept: a still-failing target does not flash again
 		d[1].UpdateStats(0, false, false)
 		next, _ = m.Update(dataMsg{})
 		if fl := next.(model).flashes; len(fl) != 0 {
@@ -178,7 +178,7 @@ func TestProbeLabel(t *testing.T) {
 }
 
 // ---------------------------------------------------------
-// FRAG：DF 封包過大而失敗
+// FRAG: an oversized probe with DF failed
 // ---------------------------------------------------------
 
 func TestFragCell(t *testing.T) {
@@ -189,7 +189,7 @@ func TestFragCell(t *testing.T) {
 	if !strings.Contains(row, "FRAG") || strings.Contains(row, "FAIL") {
 		t.Errorf("DF failure should show FRAG instead of FAIL: %q", row)
 	}
-	// 與 FAIL 相同的失敗列樣式
+	// same failed-row style as FAIL
 	assertWholeRow(t, row, sgrBrightRed, "1")
 
 	down := renderRow(wideLayout, ds, colsBoth, lossWindow, palClassic, flashDown, 0)
@@ -198,7 +198,7 @@ func TestFragCell(t *testing.T) {
 		t.Errorf("flashing row should still show FRAG: %q", down)
 	}
 
-	// 最近一次成功時不顯示 FRAG（標記只描述失敗）
+	// no FRAG when the latest probe succeeded (the mark only describes failures)
 	ok := snapshotOf(5)
 	ok.FragNeeded = true
 	if row := renderRow(wideLayout, ok, colsBoth, lossWindow, palClassic, flashNone, 0); strings.Contains(row, "FRAG") {
@@ -213,7 +213,7 @@ func TestFragInView(t *testing.T) {
 	if !strings.Contains(v, "FRAG") {
 		t.Errorf("view should show FRAG for the DF failure:\n%s", v)
 	}
-	// 新的探測結果清除標記
+	// a new probe result clears the mark
 	m.cfg.Devices[1].UpdateStats(0, false, false)
 	if v := m.View(); strings.Contains(v, "FRAG") {
 		t.Errorf("a plain failure should show FAIL again:\n%s", v)
@@ -221,13 +221,13 @@ func TestFragInView(t *testing.T) {
 }
 
 // ---------------------------------------------------------
-// i／I：探測間隔
+// i/I: probe interval
 // ---------------------------------------------------------
 
 func TestNextInterval(t *testing.T) {
 	steps := monitor.IntervalSteps
 	first, last := steps[0], steps[len(steps)-1]
-	mid := (steps[1] + steps[2]) / 2 // 不在階梯上（如設定檔的 1.5s）
+	mid := (steps[1] + steps[2]) / 2 // off the ladder (e.g. 1.5s from a config)
 	cases := []struct {
 		cur  time.Duration
 		dir  int
@@ -235,10 +235,10 @@ func TestNextInterval(t *testing.T) {
 	}{
 		{steps[1], 1, steps[2]},
 		{steps[1], -1, steps[0]},
-		{last, 1, last},     // 停在兩端，不繞回
-		{first, -1, first},  // 停在兩端，不繞回
-		{mid, 1, steps[2]},  // 下一個較長的階
-		{mid, -1, steps[1]}, // 下一個較短的階
+		{last, 1, last},     // clamps at the ends, no wrap
+		{first, -1, first},  // clamps at the ends, no wrap
+		{mid, 1, steps[2]},  // next longer step
+		{mid, -1, steps[1]}, // next shorter step
 		{first / 2, 1, first},
 		{first / 2, -1, first / 2},
 		{last * 2, 1, last * 2},
@@ -256,7 +256,7 @@ func TestIntervalKeysStepAndClamp(t *testing.T) {
 	before := m.cfg.Devices[0].Snapshot()
 	m.flashes = map[*monitor.Device]flash{m.cfg.Devices[0]: {}}
 	steps := monitor.IntervalSteps
-	// 設定檔的 1s 不一定在階梯上：先由 i 進入階梯，之後逐階往上
+	// the config's 1s may be off the ladder: i first joins it, then steps up
 	m = press(m, "i")
 	start := slices.Index(steps, m.cfg.CurrentInterval())
 	if start < 0 || m.cfg.CurrentInterval() != nextInterval(time.Second, 1) {
@@ -267,12 +267,12 @@ func TestIntervalKeysStepAndClamp(t *testing.T) {
 		if got := m.cfg.CurrentInterval(); got != steps[i] {
 			t.Fatalf("i to step %d: interval %v, want %v", i, got, steps[i])
 		}
-		// testModel 的結果不是 native，頁尾附上 fallback 的 jitter
+		// testModel results are not native, so the footer adds the fallback jitter
 		if f := footerOf(m.View()); !strings.Contains(f, " "+steps[i].String()+" ±10%"+sepDot) {
 			t.Fatalf("i to step %d: footer should show %v: %q", i, steps[i], f)
 		}
 	}
-	// 最長的間隔再按 i：停住（issue #21）
+	// i at the longest interval: stays (#21)
 	if m = press(m, "i"); m.cfg.CurrentInterval() != steps[len(steps)-1] {
 		t.Errorf("i at the longest interval should stay there: %v", m.cfg.CurrentInterval())
 	}
@@ -282,7 +282,7 @@ func TestIntervalKeysStepAndClamp(t *testing.T) {
 			t.Fatalf("I: interval %v, want %v", got, steps[i])
 		}
 	}
-	// 最短的間隔再按 I：停住，不會跳到最長的間隔
+	// I at the shortest interval: stays, no jump to the longest
 	if m = press(m, "I"); m.cfg.CurrentInterval() != steps[0] {
 		t.Errorf("I at the shortest interval should stay there: %v", m.cfg.CurrentInterval())
 	}
@@ -297,7 +297,7 @@ func TestIntervalKeysStepAndClamp(t *testing.T) {
 		t.Errorf("i/I must not change the probe: %+v", m.cfg.Probe())
 	}
 
-	// 說明畫面開啟時忽略
+	// ignored while the help screen is open
 	m.help = true
 	if press(m, "i").cfg.CurrentInterval() != m.cfg.CurrentInterval() {
 		t.Error("i should be ignored while help is open")

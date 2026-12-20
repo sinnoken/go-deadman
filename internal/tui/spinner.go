@@ -10,24 +10,24 @@ import (
 )
 
 // ---------------------------------------------------------
-// 等待第一筆結果的轉圈動畫
+// Spinner shown while waiting for the first result
 // ---------------------------------------------------------
 
-// spinInterval 是轉圈動畫的影格間隔（10 fps）。
-// 只有在有目標等待第一筆結果時才排程 tick，平常仍維持「資料有變才重繪」。
+// spinInterval is the spinner frame interval (10 fps).
+// A tick is scheduled only while some target awaits its first result; otherwise redraw stays on demand.
 const spinInterval = 100 * time.Millisecond
 
-// spinFrames 用 ASCII，避免 Windows 主控台的預設字型缺字（例如點字符號）
+// spinFrames are ASCII, since the default Windows console font lacks some glyphs (e.g. braille).
 var spinFrames = []string{"|", "/", "-", `\`}
 
-// spinMsg 推進一格動畫
+// spinMsg advances one frame.
 type spinMsg struct{}
 
 func spinTick() tea.Cmd {
 	return tea.Tick(spinInterval, func(time.Time) tea.Msg { return spinMsg{} })
 }
 
-// pending 表示目標正在解析或等待第一筆結果；DNS 失敗的列維持靜態
+// pending means the target is resolving or awaiting its first result; DNS-failed rows stay static.
 func pending(ds monitor.Snapshot) bool {
 	return ds.Loading && ds.Snt == 0 && !ds.DNSFail
 }
@@ -41,7 +41,7 @@ func anyPending(devices []*monitor.Device) bool {
 	return false
 }
 
-// startSpinner 在有等待中的目標且尚未排程時開始動畫；凍結中不動畫
+// startSpinner starts the animation when a target is waiting and none is scheduled; no animation while frozen.
 func (m *model) startSpinner() tea.Cmd {
 	if m.spinning || m.frozen != nil || !anyPending(m.cfg.Devices) {
 		return nil
@@ -50,8 +50,8 @@ func (m *model) startSpinner() tea.Cmd {
 	return spinTick()
 }
 
-// advanceSpinner 處理 spinMsg：仍有等待中的目標就推進並排下一格，否則停止。
-// 凍結中也停止（畫面停在目前影格），解除凍結時由 startSpinner 重新開始
+// advanceSpinner handles spinMsg: advance and schedule the next frame while targets still wait, otherwise stop.
+// It also stops while frozen (the view stays on the current frame); startSpinner restarts it on unfreeze.
 func (m *model) advanceSpinner() tea.Cmd {
 	if m.frozen != nil || !anyPending(m.cfg.Devices) {
 		m.spinning = false
@@ -61,7 +61,7 @@ func (m *model) advanceSpinner() tea.Cmd {
 	return spinTick()
 }
 
-// rowIndicator 是列首的指示符號：等待第一筆結果時轉圈，其他探測中（fallback 每次送出）顯示 "> "
+// rowIndicator is the row's leading marker: spinner while awaiting the first result, "> " for other probing (each fallback send).
 func rowIndicator(ds monitor.Snapshot, frame int) string {
 	switch {
 	case pending(ds):

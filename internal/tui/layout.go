@@ -11,14 +11,14 @@ import (
 )
 
 // ---------------------------------------------------------
-// 依終端字元格寬度排版
+// Layout by terminal cell width
 // ---------------------------------------------------------
 
 const (
-	indW     = 2  // 列首指示符號
-	lossW    = 5  // formatLoss 的最長輸出
-	lossCntW = 11 // 次數模式："99999/99999"
-	numW     = 6  // fmtMs 的最長輸出
+	indW     = 2  // row indicator
+	lossW    = 5  // longest formatLoss output
+	lossCntW = 11 // count mode: "99999/99999"
+	numW     = 6  // longest fmtMs output
 	colMin   = 8
 	colMid   = 20
 	colMax   = 30
@@ -26,17 +26,17 @@ const (
 	histGapW = 2
 )
 
-// colMode 決定名稱與位址要顯示哪幾欄，以 Tab 循環切換
+// colMode selects which name and address columns show; Tab cycles it.
 type colMode int
 
 const (
-	colsBoth colMode = iota // HOSTNAME 與 ADDRESS 兩欄
-	colsName                // 只顯示 HOSTNAME
-	colsAddr                // 只顯示 ADDRESS（佔用名稱欄的位置）
+	colsBoth colMode = iota // HOSTNAME and ADDRESS columns
+	colsName                // HOSTNAME only
+	colsAddr                // ADDRESS only (in the name column's place)
 	colModes
 )
 
-// label 是第一欄的表頭
+// label is the first column's header.
 func (c colMode) label() string {
 	if c == colsAddr {
 		return "ADDRESS"
@@ -44,17 +44,17 @@ func (c colMode) label() string {
 	return "HOSTNAME"
 }
 
-// layout 描述各欄位寬度；0 / false 表示隱藏
+// layout holds the column widths; 0 or false means hidden.
 type layout struct {
 	name, addr, loss int
 	avg, jit         bool
 	hist             int
 }
 
-// computeLayout 依優先順序配置欄位：第一欄與 RTT 一定保留，
-// 接著依序是 LOSS（寬度 lossW）、ADDRESS（僅 colsBoth）、AVG、JIT，剩餘空間給 HISTORY，
-// 名稱欄則在空間充裕時加寬。整列寬度不會超過 width。
-// colsName／colsAddr 只有一欄，第一欄放名稱或位址，ADDRESS 欄不配置。
+// computeLayout allocates columns by priority: the first column and RTT are always kept,
+// then LOSS (width lossW), ADDRESS (colsBoth only), AVG, JIT; HISTORY gets the rest,
+// and the name column widens when space allows. The row width never exceeds width.
+// colsName and colsAddr have a single column holding the name or address; the ADDRESS column is not allocated.
 func computeLayout(width int, cols colMode, lossW int) layout {
 	var l layout
 	free := width - indW - (1 + numW)
@@ -100,10 +100,10 @@ func computeLayout(width int, cols colMode, lossW int) layout {
 
 type rowCells struct {
 	name, addr, loss, rtt, avg, jit string
-	lossStyle, rttStyle             *lipgloss.Style // nil 表示不上色
+	lossStyle, rttStyle             *lipgloss.Style // nil means no color
 }
 
-// styled 在補齊寬度之後才上色，避免 ANSI 碼影響截斷與對齊
+// styled colors after padding so ANSI codes do not disturb truncation and alignment.
 func styled(s string, st *lipgloss.Style) string {
 	if st == nil {
 		return s
@@ -111,7 +111,7 @@ func styled(s string, st *lipgloss.Style) string {
 	return st.Render(s)
 }
 
-// render 組出不含指示符號與 HISTORY 的欄位部分
+// render builds the column part without the indicator and HISTORY.
 func (l layout) render(c rowCells) string {
 	var b strings.Builder
 	b.WriteString(fitWidth(c.name, l.name))
@@ -131,9 +131,9 @@ func (l layout) render(c rowCells) string {
 	return b.String()
 }
 
-// truncWidth 依顯示寬度截斷（CJK 字元佔 2 格），超出時以 ".." 結尾。
-// 以字素（grapheme）為單位計算：emoji 加變體選擇符（如 ☺️）或 ZWJ 序列要整組量寬，
-// 逐 rune 加總會低估寬度而超出欄位
+// truncWidth truncates by display width (CJK takes 2 cells), ending with ".." when cut.
+// It counts graphemes: an emoji with a variation selector (e.g. ☺️) or a ZWJ sequence is measured whole;
+// summing runes would underestimate the width and overflow the column.
 func truncWidth(s string, w int) string {
 	if w <= 0 {
 		return ""
@@ -161,8 +161,8 @@ func truncWidth(s string, w int) string {
 	return b.String() + tail
 }
 
-// sanitize 把控制字元（含 ESC）換成 '?'：名稱可能來自 YAML（例如 "\e[2J"），
-// 直接輸出會注入終端控制序列，也會讓寬度計算失準。只用於尚未上色的純文字。
+// sanitize replaces control characters (including ESC) with '?': names may come from YAML (e.g. "\e[2J"),
+// and printing them would inject terminal control sequences and break width math. Only for uncolored plain text.
 func sanitize(s string) string {
 	if strings.IndexFunc(s, unicode.IsControl) < 0 {
 		return s

@@ -7,7 +7,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// 欄寬計算假設為 1 格的符號
+// Column width calculations assume these symbols are 1 cell wide.
 func layoutGlyphs() []string {
 	g := glyphs
 	return append([]string{g.hRule, g.vRule, g.topL, g.topR, g.bottomL, g.bottomR, g.sortDesc, g.sortAsc, g.up, g.down, g.loss}, g.bars[:]...)
