@@ -10,19 +10,19 @@ import (
 )
 
 // ---------------------------------------------------------
-// 狀態變化提示：列閃爍與終端機分頁標題
+// Status-change alerts: row flash and terminal tab title
 // ---------------------------------------------------------
 
-// flashDur 是目標狀態改變後整列反白的時間。
-// 只有閃爍期間會排程 tick，平常仍維持「資料有變才重繪」。
+// flashDur is how long a row stays highlighted after a target changes state.
+// A tick is scheduled only while a flash is active; otherwise redraw stays on demand.
 const flashDur = time.Second
 
 type flashKind int
 
 const (
 	flashNone flashKind = iota
-	flashDown           // 轉為失敗（含啟動後第一次結果就是失敗）
-	flashUp             // 由失敗恢復
+	flashDown           // went down (including a failed first result)
+	flashUp             // recovered from down
 )
 
 type flash struct {
@@ -30,12 +30,12 @@ type flash struct {
 	until time.Time
 }
 
-// flashEndMsg 在最早一個閃爍到期時送出，用來清除過期的閃爍並重繪
+// flashEndMsg fires at the earliest flash expiry to clear expired flashes and redraw.
 type flashEndMsg struct{}
 
 const appTitle = "go-deadman"
 
-// isDown 與 renderRow 的失敗列判斷一致：DNS 失敗或最近一次探測失敗
+// isDown matches renderRow's down-row test: DNS failure or the last probe failed.
 func isDown(ds monitor.Snapshot) bool {
 	return ds.DNSFail || (ds.Snt > 0 && !ds.LastOK)
 }
@@ -47,8 +47,8 @@ func (m model) clock() time.Time {
 	return time.Now()
 }
 
-// trackStates 比對每個目標的上一個狀態，狀態改變時開始閃爍，並在失敗數改變時更新分頁標題。
-// 尚無結果的目標不算狀態；第一次結果為失敗時閃爍，第一次結果為成功則不閃爍。
+// trackStates compares each target's previous state, starts a flash on change, and updates the tab title when the down count changes.
+// A target with no result has no state; a failed first result flashes, a successful one does not.
 func (m *model) trackStates(now time.Time) tea.Cmd {
 	if m.state == nil {
 		m.state = map[*monitor.Device]bool{}
@@ -61,7 +61,7 @@ func (m *model) trackStates(now time.Time) tea.Cmd {
 		}
 		ds := d.Snapshot()
 		if !ds.DNSFail && ds.Snt == 0 {
-			// 尚無結果（例如剛按 r 重設）：沿用上一個已知狀態計入標題，避免斷線數短暫歸零
+			// No result yet (e.g. just reset with r): keep the last known state in the title count so it does not briefly drop to zero.
 			if m.state[d] {
 				down++
 			}
@@ -98,7 +98,7 @@ func (m *model) trackStates(now time.Time) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// expireFlashes 移除已到期的閃爍；仍有閃爍時排程到最早一個到期的 tick
+// expireFlashes drops expired flashes and, if any remain, schedules a tick for the earliest expiry.
 func (m *model) expireFlashes(now time.Time) tea.Cmd {
 	var next time.Duration
 	for d, f := range m.flashes {
@@ -117,7 +117,7 @@ func (m *model) expireFlashes(now time.Time) tea.Cmd {
 	return tea.Tick(next, func(time.Time) tea.Msg { return flashEndMsg{} })
 }
 
-// flashFor 回傳目標目前的閃爍狀態
+// flashFor returns the target's current flash state.
 func (m model) flashFor(d *monitor.Device, now time.Time) flashKind {
 	if f, ok := m.flashes[d]; ok && now.Before(f.until) {
 		return f.kind
