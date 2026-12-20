@@ -164,7 +164,7 @@ func TestSortKeyCycles(t *testing.T) {
 			t.Errorf("sort %d: separator shown = %v", c.sort, hasSep)
 		}
 		if c.header == "" {
-			if strings.Contains(v, uni.sortDesc) || strings.Contains(v, "Sort:") {
+			if strings.Contains(v, glyphs.sortDesc) || strings.Contains(v, "Sort:") {
 				t.Errorf("config order should not mark a column:\n%s", v)
 			}
 		} else if !strings.Contains(v, c.header) || !strings.Contains(v, c.footer) {
@@ -332,46 +332,44 @@ func TestHelpToggle(t *testing.T) {
 }
 
 func TestHelpLinesFit(t *testing.T) {
-	for _, g := range []*glyphSet{uni, asc} {
-		for width := 1; width <= 200; width++ {
-			lines := helpLines(width, g)
-			if width > indW && len(lines) < len(helpKeys(g)) {
-				t.Fatalf("width %d: %d lines for %d keys", width, len(lines), len(helpKeys(g)))
+	for width := 1; width <= 200; width++ {
+		lines := helpLines(width)
+		if width > indW && len(lines) < len(helpKeys()) {
+			t.Fatalf("width %d: %d lines for %d keys", width, len(lines), len(helpKeys()))
+		}
+		var text strings.Builder
+		for _, l := range lines {
+			if w := lipgloss.Width(l); w > width {
+				t.Fatalf("width %d: %q is %d cells", width, l, w)
 			}
-			var text strings.Builder
-			for _, l := range lines {
-				if w := lipgloss.Width(l); w > width {
-					t.Fatalf("width %d: %q is %d cells", width, l, w)
-				}
-				// 不截斷：說明斷行而不是以 .. 結尾（issue #24）
-				if strings.Contains(l, "..") {
-					t.Fatalf("width %d: truncated help line %q", width, l)
-				}
-				text.WriteString(ansi.Strip(l) + "\n")
+			// 不截斷：說明斷行而不是以 .. 結尾（issue #24）
+			if strings.Contains(l, "..") {
+				t.Fatalf("width %d: truncated help line %q", width, l)
 			}
-			if width < 30 {
-				continue // 極窄時長單字會被硬切
-			}
-			// 每一項的按鍵與完整說明都在（空白正規化後連續出現）
-			all := strings.Join(strings.Fields(text.String()), " ")
-			for _, k := range helpKeys(g) {
-				for _, part := range k {
-					if want := strings.Join(strings.Fields(part), " "); !strings.Contains(all, want) {
-						t.Fatalf("width %d: help lacks %q", width, want)
-					}
+			text.WriteString(ansi.Strip(l) + "\n")
+		}
+		if width < 30 {
+			continue // 極窄時長單字會被硬切
+		}
+		// 每一項的按鍵與完整說明都在（空白正規化後連續出現）
+		all := strings.Join(strings.Fields(text.String()), " ")
+		for _, k := range helpKeys() {
+			for _, part := range k {
+				if want := strings.Join(strings.Fields(part), " "); !strings.Contains(all, want) {
+					t.Fatalf("width %d: help lacks %q", width, want)
 				}
 			}
 		}
 	}
 	// 寬畫面：按鍵欄之後接說明；80 欄時長說明斷成數行，接續行對齊說明欄
-	lines := helpLines(80, uni)
+	lines := helpLines(80)
 	cont := 0
 	for _, l := range lines {
 		if strings.HasPrefix(l, strings.Repeat(" ", indW+helpKeyW+1)) {
 			cont++
 		}
 	}
-	if cont == 0 || len(lines) <= len(helpKeys(uni)) {
+	if cont == 0 || len(lines) <= len(helpKeys()) {
 		t.Errorf("80 columns should wrap long descriptions onto continuation lines: %q", lines)
 	}
 	if wrapText("", 10) == nil || len(wrapText("abcdefghij", 3)) != 4 || wrapText("中文", 1)[0] != "中" {
@@ -383,7 +381,7 @@ func TestHelpLinesFit(t *testing.T) {
 func TestHelpScrolls(t *testing.T) {
 	m := presetModel(t, 80, 24)
 	m = press(m, "?")
-	all := helpLines(80, m.glyphs.set())
+	all := helpLines(80)
 	rows := m.visibleRows()
 	if len(all) <= rows {
 		t.Fatalf("precondition: help (%d lines) should not fit %d rows", len(all), rows)

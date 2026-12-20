@@ -128,16 +128,16 @@ func joinStyled(items []styledText) string {
 	return strings.Join(parts, dimStyle.Render(sepDot))
 }
 
-// separatorLine 畫出分隔列："--- Name" 是群組標題「── Name ───…」（ascii 字元集為 "-- Name ---…"），
+// separatorLine 畫出分隔列："--- Name" 是群組標題「── Name ───…」，
 // 未命名的 "---" 維持灰色虛線
-func separatorLine(label string, width int, g *glyphSet) string {
-	head := strings.Repeat(" ", indW) + strings.Repeat(g.hRule, 2) + " "
+func separatorLine(label string, width int) string {
+	head := strings.Repeat(" ", indW) + strings.Repeat(glyphs.hRule, 2) + " "
 	headW := lipgloss.Width(head)
 	// 名稱後至少留一個空白與一段橫線
 	if label = truncWidth(label, width-headW-2); label == "" {
 		return dimStyle.Render(truncWidth(strings.Repeat(" ", indW)+strings.Repeat("-", max(width-indW, 0)), width))
 	}
-	tail := " " + strings.Repeat(g.hRule, width-headW-lipgloss.Width(label)-1)
+	tail := " " + strings.Repeat(glyphs.hRule, width-headW-lipgloss.Width(label)-1)
 	return dimStyle.Render(head) + labelStyle.Render(label) + dimStyle.Render(tail)
 }
 
@@ -156,17 +156,16 @@ const menuHint = "  o: presets"
 // 寬度不夠時先捨棄右側較不重要的項目，按鍵提示保留到最後才截斷；完整按鍵清單在說明畫面。
 // 等待確認（r、p／P、d 按了一次）時，左側改為醒目的確認提示。
 func (m model) footer(probe, rowsInfo string) string {
-	g := m.glyphs.set()
 	left := " ?: help  q: quit  s: sort  p: size  d: DF  c: colors"
 	hint := menuHint
 	keySt, alert := dimStyle, false
 	switch {
 	case m.menu.open:
-		left, hint = " "+g.up+g.down+": select  Enter: switch  Esc: close", ""
+		left, hint = " "+glyphs.up+glyphs.down+": select  Enter: switch  Esc: close", ""
 	case m.help:
 		left, hint = " ?/Esc: close help", ""
 		if rowsInfo != "" {
-			hint = "  " + g.up + g.down + ": scroll"
+			hint = "  " + glyphs.up + glyphs.down + ": scroll"
 		}
 	case m.confirm.key != "":
 		left, hint = " "+m.confirm.prompt, ""
@@ -178,7 +177,7 @@ func (m model) footer(probe, rowsInfo string) string {
 	// 設定的 jitter 只套用在 fallback 的送出間隔，native 時不顯示，避免與 JIT 欄混淆
 	interval := intervalLabel(m.cfg)
 	if interval != "" && probe != "native" && probe != "-" {
-		interval += fmt.Sprintf(" %s%.f%%", g.plusMinus, m.cfg.Jitter*100)
+		interval += fmt.Sprintf(" %s%.f%%", glyphs.plusMinus, m.cfg.Jitter*100)
 	}
 	// 捲動位置與封包設定最重要：後者改變會重設統計，窄畫面也要看得到目前用的是哪個大小
 	items := []footerItem{

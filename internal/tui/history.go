@@ -178,14 +178,14 @@ func latencyTone(rtt float64) tone {
 // renderHistory 畫出最近 width 筆探測（最新在左）；顏色依配色代表延遲，丟包一律為整格紅色。
 // 相鄰同色的柱合併成一段、整段只 Render 一次：畫面上的字元與顏色與逐柱上色相同，
 // 但每列的跳脫序列從每柱一組降為每段一組，這是每個畫面中最大宗的輸出與 CPU 成本
-func renderHistory(ds monitor.Snapshot, width int, lp latencyPaint, g *glyphSet) string {
+func renderHistory(ds monitor.Snapshot, width int, lp latencyPaint) string {
 	n := min(ds.HistCount, width)
 	if n <= 0 {
 		return ""
 	}
 	var b strings.Builder
 	b.Grow(n * 8)
-	run := make([]byte, 0, n*len(g.loss)) // 目前這段的字元；同一字元集的柱狀字元位元組數相同
+	run := make([]byte, 0, n*len(glyphs.loss)) // 目前這段的字元；柱狀字元的位元組數相同
 	var cur tone
 	flush := func() {
 		if len(run) > 0 {
@@ -195,9 +195,9 @@ func renderHistory(ds monitor.Snapshot, width int, lp latencyPaint, g *glyphSet)
 	}
 	for j := 1; j <= n; j++ {
 		h := ds.Recent(j)
-		t, ch := toneDown, g.loss
+		t, ch := toneDown, glyphs.loss
 		if h.Success {
-			t, ch = lp.tone(h.RTT), g.bars[barLevel(h.RTT)]
+			t, ch = lp.tone(h.RTT), glyphs.bars[barLevel(h.RTT)]
 		}
 		if t != cur {
 			flush()

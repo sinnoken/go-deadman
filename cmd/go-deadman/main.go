@@ -128,6 +128,12 @@ func realUI(m tea.Model) (tea.Model, error) {
 	return tea.NewProgram(m, tea.WithAltScreen(), tea.WithOutput(tui.NewSyncOutput(os.Stdout))).Run()
 }
 
+// glyphsFlagValues are the values the deprecated -glyphs flag still accepts.
+var glyphsFlagValues = []string{"auto", "unicode", "ascii"}
+
+// glyphsDeprecated is printed once when -glyphs ascii is given.
+const glyphsDeprecated = "warning: -glyphs is deprecated and ignored; the ASCII glyph set was removed"
+
 // shutdown waits up to timeout for workers to stop; tests replace it to verify every preset switch waits.
 var shutdown = waitTimeout
 
@@ -150,7 +156,7 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 	dfFlag := fs.Bool("df", false, "set Don't Fragment on IPv4 probes (oversized probes show FRAG); -df=false overrides df: true in the config")
 	timeoutFlag := fs.Duration("timeout", 0, "probe timeout before a probe counts as lost, 100ms-60s; 0 keeps the config's timeout (default clamp(interval, 1s, 5s))")
 	paletteFlag := fs.String("palette", "", "latency colors ("+strings.Join(monitor.Palettes, ", ")+"); overrides palette: in the config (default "+monitor.DefaultPalette+")")
-	glyphsFlag := fs.String("glyphs", "", "screen glyphs ("+strings.Join(monitor.GlyphModes, ", ")+"); auto is unicode; overrides glyphs: in the config (default "+monitor.DefaultGlyphs+")")
+	glyphsFlag := fs.String("glyphs", "auto", "deprecated and ignored; the ASCII glyph set was removed ("+strings.Join(glyphsFlagValues, ", ")+" still parse)")
 	if code, ok := parseArgs(fs, args, configPath, stderr); !ok {
 		return code
 	}
@@ -168,7 +174,15 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 		return 0
 	}
 
-	// Every load (including preset switches) reapplies -size/-df/-palette/-glyphs and resolves glyphs auto to a concrete set.
+	if !slices.Contains(glyphsFlagValues, *glyphsFlag) {
+		_, _ = fmt.Fprintf(stderr, "invalid -glyphs %q: must be one of %s\n", *glyphsFlag, strings.Join(glyphsFlagValues, ", "))
+		return 1
+	}
+	if *glyphsFlag == "ascii" {
+		_, _ = fmt.Fprintln(stderr, glyphsDeprecated)
+	}
+
+	// Every load (including preset switches) reapplies -size/-df/-palette.
 	// Unknown-key warning: printed to stderr on load and shown in the status line (notice), then printed again
 	// after the TUI exits because the first stderr output is scrolled away by the alt screen.
 	var warning, notice string
@@ -188,10 +202,6 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 		if err := applyPaletteFlag(&cfg, fs, *paletteFlag); err != nil {
 			return cfg, err
 		}
-		if err := applyGlyphsFlag(&cfg, fs, *glyphsFlag); err != nil {
-			return cfg, err
-		}
-		cfg.Glyphs = resolveGlyphs(cfg.Glyphs)
 		return cfg, nil
 	}
 
@@ -230,7 +240,7 @@ func run(args []string, exe string, stdout, stderr io.Writer, ui func(tea.Model)
 			return 0
 		}
 		// Settings changed at runtime (c, p/P, d, i/I) carry over to the new preset; stats restart.
-		keep := runtimeSettings{palette: tui.Palette(final), glyphs: tui.Glyphs(final), probe: cfg.Probe(), interval: cfg.CurrentInterval()}
+		keep := runtimeSettings{palette: tui.Palette(final), probe: cfg.Probe(), interval: cfg.CurrentInterval()}
 		preset = next
 		if cfg, err = load("", preset); err == nil {
 			err = keep.apply(&cfg)
@@ -296,7 +306,7 @@ func formatUnknownKeys(path string, keys []monitor.UnknownKey) string {
 	return fmt.Sprintf("warning: %s: ignoring unknown keys: %s\n", path, strings.Join(list, ", "))
 }
 
-// unknownKeysNotice is the short status-line hint (pure ASCII, safe for both glyph sets); the full list goes to stderr after exit.
+// unknownKeysNotice is the short status-line hint (pure ASCII); the full list goes to stderr after exit.
 func unknownKeysNotice(n int) string {
 	if n == 1 {
 		return "warning: 1 unknown config key (listed on exit)"
@@ -336,18 +346,14 @@ func loadConfig(path, preset string) (monitor.Config, []monitor.UnknownKey, erro
 // runtimeSettings are settings changeable in the UI that carry over across preset switches.
 type runtimeSettings struct {
 	palette  string
-	glyphs   string // glyph set resolved at startup; kept by new presets, not re-detected
 	probe    monitor.ProbeOptions
 	interval time.Duration
 }
 
-// apply overlays the carried settings on a freshly loaded, not yet started cfg, overriding the new preset's own palette:, glyphs:, size:, df: and interval:.
+// apply overlays the carried settings on a freshly loaded, not yet started cfg, overriding the new preset's own palette:, size:, df: and interval:.
 func (s runtimeSettings) apply(cfg *monitor.Config) error {
 	if s.palette != "" {
 		cfg.Palette = s.palette
-	}
-	if s.glyphs != "" {
-		cfg.Glyphs = s.glyphs
 	}
 	if err := cfg.SetProbe(s.probe); err != nil {
 		return fmt.Errorf("cannot keep the probe settings: %w", err)
@@ -401,25 +407,6 @@ func applyPaletteFlag(cfg *monitor.Config, fs *flag.FlagSet, palette string) err
 	cfg.Palette = palette
 	return nil
 }
-
-// applyGlyphsFlag overrides glyphs: from -glyphs, only when explicitly given (like -palette).
-func applyGlyphsFlag(cfg *monitor.Config, fs *flag.FlagSet, glyphs string) error {
-	set := false
-	fs.Visit(func(f *flag.Flag) {
-		set = set || f.Name == "glyphs"
-	})
-	if !set {
-		return nil
-	}
-	if !slices.Contains(monitor.GlyphModes, glyphs) {
-		return fmt.Errorf("invalid -glyphs %q: must be one of %s", glyphs, strings.Join(monitor.GlyphModes, ", "))
-	}
-	cfg.Glyphs = glyphs
-	return nil
-}
-
-// resolveGlyphs maps auto to unicode; tests replace it to exercise both sets
-var resolveGlyphs = tui.ResolveGlyphs
 
 // waitTimeout waits for wait to return, up to timeout, and reports whether it finished in time.
 // On timeout wait keeps running in the background and the program exits anyway.

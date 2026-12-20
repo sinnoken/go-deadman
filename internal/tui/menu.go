@@ -250,17 +250,16 @@ func (m model) menuLines(width, rows int) ([]string, string) {
 // boxLines 畫出 w×h 的方框：標題在上框線，捲動時位置提示在下框線
 func (m model) boxLines(w, h int) []string {
 	inner := w - 2
-	g := m.glyphs.set()
 	items, info := m.menuLines(inner, h-2)
-	rest := inner - lipgloss.Width(g.hRule+" "+menuTitle+" ")
-	top := borderStyle.Render(g.topL+g.hRule+" ") + titleStyle.Render(menuTitle) + borderStyle.Render(" "+strings.Repeat(g.hRule, rest)+g.topR)
-	bottom := strings.Repeat(g.hRule, inner)
+	rest := inner - lipgloss.Width(glyphs.hRule+" "+menuTitle+" ")
+	top := borderStyle.Render(glyphs.topL+glyphs.hRule+" ") + titleStyle.Render(menuTitle) + borderStyle.Render(" "+strings.Repeat(glyphs.hRule, rest)+glyphs.topR)
+	bottom := strings.Repeat(glyphs.hRule, inner)
 	if info != "" && lipgloss.Width(info)+4 <= inner {
-		bottom = strings.Repeat(g.hRule, inner-lipgloss.Width(info)-3) + " " + info + " " + g.hRule
+		bottom = strings.Repeat(glyphs.hRule, inner-lipgloss.Width(info)-3) + " " + info + " " + glyphs.hRule
 	}
 	out := make([]string, 0, h)
 	out = append(out, top)
-	side := borderStyle.Render(g.vRule)
+	side := borderStyle.Render(glyphs.vRule)
 	for i := range h - 2 {
 		line := strings.Repeat(" ", inner)
 		if i < len(items) {
@@ -268,7 +267,7 @@ func (m model) boxLines(w, h int) []string {
 		}
 		out = append(out, side+line+side)
 	}
-	return append(out, borderStyle.Render(g.bottomL+bottom+g.bottomR))
+	return append(out, borderStyle.Render(glyphs.bottomL+bottom+glyphs.bottomR))
 }
 
 // menuOverlay 把變暗的儀表板補滿整個畫面高度（頁尾留在最後一行），再把方框疊在中央

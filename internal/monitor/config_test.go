@@ -190,20 +190,17 @@ func TestDashNamedTargetIsNotSeparator(t *testing.T) {
 	}
 }
 
-func TestGlyphsSetting(t *testing.T) {
+// The removed glyphs: key must not fail loading; it is reported as an unknown key.
+func TestRemovedGlyphsKey(t *testing.T) {
 	const devs = "devices:\n  - name: a\n    ip: 192.0.2.1\n"
-	cfg, err := LoadConfig([]byte(devs))
-	if err != nil || cfg.Glyphs != DefaultGlyphs {
-		t.Fatalf("default glyphs: %q, %v", cfg.Glyphs, err)
-	}
-	for _, g := range GlyphModes {
-		cfg, err := LoadConfig([]byte("glyphs: " + g + "\n" + devs))
-		if err != nil || cfg.Glyphs != g {
-			t.Errorf("glyphs %s: got %q, %v", g, cfg.Glyphs, err)
+	for _, v := range []string{"auto", "unicode", "ascii", "emoji"} {
+		data := []byte("glyphs: " + v + "\n" + devs)
+		if _, err := LoadConfig(data); err != nil {
+			t.Errorf("glyphs: %s must still load: %v", v, err)
 		}
-	}
-	if _, err := LoadConfig([]byte("glyphs: emoji\n" + devs)); err == nil || !strings.Contains(err.Error(), "glyphs") {
-		t.Errorf("unknown glyphs must fail, got %v", err)
+		if got := UnknownKeys(data); len(got) != 1 || got[0].Key != "glyphs" {
+			t.Errorf("glyphs: %s: UnknownKeys = %v, want [glyphs]", v, got)
+		}
 	}
 }
 
@@ -269,7 +266,7 @@ func TestUnknownKeysNone(t *testing.T) {
 		"devices: [",
 		"- just a list",
 		"devices: not-a-list",
-		"interval: 2s\njitter: 0.2\npalette: classic\nglyphs: ascii\ntimeout: 1s\nsize: 64\ndf: true\ndevices:\n  - {name: a, ip: 192.0.2.1}\n  - {name: b, host: example.com}\n",
+		"interval: 2s\njitter: 0.2\npalette: classic\ntimeout: 1s\nsize: 64\ndf: true\ndevices:\n  - {name: a, ip: 192.0.2.1}\n  - {name: b, host: example.com}\n",
 		"devices:\n  - &d {name: a}\n  - <<: *d\n    ip: 192.0.2.1\n",
 	} {
 		if got := UnknownKeys([]byte(data)); len(got) != 0 {
