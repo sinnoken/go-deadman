@@ -186,7 +186,14 @@ reports the module version from build info.
     `RecordFragNeeded`. pro-bing logs through `NoopLogger` so it cannot write
     to the TUI.
 - `internal/tui`
-  - `tui.go` — Bubble Tea model, keys, `View`, `renderRow`. Redraws on
+  - `bindings.go` — the single `bindings` table: each row has its keys, help
+    row, optional footer hint and one handler (`run`, `confirm` for
+    destructive keys, or `scroll`). `handleKey`, `scrollTo` (shared with the
+    menu cursor), the help rows and the footer hints all come from it; add a
+    key here, not in `handleKey`. `global` rows (quit) work on every screen.
+    Screen-specific keys (Esc in help, Enter/Esc/o in the menu) and the
+    menu/help/confirm footers stay in `handleKey`, `menuKey` and `footer`.
+  - `tui.go` — Bubble Tea model, `handleKey`, `View`, `renderRow`. Redraws on
     `monitor.Updates()`, throttled to `renderFPS`; rows beyond
     `height - chromeRows` (5) scroll via `offset`. `c` cycles the palette
     (no reset); `-palette` / `palette:` set the start value.
@@ -240,8 +247,8 @@ reports the module version from build info.
     sits on its own line. The help scrolls by `model.helpOff` with the same
     keys as the rows (`scrollTo`, shared with the menu cursor) and the footer
     shows `Lines a-b/n` (issue #24). `forEachModeView` covers the scrolled help.
-  - `confirm.go` — keys that wipe statistics (`destructiveKeys`: `r`, `p`,
-    `P`, `d`) need a second press of the same key within `confirmWindow`
+  - `confirm.go` — keys that wipe statistics (bindings with `confirm`: `r`,
+    `p`, `P`, `d`) need a second press of the same key within `confirmWindow`
     (2 s): the first press stores `model.confirm` and the footer shows the
     prompt (e.g. `Press p again for 256B (resets statistics)`); any other key
     cancels. One `confirmEndMsg` tick (matched by `seq`) is scheduled per

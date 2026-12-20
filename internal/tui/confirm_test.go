@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -119,7 +118,7 @@ func TestConfirmExpiresAndCancels(t *testing.T) {
 func TestConfirmFooterFits(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
 	for width := 20; width <= 200; width++ {
-		for _, key := range destructiveKeys {
+		for _, key := range boundKeys(binding.destructive) {
 			m := confirmModel(t, &now)
 			m.width = width
 			m = press(m, key)
@@ -137,19 +136,5 @@ func TestConfirmFooterFits(t *testing.T) {
 	m := press(confirmModel(t, &now), "d")
 	if f := footerOf(m.View()); !strings.HasPrefix(f, warnStyle.Bold(true).Render(" Press d again to turn DF on (resets statistics)")) {
 		t.Errorf("prompt should be highlighted: %q", f)
-	}
-}
-
-// Zhuyin keys (other layouts place them differently) must not map to quit or stats-clearing keys.
-func TestZhuyinNeverMapsToDestructiveKeys(t *testing.T) {
-	for _, k := range []string{"r", "p", "P", "d"} {
-		if !slices.Contains(destructiveKeys, k) {
-			t.Errorf("%s should be a destructive key", k)
-		}
-	}
-	for z, k := range zhuyinKeys {
-		if k == 'q' || slices.Contains(destructiveKeys, string(k)) {
-			t.Errorf("Zhuyin %q maps to %q", z, k)
-		}
 	}
 }

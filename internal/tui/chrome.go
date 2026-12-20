@@ -149,14 +149,11 @@ type footerItem struct {
 	key  bool
 }
 
-// menuHint is added after the key hints when the preset menu is available; it outranks the settings other than packet size, so it survives longer.
-const menuHint = "  o: presets"
-
-// footer has two areas: key hints on the left, right-aligned current settings, scroll and sort state on the right.
+// footer has two areas: key hints on the left (from bindings; the menu, help and confirm screens write their own), right-aligned current settings, scroll and sort state on the right.
 // When narrow, less important right items go first and key hints are truncated last; the full key list is on the help screen.
 // While a confirmation is pending (r, p/P, d pressed once), the left side shows a prominent confirm prompt.
 func (m model) footer(probe, rowsInfo string) string {
-	left := " ?: help  q: quit  s: sort  p: size  d: DF  c: colors"
+	left := footerKeys
 	hint := menuHint
 	keySt, alert := dimStyle, false
 	switch {
