@@ -122,7 +122,7 @@ func TestNativeRetriedAfterTransientFailure(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{}
-		goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(testInterval)}.deviceWorker(ctx, netip.MustParseAddr("192.0.2.1")) })
+		goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(testInterval)}.deviceWorker(ctx, testAddr) })
 
 		advance(nativeRetryMin - time.Second)
 		if s := d.Snapshot(); s.Native || s.LastRTT != 7 || len(created()) != 1 {
@@ -152,7 +152,7 @@ func TestNativeRetryBacksOff(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
 		d := &Device{}
-		goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(testInterval)}.deviceWorker(ctx, netip.MustParseAddr("192.0.2.1")) })
+		goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(testInterval)}.deviceWorker(ctx, testAddr) })
 
 		advance(12 * time.Minute)
 		// 重試間隔 30s、60s、120s、120s……
@@ -181,7 +181,7 @@ func TestNativeRetryResetsAfterLongRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
 		d := &Device{}
-		goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(testInterval)}.deviceWorker(ctx, netip.MustParseAddr("192.0.2.1")) })
+		goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(testInterval)}.deviceWorker(ctx, testAddr) })
 
 		advance(5*time.Minute + 30*time.Second)
 		// 0s 失敗 → 30s 重試、跑到 210s 才停 → 退避重設，240s 重試 → 失敗，60s 後（300s）再試。
@@ -207,7 +207,7 @@ func TestNativePermanentFailureNotRetried(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				d := &Device{}
-				goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(testInterval)}.deviceWorker(ctx, netip.MustParseAddr("192.0.2.1")) })
+				goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(testInterval)}.deviceWorker(ctx, testAddr) })
 
 				advance(5 * time.Minute)
 				if n := len(created()); n != 1 {

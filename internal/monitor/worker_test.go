@@ -22,6 +22,9 @@ import (
 
 const testInterval = 100 * time.Millisecond
 
+// testAddr is the TEST-NET-1 address most worker tests probe.
+var testAddr = netip.MustParseAddr("192.0.2.1")
+
 // newTestProbe returns default probe settings at interval, for tests that skip LoadConfig.
 // In a synctest bubble, call it inside the bubble so its change channel belongs there.
 func newTestProbe(interval time.Duration) *probeState {
@@ -123,7 +126,7 @@ func advance(d time.Duration) {
 func startNative(d *Device, interval time.Duration) (stop func() bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan nativeExit, 1)
-	go func() { done <- worker{d: d, probe: newTestProbe(interval)}.runNative(ctx, netip.MustParseAddr("192.0.2.1")) }()
+	go func() { done <- worker{d: d, probe: newTestProbe(interval)}.runNative(ctx, testAddr) }()
 	return func() bool {
 		cancel()
 		return <-done == nativeCanceled
@@ -296,7 +299,7 @@ func TestNativeFailureFallsBackToSystemPing(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{}
-		goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(testInterval)}.deviceWorker(ctx, netip.MustParseAddr("192.0.2.1")) })
+		goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(testInterval)}.deviceWorker(ctx, testAddr) })
 
 		advance(time.Second)
 		s := d.Snapshot()
@@ -314,7 +317,7 @@ func TestSessionCreateErrorFallsBack(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		d := &Device{}
-		goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(testInterval)}.deviceWorker(ctx, netip.MustParseAddr("192.0.2.1")) })
+		goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(testInterval)}.deviceWorker(ctx, testAddr) })
 
 		advance(time.Second)
 		if s := d.Snapshot(); s.Snt < 1 || s.Loss != s.Snt || s.Native {
@@ -354,7 +357,7 @@ func TestFallbackPingTimeout(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				d := &Device{}
-				goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(c.interval)}.fallbackWorker(ctx, netip.MustParseAddr("192.0.2.1"), 0) })
+				goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(c.interval)}.fallbackWorker(ctx, testAddr, 0) })
 				advance(2 * c.interval)
 			})
 
@@ -385,7 +388,7 @@ func TestFallbackStopsOnCancel(t *testing.T) {
 		d := &Device{}
 		done := make(chan struct{})
 		go func() {
-			worker{d, 0.1, newTestProbe(testInterval)}.fallbackWorker(ctx, netip.MustParseAddr("192.0.2.1"), 0)
+			worker{d, 0.1, newTestProbe(testInterval)}.fallbackWorker(ctx, testAddr, 0)
 			close(done)
 		}()
 		synctest.Wait()

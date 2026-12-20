@@ -83,7 +83,9 @@ func TestWindowsSessionIPv6UsesProBing(t *testing.T) {
 
 func TestWindowsNativeWorkerEndToEnd(t *testing.T) {
 	d := &Device{}
-	goWorker(t, func(ctx context.Context) { worker{d: d, probe: newTestProbe(100*time.Millisecond)}.runNative(ctx, netip.MustParseAddr("127.0.0.1")) })
+	goWorker(t, func(ctx context.Context) {
+		worker{d: d, probe: newTestProbe(100*time.Millisecond)}.runNative(ctx, netip.MustParseAddr("127.0.0.1"))
+	})
 	waitFor(t, d, 3*time.Second, func(d *Device) bool { return d.Snt >= 3 && d.Native && d.Loss == 0 })
 }
 
@@ -122,7 +124,9 @@ func TestWindowsSessionBlackhole(t *testing.T) {
 
 func TestWindowsNativeWorkerBlackhole(t *testing.T) {
 	d := &Device{}
-	goWorker(t, func(ctx context.Context) { worker{d: d, probe: newTestProbe(100*time.Millisecond)}.runNative(ctx, netip.MustParseAddr("192.0.2.1")) })
+	goWorker(t, func(ctx context.Context) {
+		worker{d: d, probe: newTestProbe(100*time.Millisecond)}.runNative(ctx, testAddr)
+	})
 	waitFor(t, d, 5*time.Second, func(d *Device) bool {
 		return d.Snt >= 2 && d.Loss == d.Snt && !d.LastOK && d.Native
 	})
@@ -186,7 +190,9 @@ func waitFor(t *testing.T, d *Device, timeout time.Duration, cond func(*Device) 
 func TestWindowsSessionSizeAndDF(t *testing.T) {
 	d := &Device{}
 	probe := newProbeState(ProbeOptions{Size: 1472, DF: true}, 100*time.Millisecond)
-	goWorker(t, func(ctx context.Context) { worker{d: d, probe: probe}.runNative(ctx, netip.MustParseAddr("127.0.0.1")) })
+	goWorker(t, func(ctx context.Context) {
+		worker{d: d, probe: probe}.runNative(ctx, netip.MustParseAddr("127.0.0.1"))
+	})
 	waitFor(t, d, 3*time.Second, func(d *Device) bool { return d.Snt >= 3 && d.Native && d.Loss == 0 && !d.FragNeeded })
 }
 

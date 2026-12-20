@@ -63,7 +63,7 @@ func TestSystemPingBlackhole(t *testing.T) {
 	}
 	const timeout = time.Second
 	start := time.Now()
-	out := systemPing(context.Background(), netip.MustParseAddr("192.0.2.1"), timeout, ProbeOptions{Size: DefaultSize})
+	out := systemPing(context.Background(), testAddr, timeout, ProbeOptions{Size: DefaultSize})
 	elapsed := time.Since(start)
 	if rtt, ok := parseRTT(out); ok {
 		t.Errorf("parseRTT = %v, true for an unreachable target, output:\n%s", rtt, out)
@@ -81,7 +81,7 @@ func TestSystemPingCancel(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_ = systemPing(ctx, netip.MustParseAddr("192.0.2.1"), 5*time.Second, ProbeOptions{Size: DefaultSize})
+	_ = systemPing(ctx, testAddr, 5*time.Second, ProbeOptions{Size: DefaultSize})
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Errorf("canceled ping took %v", elapsed)
 	}
