@@ -165,7 +165,6 @@ func pressTwice(m model, key string) model {
 func TestViewFitsHeight(t *testing.T) {
 	for height := 8; height <= 60; height++ {
 		m := presetModel(t, 120, height)
-		m.glyphs = glyphMode(height % int(glyphModes))
 		for _, key := range []string{"", "pgdown", "end", "s", "end", "s", "pgdown", "s", "end", "?", "?", "d", "P", "end"} {
 			if key != "" {
 				m = press(m, key)
@@ -240,29 +239,26 @@ func TestTabCyclesColumns(t *testing.T) {
 }
 
 func TestViewFitsWidthAllModes(t *testing.T) {
-	for g := range glyphModes {
-		forEachModeView(t, g, func(m model, what string) {
-			t.Helper()
-			for i, line := range strings.Split(m.View(), "\n") {
-				if w := lipgloss.Width(line); w > m.width {
-					t.Fatalf("%s %s width %d: line %d is %d cells", g.name(), what, m.width, i, w)
-				}
+	forEachModeView(t, func(m model, what string) {
+		t.Helper()
+		for i, line := range strings.Split(m.View(), "\n") {
+			if w := lipgloss.Width(line); w > m.width {
+				t.Fatalf("%s width %d: line %d is %d cells", what, m.width, i, w)
 			}
-		})
-	}
+		}
+	})
 }
 
-// forEachModeView 以字元集 g 建立涵蓋每種畫面模式的 model（寬度 20–200），交給 fn 檢查：
+// forEachModeView 建立涵蓋每種畫面模式的 model（寬度 20–200），交給 fn 檢查：
 // 每個 colMode × lossMode × 排序（兩個方向）、每種配色與群組標題、DF 大封包與 FRAG、
 // 說明畫面（含捲動到中間與結尾）、等待確認的頁尾提示、等待中的目標、凍結畫面與 preset 選單
-func forEachModeView(t *testing.T, g glyphMode, fn func(m model, what string)) {
+func forEachModeView(t *testing.T, fn func(m model, what string)) {
 	t.Helper()
 	for cols := range colModes {
 		for lm := range lossModes {
 			for sm := range sortModes {
 				for width := 20; width <= 200; width++ {
 					m := testModel(t, width)
-					m.glyphs = g
 					m.cols, m.loss, m.sort = cols, lm, sm
 					m.sortAsc = width%2 == 1
 					m.pal = palette(width % int(palettes))
@@ -276,7 +272,7 @@ func forEachModeView(t *testing.T, g glyphMode, fn func(m model, what string)) {
 	for p := range palettes {
 		for width := 20; width <= 200; width++ {
 			m := statusModel(t, width)
-			m.glyphs, m.pal = g, p
+			m.pal = p
 			fn(m, "palette "+p.name())
 			m.sort = sortLoss
 			fn(m, "sorted palette "+p.name())
@@ -291,7 +287,6 @@ func forEachModeView(t *testing.T, g glyphMode, fn func(m model, what string)) {
 		for lm := range lossModes {
 			for width := 20; width <= 200; width++ {
 				m := testModel(t, width, monitor.ProbeOptions{Size: size, DF: true})
-				m.glyphs = g
 				m.loss, m.sort = lm, sortRTT
 				m.cfg.Devices[1].RecordFragNeeded(false)
 				fn(m, fmt.Sprintf("size %d DF loss %d", size, lm))
@@ -301,22 +296,18 @@ func forEachModeView(t *testing.T, g glyphMode, fn func(m model, what string)) {
 	// 說明畫面、等待中的目標（轉圈指示）與 preset 選單（方框與全螢幕清單）
 	for width := 20; width <= 200; width++ {
 		m := testModel(t, width)
-		m.glyphs = g
 		m.help = true
 		fn(m, "help")
 		// 24 列的說明可捲動：中間與結尾（頁尾有 Lines 與捲動提示）
 		h := presetModel(t, width, 24)
-		h.glyphs = g
 		h = press(press(h, "?"), "j")
 		fn(h, "help scrolled")
 		fn(press(h, "end"), "help end")
 		// 按了一次 d、p 等待確認：頁尾換成提示
 		c := testModel(t, width)
-		c.glyphs = g
 		fn(press(c, "d"), "confirm DF")
 		fn(press(c, "p"), "confirm size")
 		p := presetModel(t, width, 20)
-		p.glyphs = g
 		p.spinFrame = 3
 		fn(p, "pending")
 		// 選單疊在整個 internet 儀表板上、較耗時；TestMenuFitsScreen 已逐一檢查每個寬度，這裡取樣即可
@@ -325,7 +316,6 @@ func forEachModeView(t *testing.T, g glyphMode, fn func(m model, what string)) {
 		}
 		for _, height := range []int{menuMinH - 1, 30} {
 			mm := menuModel(t, width, height, 25, "p03")
-			mm.glyphs = g
 			fn(press(mm, "o"), fmt.Sprintf("menu height %d", height))
 		}
 	}
@@ -430,7 +420,7 @@ func TestQuitKey(t *testing.T) {
 }
 
 func TestBarLevel(t *testing.T) {
-	top := len(uni.bars) - 1
+	top := len(glyphs.bars) - 1
 	cases := map[float64]int{
 		0.3:  0,   // 未滿 1ms 視為 1ms
 		1:    0,   // ▁
@@ -458,13 +448,13 @@ func TestRenderHistory(t *testing.T) {
 		d.UpdateStats(p.rtt, p.ok, true)
 	}
 	// 最新在左：35、丟包、300、2.5
-	if got, want := renderHistory(d.Snapshot(), 10, palClassic.paintFor(d.Snapshot()), uni), "▅█▇▂"; got != want {
+	if got, want := renderHistory(d.Snapshot(), 10, palClassic.paintFor(d.Snapshot())), "▅█▇▂"; got != want {
 		t.Errorf("renderHistory = %q, want %q", got, want)
 	}
-	if got := renderHistory(d.Snapshot(), 2, palClassic.paintFor(d.Snapshot()), uni); got != "▅█" {
+	if got := renderHistory(d.Snapshot(), 2, palClassic.paintFor(d.Snapshot())); got != "▅█" {
 		t.Errorf("width-limited history = %q", got)
 	}
-	if renderHistory((&monitor.Device{}).Snapshot(), 10, palClassic.paintFor((&monitor.Device{}).Snapshot()), uni) != "" {
+	if renderHistory((&monitor.Device{}).Snapshot(), 10, palClassic.paintFor((&monitor.Device{}).Snapshot())) != "" {
 		t.Error("empty history should render nothing")
 	}
 }
@@ -580,7 +570,7 @@ func TestJitterNeedsAPair(t *testing.T) {
 	}
 	l := computeLayout(120, colsBoth, lossW)
 	// 欄位：名稱、位址、LOSS50、RTT、AVG、JIT、HISTORY
-	row := renderRow(l, ds, colsBoth, lossWindow, palClassic, flashNone, 0, uni)
+	row := renderRow(l, ds, colsBoth, lossWindow, palClassic, flashNone, 0)
 	if f := strings.Fields(row); len(f) < 6 || f[3] != "5.00" || f[5] != "-" {
 		t.Errorf("JIT should be - without a pair: %q", row)
 	}

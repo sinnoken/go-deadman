@@ -89,7 +89,7 @@ func (m *model) trackStates(now time.Time) tea.Cmd {
 	}
 	title := appTitle
 	if down > 0 {
-		title = fmt.Sprintf("%s %s %d down", appTitle, m.glyphs.set().dash, down)
+		title = fmt.Sprintf("%s %s %d down", appTitle, glyphs.dash, down)
 	}
 	if title != m.title {
 		m.title = title

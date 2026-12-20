@@ -48,11 +48,10 @@ func nextSort(s sortMode, asc bool, step int) (sortMode, bool) {
 
 // mark 回傳目前方向的表頭標記
 func (m model) sortMarkFor() string {
-	g := m.glyphs.set()
 	if m.sortAsc {
-		return g.sortAsc
+		return glyphs.sortAsc
 	}
-	return g.sortDesc
+	return glyphs.sortDesc
 }
 
 // label 是頁尾顯示的排序欄名稱

@@ -13,9 +13,9 @@ import (
 
 const helpKeyW = 22 // 按鍵欄寬度
 
-// helpKeys 回傳說明的每一項；方向鍵與排序標記依字元集而定，項目數與字元集無關
-func helpKeys(g *glyphSet) [][2]string {
-	sortHelp := fmt.Sprintf("Next / previous sort: none, LOSS %[1]s%[2]s, RTT %[1]s%[2]s, AVG %[1]s%[2]s, JIT %[1]s%[2]s (%[1]s worst first, %[2]s best first)", g.sortDesc, g.sortAsc)
+// helpKeys 回傳說明的每一項
+func helpKeys() [][2]string {
+	sortHelp := fmt.Sprintf("Next / previous sort: none, LOSS %[1]s%[2]s, RTT %[1]s%[2]s, AVG %[1]s%[2]s, JIT %[1]s%[2]s (%[1]s worst first, %[2]s best first)", glyphs.sortDesc, glyphs.sortAsc)
 	return [][2]string{
 		{"? / Esc", "Show / close this help; the scroll keys below scroll it, other keys are ignored here"},
 		{"q / Ctrl+C", "Quit"},
@@ -29,8 +29,8 @@ func helpKeys(g *glyphSet) [][2]string {
 		{"c", "Cycle latency colors: relative, classic, colorblind"},
 		{"z", "Freeze / resume the display (probing continues); handy for copying or screenshots"},
 		{"m", "Mouse capture on / off (off by default so text can be selected); on lets the wheel scroll"},
-		{"o", "Switch preset: " + g.up + g.down + " select, Enter switch (statistics restart), Esc close"},
-		{g.up + " " + g.down + " / k j", "Scroll one row"},
+		{"o", "Switch preset: " + glyphs.up + glyphs.down + " select, Enter switch (statistics restart), Esc close"},
+		{glyphs.up + " " + glyphs.down + " / k j", "Scroll one row"},
 		{"PgUp PgDn / b f Space", "Scroll one page"},
 		{"Home End / g G", "Jump to top / bottom"},
 		{"Mouse wheel", "Scroll 3 rows (after m turns mouse capture on)"},
@@ -46,7 +46,7 @@ const helpStackIndent = 2
 
 // helpLines 回傳完整的說明，每行不超過 width：說明依寬度斷行，接續行對齊說明欄，不截斷任何文字。
 // 按鍵欄在補齊寬度後才上色。行數可能超過畫面，由 helpOff 捲動（issue #24）
-func helpLines(width int, g *glyphSet) []string {
+func helpLines(width int) []string {
 	avail := width - indW
 	if avail <= 0 {
 		return nil
@@ -61,7 +61,7 @@ func helpLines(width int, g *glyphSet) []string {
 		descW = avail - indent
 	}
 	var out []string
-	for _, k := range helpKeys(g) {
+	for _, k := range helpKeys() {
 		desc := wrapText(k[1], descW)
 		if stacked {
 			for _, line := range wrapText(k[0], avail) {
@@ -86,7 +86,7 @@ func helpLines(width int, g *glyphSet) []string {
 
 // helpLineCount 是目前寬度下說明的總行數
 func (m model) helpLineCount() int {
-	return len(helpLines(m.width, m.glyphs.set()))
+	return len(helpLines(m.width))
 }
 
 // clampHelp 把說明的捲動位置限制在 0 到最後一頁的開頭之間

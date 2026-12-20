@@ -176,14 +176,14 @@ func TestFragCell(t *testing.T) {
 	withANSI(t)
 	ds := snapshotOf(5, -1)
 	ds.FragNeeded = true
-	row := renderRow(wideLayout, ds, colsBoth, lossWindow, palClassic, flashNone, 0, uni)
+	row := renderRow(wideLayout, ds, colsBoth, lossWindow, palClassic, flashNone, 0)
 	if !strings.Contains(row, "FRAG") || strings.Contains(row, "FAIL") {
 		t.Errorf("DF failure should show FRAG instead of FAIL: %q", row)
 	}
 	// 與 FAIL 相同的失敗列樣式
 	assertWholeRow(t, row, sgrBrightRed, "1")
 
-	down := renderRow(wideLayout, ds, colsBoth, lossWindow, palClassic, flashDown, 0, uni)
+	down := renderRow(wideLayout, ds, colsBoth, lossWindow, palClassic, flashDown, 0)
 	assertWholeRow(t, down, sgrReverse, sgrBrightRed)
 	if !strings.Contains(down, "FRAG") {
 		t.Errorf("flashing row should still show FRAG: %q", down)
@@ -192,7 +192,7 @@ func TestFragCell(t *testing.T) {
 	// 最近一次成功時不顯示 FRAG（標記只描述失敗）
 	ok := snapshotOf(5)
 	ok.FragNeeded = true
-	if row := renderRow(wideLayout, ok, colsBoth, lossWindow, palClassic, flashNone, 0, uni); strings.Contains(row, "FRAG") {
+	if row := renderRow(wideLayout, ok, colsBoth, lossWindow, palClassic, flashNone, 0); strings.Contains(row, "FRAG") {
 		t.Errorf("successful probe must not show FRAG: %q", row)
 	}
 }

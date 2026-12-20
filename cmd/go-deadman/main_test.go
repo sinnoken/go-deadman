@@ -619,8 +619,8 @@ func TestRuntimeSettingsApplyErrors(t *testing.T) {
 	if err := (runtimeSettings{probe: monitor.ProbeOptions{Size: 56}, interval: time.Nanosecond}).apply(&cfg); err == nil || !strings.Contains(err.Error(), "cannot keep the probe interval: ") {
 		t.Errorf("bad interval: %v", err)
 	}
-	s := runtimeSettings{palette: "classic", glyphs: "ascii", probe: monitor.ProbeOptions{Size: 128, DF: true}, interval: 2 * time.Second}
-	if err := s.apply(&cfg); err != nil || cfg.Palette != "classic" || cfg.Glyphs != "ascii" || cfg.Probe() != s.probe || cfg.CurrentInterval() != s.interval {
+	s := runtimeSettings{palette: "classic", probe: monitor.ProbeOptions{Size: 128, DF: true}, interval: 2 * time.Second}
+	if err := s.apply(&cfg); err != nil || cfg.Palette != "classic" || cfg.Probe() != s.probe || cfg.CurrentInterval() != s.interval {
 		t.Errorf("apply: %v %+v", err, cfg)
 	}
 }
@@ -653,98 +653,47 @@ func TestTimeoutFlag(t *testing.T) {
 	}
 }
 
-// fakeResolveGlyphs makes auto resolve to the given name and records every input
-func fakeResolveGlyphs(t *testing.T, auto string) *[]string {
-	t.Helper()
-	prev := resolveGlyphs
-	t.Cleanup(func() { resolveGlyphs = prev })
-	var seen []string
-	resolveGlyphs = func(mode string) string {
-		seen = append(seen, mode)
-		if mode == monitor.DefaultGlyphs {
-			return auto
+// -glyphs is a deprecated no-op: it still parses, and only ascii prints the warning (once, not per preset switch).
+func TestRunGlyphsFlagDeprecated(t *testing.T) {
+	p := writeConfig(t, testConfig)
+	for _, v := range []string{"auto", "unicode", "ascii"} {
+		r := runWith(t, nil, "-config", p, "-glyphs", v)
+		want := ""
+		if v == "ascii" {
+			want = glyphsDeprecated + "\n"
 		}
-		return mode
+		if r.code != 0 || r.stderr != want || len(r.views) != 1 {
+			t.Errorf("-glyphs %s: %+v, want stderr %q", v, r, want)
+		}
+		if !strings.Contains(r.views[0], "───") {
+			t.Errorf("-glyphs %s: screen must stay unicode:\n%s", v, r.views[0])
+		}
 	}
-	return &seen
-}
-
-// glyphsOf infers the glyph set from the rule under the header.
-func glyphsOf(view string) string {
-	lines := strings.Split(view, "\n")
-	switch {
-	case len(lines) > 2 && strings.HasPrefix(lines[2], "───"):
-		return "unicode"
-	case len(lines) > 2 && strings.HasPrefix(lines[2], "---"):
-		return "ascii"
-	}
-	return "?"
-}
-
-func TestRunGlyphsFlag(t *testing.T) {
-	plain := writeConfig(t, testConfig)
-	withASCII := writeConfig(t, "glyphs: ascii\n"+testConfig)
-	withUnicode := writeConfig(t, "glyphs: unicode\n"+testConfig)
-	cases := []struct {
-		name, auto string
-		args       []string
-		resolved   string // value passed to resolveGlyphs
-		want       string
-	}{
-		{"default auto (resolves to ascii)", "ascii", []string{"-config", plain}, "auto", "ascii"},
-		{"default auto (resolves to unicode)", "unicode", []string{"-config", plain}, "auto", "unicode"},
-		{"flag", "ascii", []string{"-config", plain, "-glyphs", "unicode"}, "unicode", "unicode"},
-		{"config", "unicode", []string{"-config", withASCII}, "ascii", "ascii"},
-		{"flag overrides config", "unicode", []string{"-config", withASCII, "-glyphs=unicode"}, "unicode", "unicode"},
-		{"flag auto overrides config", "ascii", []string{"-config", withUnicode, "-glyphs", "auto"}, "auto", "ascii"},
-	}
-	for _, c := range cases {
-		seen := fakeResolveGlyphs(t, c.auto)
-		r := runWith(t, nil, c.args...)
-		if r.code != 0 || r.stderr != "" || len(r.views) != 1 {
-			t.Errorf("%s: %+v", c.name, r)
-			continue
-		}
-		if got := glyphsOf(r.views[0]); got != c.want {
-			t.Errorf("%s: glyphs %s, want %s:\n%s", c.name, got, c.want, r.views[0])
-		}
-		if !slices.Equal(*seen, []string{c.resolved}) {
-			t.Errorf("%s: resolveGlyphs got %q, want [%q]", c.name, *seen, c.resolved)
-		}
+	if glyphsDeprecated != "warning: -glyphs is deprecated and ignored; the ASCII glyph set was removed" {
+		t.Errorf("warning text changed: %q", glyphsDeprecated)
 	}
 }
 
 func TestRunGlyphsInvalid(t *testing.T) {
-	p := writeConfig(t, "glyphs: ascii\n"+testConfig)
+	p := writeConfig(t, testConfig)
 	for _, v := range []string{"emoji", "", "ASCII"} {
 		r := runWith(t, nil, "-config", p, "-glyphs", v)
-		want := fmt.Sprintf("invalid -glyphs %q: must be one of %s\n", v, strings.Join(monitor.GlyphModes, ", "))
+		want := fmt.Sprintf("invalid -glyphs %q: must be one of %s\n", v, strings.Join(glyphsFlagValues, ", "))
 		if r.code != 1 || r.stderr != want || r.views != nil {
 			t.Errorf("-glyphs %q: %+v, want stderr %q", v, r, want)
 		}
 	}
 	r := runWith(t, nil, "-h")
-	if !strings.Contains(r.stderr, "-glyphs") || !strings.Contains(r.stderr, strings.Join(monitor.GlyphModes, ", ")) {
-		t.Errorf("help should list glyph modes: %q", r.stderr)
+	if !strings.Contains(r.stderr, "-glyphs") || !strings.Contains(r.stderr, "deprecated") {
+		t.Errorf("help should mark -glyphs deprecated: %q", r.stderr)
 	}
 }
 
-// The glyph set is fixed at first load and kept across preset switches (embedded presets have no glyphs:)
-func TestRunSwitchKeepsGlyphs(t *testing.T) {
-	fakeResolveGlyphs(t, "unicode")
+// A glyphs: key in a config file is no longer known: it is reported like any unknown key, and does not fail loading.
+func TestRunGlyphsKeyIsUnknown(t *testing.T) {
 	p := writeConfig(t, "glyphs: ascii\n"+testConfig)
-	steps := []func(tea.Model) (tea.Model, error){
-		func(m tea.Model) (tea.Model, error) { return pickPreset(t, m, "root-dns"), nil },
-		func(m tea.Model) (tea.Model, error) { return pickPreset(t, m, "dns"), nil },
-		func(m tea.Model) (tea.Model, error) { return m, nil },
-	}
-	code, stderr, views, _ := switchRun(t, steps, "-config", p)
-	if code != 0 || stderr != "" || len(views) != 3 {
-		t.Fatalf("code %d stderr %q views %d", code, stderr, len(views))
-	}
-	for i, v := range views {
-		if got := glyphsOf(v); got != "ascii" {
-			t.Errorf("run %d: glyphs %s, want ascii", i, got)
-		}
+	r := runWith(t, nil, "-config", p)
+	if r.code != 0 || !strings.Contains(r.stderr, "ignoring unknown keys: glyphs") || len(r.views) != 1 {
+		t.Errorf("glyphs: key: %+v", r)
 	}
 }

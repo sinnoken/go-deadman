@@ -27,7 +27,7 @@ go-deadman 是以 Bubble Tea 製作的 TUI，持續對一組目標發送 ICMP pi
 - 所有會等待或阻塞的程式碼都要能被 ctx 中斷（`sleepCtx`、`CommandContext`）。
 - `Device` 欄位一律經 `mu` 或 `Snapshot()` 存取；`isSep` 在 worker 啟動前設定、之後唯讀；新增的執行期欄位要加 `yaml:"-"`。
 - 重繪按需觸發：會改變畫面的狀態要呼叫 `signalUpdate()`；動畫只在進行中排 tick，不可常駐計時重繪。
-- 畫面上的非 ASCII 符號（東亞寬度不明確）一律經 `glyphSet`，不可直接寫字元；新增符號要兩個字元集都加，並讓 `forEachModeView` 涵蓋；`auto` 一律是 unicode，ascii 只能手動指定。
+- 畫面上的非 ASCII 符號（東亞寬度不明確）只定義在 `glyphs.go`，不可直接寫字元；新增符號要讓 `forEachModeView` 涵蓋。
 - 文字寬度用 `lipgloss.Width`／`truncWidth`／`fitWidth`（CJK 佔 2 格），不用 `len`。
 - 按鍵先經 `normalizeKey`（全形、注音轉英文鍵）；程式沒有文字輸入，日後加入文字欄位時要排除。
 - 測試替換點（`newEchoSession`、`runPing`、`lookupIP`、`lookupAddr`、`dnsRetryMin/Max`、`dnsRefresh`）要在外層 `t` 替換；計時測試用 `testing/synctest`，`LoadConfig` 在 bubble 內呼叫，worker 用 `goWorker` 啟動。

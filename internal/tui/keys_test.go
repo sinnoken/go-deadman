@@ -208,7 +208,7 @@ func TestFrozenIndicatorSurvivesNarrowWidths(t *testing.T) {
 }
 
 func TestHelpListsFreezeMouseSort(t *testing.T) {
-	h := strings.Join(helpLines(200, uni), "\n")
+	h := strings.Join(helpLines(200), "\n")
 	for _, k := range []string{"z ", "m ", "s / S", "Input method"} {
 		if !strings.Contains(h, k) {
 			t.Errorf("help lacks %q", k)
