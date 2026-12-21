@@ -67,6 +67,7 @@ reports the module version from build info.
 ## Architecture
 
 - `cmd/go-deadman` — flags (`-preset`, `-config`, `-list-presets`,
+  `-size`, `-df`, `-timeout`, `-palette`, the deprecated no-op `-glyphs`,
   `-version`), `choosePreset` (flag > `go-deadman-<preset>` exe name >
   `presets.Default`), `monitor.LoadConfig`, `cfg.Start(ctx)`, `tui.New`.
   `parseArgs` accepts one leftover `.yaml`/`.yml` argument as `-config`
@@ -247,7 +248,7 @@ reports the module version from build info.
     a wide font that wraps menu rows (issue #63). The ASCII glyph set was
     removed in v1.23.0 (#67); `-glyphs` stays as a deprecated no-op that warns
     for `ascii`, and a `glyphs:` config key is reported as an unknown key.
-    `forEachModeView` enumerates every screen mode for the width tests.
+    `forEachModeView` (in the tui tests) enumerates every screen mode for the width tests.
   - `alert.go` — on each `dataMsg`, `trackStates` compares every target's
     up/down state with the last one: a change (or a first result that is a
     failure) reverses the row for `flashDur` (red going down, green on

@@ -45,7 +45,7 @@ type model struct {
 	frozen   map[*monitor.Device]monitor.Snapshot
 	hostname string
 	version  string
-	notice   string // one-line notice from WithNotice, pinned to the right of the status line for the whole run
+	notice   string // one-line notice from WithNotice (or a rejected size/DF/interval change), pinned to the right of the status line for the whole run
 
 	// status-change alerts (see alert.go); modified only in Update
 	state   map[*monitor.Device]bool // whether each target that has a result is down
@@ -72,6 +72,7 @@ func WithNotice(s string) Option {
 }
 
 // New builds the dashboard model; the caller starts workers with cfg.Start.
+// cfg must come from monitor.LoadConfig: a zero Config panics.
 func New(cfg monitor.Config, hostname, version string, opts ...Option) tea.Model {
 	// Init already set the tab title; record it here so the first dataMsg does not resend it.
 	// spinning matches whether Init scheduled a spinMsg; Update maintains it afterwards.

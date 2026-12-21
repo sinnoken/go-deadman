@@ -79,7 +79,7 @@ func listenICMPv4(df bool) (*net.UDPConn, error) {
 	uc, ok := c.(*net.UDPConn)
 	if !ok {
 		_ = c.Close()
-		return nil, fmt.Errorf("ICMP datagram socket 不是 *net.UDPConn：%T", c)
+		return nil, fmt.Errorf("ICMP datagram socket is not a *net.UDPConn: %T", c)
 	}
 	return uc, nil
 }

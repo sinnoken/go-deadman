@@ -90,6 +90,7 @@ func (w worker) runDevice(ctx context.Context) {
 		if err != nil {
 			return
 		}
+		addr = addr.Unmap() // system ping rejects the ::ffff: form
 		d.setResolved(ip) // address known: mark as waiting for the first reply (LoadConfig also sets it; Devices built without it rely on this)
 		if name == "" {
 			// wait for the lookup so Config.Start's wait covers it; it has ctx and a timeout, so at most reverseLookupTimeout extra

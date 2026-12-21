@@ -215,3 +215,50 @@ func TestNameOnlyReResolvedIPNot(t *testing.T) {
 		t.Errorf("lookups = %d, want 3 (start + 2 refreshes for nas.lan only)", lookups)
 	}
 }
+
+// An IPv4-mapped ip: must reach the probe paths unmapped; the system ping cannot resolve "::ffff:192.0.2.1".
+func TestMappedIPUnmappedBeforeProbe(t *testing.T) {
+	noStagger(t)
+	var mu sync.Mutex
+	var sessions []string
+	useSessionFactory(t, func(ip netip.Addr, _ time.Duration, _ ProbeOptions, h echoHandlers) (echoSession, error) {
+		mu.Lock()
+		sessions = append(sessions, ip.String())
+		mu.Unlock()
+		return &fakeSession{h: h, script: func(h echoHandlers) {
+			h.onSend(0)
+			h.onRecv(0, time.Millisecond)
+		}, stop: make(chan struct{})}, nil
+	})
+	useLookupAddr(t, func(context.Context, string) ([]string, error) { return nil, errors.New("no PTR") })
+
+	synctest.Test(t, func(t *testing.T) {
+		d := &Device{Name: "Mapped", IP: "::ffff:192.0.2.1"}
+		goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(testInterval)}.runDevice(ctx) })
+		advance(500 * time.Millisecond)
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(sessions, []string{"192.0.2.1"}) {
+		t.Errorf("sessions = %v, want [192.0.2.1]", sessions)
+	}
+}
+
+// A malformed resolver answer is skipped; it must not end the follow loop as if ctx were cancelled.
+func TestWaitAddressChangeSkipsInvalidAnswer(t *testing.T) {
+	useDNSRefresh(t, time.Second)
+	calls := 0
+	useLookupIP(t, func(context.Context, string) ([]net.IP, error) {
+		calls++
+		if calls == 1 {
+			return []net.IP{{1, 2, 3}}, nil // neither 4 nor 16 bytes
+		}
+		return []net.IP{net.ParseIP("192.0.2.10")}, nil
+	})
+	synctest.Test(t, func(t *testing.T) {
+		got := waitAddressChange(context.Background(), "store.example.com", netip.MustParseAddr("192.0.2.1"))
+		if got != netip.MustParseAddr("192.0.2.10") {
+			t.Errorf("waitAddressChange = %v, want 192.0.2.10", got)
+		}
+	})
+}

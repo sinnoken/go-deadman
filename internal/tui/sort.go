@@ -23,7 +23,7 @@ const (
 	sortModes
 )
 
-// Width of the sort marker on the column header: ▼/v worst first (default), ▲/^ best first (S toggles); the glyphs come from the glyph set.
+// Width of the sort marker on the column header: ▼ worst first (default), ▲ best first (S toggles); both come from the glyphs table.
 // lossMode.width and numW both reserve this width.
 const sortMarkW = 1
 
