@@ -15,7 +15,7 @@ import (
 	probing "github.com/prometheus-community/pro-bing"
 )
 
-// 探測設定（大小、DF）在 worker 中的傳遞與變更。與 worker_test.go 相同，seam 一律在外層 t 替換。
+// Passing and changing the probe config (size, DF) in the worker. As in worker_test.go, seams are always replaced on the outer t.
 
 func loadProbeConfig(t *testing.T, yaml string) Config {
 	t.Helper()
@@ -26,8 +26,8 @@ func loadProbeConfig(t *testing.T, yaml string) Config {
 	return cfg
 }
 
-// scriptedSession 在 Run 開始時執行 start，Stop 之後、Run 回傳之前執行 afterStop
-// （模擬 Stop 途中才到的晚到回覆）
+// scriptedSession runs start when Run begins and afterStop after Stop and before Run returns
+// (simulating a late reply that arrives during Stop).
 type scriptedSession struct {
 	h                echoHandlers
 	start, afterStop func(h echoHandlers)
@@ -48,8 +48,8 @@ func (s *scriptedSession) Run() error {
 
 func (s *scriptedSession) Stop() { s.once.Do(func() { close(s.stop) }) }
 
-// 執行中 SetProbe：native session 以新設定重建恰好一次，舊 session 的結果（含 Stop 途中
-// 才到的晚到回覆與尚在途中的探測）都不計入重設後的統計
+// SetProbe at run time: the native session is rebuilt with the new config exactly once, and results of the old session (including late replies
+// arriving during Stop and probes still in flight) are not counted in the stats after the reset.
 func TestNativeRebuildsSessionOnProbeChange(t *testing.T) {
 	var mu sync.Mutex
 	var created []ProbeOptions
@@ -64,7 +64,7 @@ func TestNativeRebuildsSessionOnProbeChange(t *testing.T) {
 				start: func(h echoHandlers) {
 					h.onSend(0)
 					h.onRecv(0, 10*time.Millisecond)
-					h.onSend(1) // 變更前仍在途中
+					h.onSend(1) // still in flight before the change
 				},
 				afterStop: func(h echoHandlers) { h.onRecv(1, 20*time.Millisecond) },
 				stop:      make(chan struct{}),
@@ -80,7 +80,7 @@ func TestNativeRebuildsSessionOnProbeChange(t *testing.T) {
 		}, nil
 	})
 	synctest.Test(t, func(t *testing.T) {
-		// 在 bubble 內載入：設定變更的 channel 必須屬於 bubble，worker 的 select 才算 durable 阻塞
+		// load inside the bubble: the config-change channel must belong to it for the worker's select to count as durably blocked
 		cfg := loadProbeConfig(t, "interval: 100ms\ndevices:\n  - ip: 192.0.2.1\n")
 		d := cfg.Devices[0]
 		goWorker(t, func(ctx context.Context) { worker{d, 0.1, cfg.probe}.deviceWorker(ctx, testAddr) })
@@ -94,7 +94,7 @@ func TestNativeRebuildsSessionOnProbeChange(t *testing.T) {
 		if err := cfg.SetProbe(want); err != nil {
 			t.Fatal(err)
 		}
-		advance(3 * time.Second) // 遠超過逾時：舊 session 的 seq 1 若還被追蹤就會記成丟包
+		advance(3 * time.Second) // far beyond the timeout: if the old session's seq 1 were still tracked it would be recorded as loss
 
 		s := d.Snapshot()
 		if s.Snt != 1 || s.Loss != 0 || s.LastRTT != 42 || !s.Native {
@@ -109,7 +109,7 @@ func TestNativeRebuildsSessionOnProbeChange(t *testing.T) {
 	}
 }
 
-// 結算時 epoch 不符（SetProbe 已重設）的結果一律丟棄；ResetStats 不影響 epoch
+// A result whose epoch doesn't match when settled (SetProbe reset it) is always dropped; ResetStats doesn't affect the epoch.
 func TestRecordDropsStaleEpoch(t *testing.T) {
 	d := &Device{}
 	old := d.epoch()
@@ -140,8 +140,8 @@ func TestRecordDropsStaleEpoch(t *testing.T) {
 	}
 }
 
-// issue #40：兩次 SetProbe 交錯、較舊版本的重設晚到時，epoch 不可倒退，
-// 也不可清掉新版本已記下的結果；否則新 session 的結果全被丟棄，目標停在 SNT 0
+// issue #40: when two SetProbe calls interleave and the reset for the older version arrives late, the epoch must not go backwards
+// nor wipe results the newer version already recorded; otherwise every result of the new session is dropped and the target sticks at SNT 0.
 func TestResetForProbeOutOfOrder(t *testing.T) {
 	d := &Device{}
 	if !d.resetForProbe(2) {
@@ -170,16 +170,16 @@ func TestResetForProbeOutOfOrder(t *testing.T) {
 	}
 }
 
-// native 的需要分段：與回覆一樣每個序號只結算一次，計為丟包並標記 FragNeeded
+// native needs-fragmentation: like a reply, settled once per sequence, counted as loss and flagged FragNeeded.
 func TestNativeFragNeededSettlesOnce(t *testing.T) {
 	useFakeSession(t, func(h echoHandlers) {
 		h.onSend(0)
 		h.onRecv(0, 5*time.Millisecond)
 		h.onSend(1)
 		h.onFragNeeded(1)
-		h.onFragNeeded(1)               // 重複不可再計
-		h.onRecv(1, 5*time.Millisecond) // 已結算，忽略
-		h.onFragNeeded(9)               // 沒送出過的序號，忽略
+		h.onFragNeeded(1)               // a duplicate must not count again
+		h.onRecv(1, 5*time.Millisecond) // already settled, ignored
+		h.onFragNeeded(9)               // a sequence never sent, ignored
 	}, nil)
 
 	synctest.Test(t, func(t *testing.T) {
@@ -201,7 +201,7 @@ type pingCall struct {
 	opts ProbeOptions
 }
 
-// useRecordingPing 替換 runPing：記錄每次的設定，回傳 reply(opts)
+// useRecordingPing replaces runPing: records the config of each call and returns reply(opts).
 func useRecordingPing(t *testing.T, reply func(ctx context.Context, opts ProbeOptions) string) (calls func() []pingCall) {
 	t.Helper()
 	var mu sync.Mutex
@@ -221,8 +221,8 @@ func useRecordingPing(t *testing.T, reply func(ctx context.Context, opts ProbeOp
 	}
 }
 
-// fallback 在設定變更後的下一次探測就使用新的大小；在途的系統 ping 被取消且不計入，
-// 並會先以新設定重試 native
+// fallback uses the new size on the first probe after a config change; the in-flight system ping is cancelled and not counted,
+// and native is retried first with the new config.
 func TestFallbackPicksUpNewOptions(t *testing.T) {
 	var mu sync.Mutex
 	var sessions []ProbeOptions
@@ -237,13 +237,13 @@ func TestFallbackPicksUpNewOptions(t *testing.T) {
 			return "Reply from 192.0.2.1: bytes=56 time=7ms TTL=64"
 		}
 		if opts.Size == 512 {
-			<-ctx.Done() // 卡住的 ping：只能靠設定變更（或結束）取消
+			<-ctx.Done() // a stuck ping: only a config change (or shutdown) can cancel it
 			return "Reply from 192.0.2.1: bytes=512 time=99ms TTL=64"
 		}
 		return "Reply from 192.0.2.1: bytes=1472 time=9ms TTL=64"
 	})
 	synctest.Test(t, func(t *testing.T) {
-		// 在 bubble 內載入：設定變更的 channel 必須屬於 bubble，worker 的 select 才算 durable 阻塞
+		// load inside the bubble: the config-change channel must belong to it for the worker's select to count as durably blocked
 		cfg := loadProbeConfig(t, "interval: 100ms\ndevices:\n  - ip: 192.0.2.1\n")
 		d := cfg.Devices[0]
 		goWorker(t, func(ctx context.Context) { worker{d, 0.1, cfg.probe}.deviceWorker(ctx, testAddr) })
@@ -256,7 +256,7 @@ func TestFallbackPicksUpNewOptions(t *testing.T) {
 		if err := cfg.SetProbe(ProbeOptions{Size: 512}); err != nil {
 			t.Fatal(err)
 		}
-		advance(5 * time.Second) // 512 的 ping 一直卡住
+		advance(5 * time.Second) // the 512 ping stays stuck
 		if s := d.Snapshot(); s.Snt != 0 {
 			t.Fatalf("hung ping recorded something: Snt=%d", s.Snt)
 		}
@@ -288,7 +288,7 @@ func TestFallbackPicksUpNewOptions(t *testing.T) {
 	}
 }
 
-// fallback 的需要分段：只有設了 DF 才把「Message too long」等訊息當成需要分段
+// fallback needs-fragmentation: messages like "Message too long" count as needs-fragmentation only when DF is set.
 func TestFallbackFragNeeded(t *testing.T) {
 	for _, df := range []bool{true, false} {
 		t.Run(map[bool]string{true: "df", false: "no df"}[df], func(t *testing.T) {
@@ -315,18 +315,18 @@ func TestFallbackFragNeeded(t *testing.T) {
 	}
 }
 
-// pro-bing 無法設定 DF、也沒有自有 session 的平台（FreeBSD 等）：設了 DF 的 IPv4 目標不建立 native session，
-// 改用支援 DF 的系統 ping，而不是送出可被分段的封包。建立 session 前就回傳錯誤，不會開 socket。
+// On platforms where pro-bing can't set DF and there's no own session (FreeBSD etc.): an IPv4 target with DF creates no native session
+// and uses the DF-capable system ping instead of sending fragmentable packets. The error is returned before a session is created, so no socket is opened.
 func TestDFUnsupportedUsesSystemPing(t *testing.T) {
 	origDF := proBingDF
 	t.Cleanup(func() { proBingDF = origDF })
 	proBingDF = false
-	useSessionFactory(t, newProBingSession) // Windows 上預設是 IcmpSendEcho，這裡要測 pro-bing
+	useSessionFactory(t, newProBingSession) // on Windows the default is IcmpSendEcho; this test needs pro-bing
 	calls := useRecordingPing(t, func(context.Context, ProbeOptions) string {
 		return "64 bytes from 192.0.2.1: icmp_seq=0 ttl=64 time=3.5 ms"
 	})
 	synctest.Test(t, func(t *testing.T) {
-		// 在 bubble 內載入：設定變更的 channel 必須屬於 bubble，worker 的 select 才算 durable 阻塞
+		// load inside the bubble: the config-change channel must belong to it for the worker's select to count as durably blocked
 		cfg := loadProbeConfig(t, "interval: 100ms\nsize: 1472\ndf: true\ndevices:\n  - ip: 192.0.2.1\n")
 		d := cfg.Devices[0]
 		goWorker(t, func(ctx context.Context) { worker{d, 0.1, cfg.probe}.deviceWorker(ctx, testAddr) })
@@ -350,7 +350,7 @@ func TestNewProBingSessionOptions(t *testing.T) {
 	if _, err := newProBingSession(netip.MustParseAddr("192.0.2.1"), time.Second, df, echoHandlers{}); !errors.Is(err, errDFUnsupported) {
 		t.Errorf("IPv4 with DF on an unsupported platform: err=%v, want errDFUnsupported", err)
 	}
-	// IPv6 不受 DF 影響（effectiveDF），照常建立
+	// IPv6 is unaffected by DF (effectiveDF) and is created as usual
 	sess, err := newProBingSession(netip.MustParseAddr("2001:db8::1"), time.Second, df, echoHandlers{})
 	if err != nil {
 		t.Fatalf("IPv6 ignores DF: %v", err)
@@ -378,7 +378,7 @@ func TestNewProBingSessionOptions(t *testing.T) {
 		t.Errorf("send errors: sent=%v frag=%v, want [3 4]/[3]", sent, frag)
 	}
 
-	// 沒設 DF 時 EMSGSIZE 不是需要分段（只記為已送出，之後逾時算丟包）
+	// without DF, EMSGSIZE isn't needs-fragmentation (only recorded as sent, then loss on timeout)
 	sent, frag = nil, nil
 	sess, err = newProBingSession(netip.MustParseAddr("192.0.2.1"), time.Second, ProbeOptions{Size: 9000}, h)
 	if err != nil {
@@ -390,7 +390,7 @@ func TestNewProBingSessionOptions(t *testing.T) {
 	}
 }
 
-// Start 把 Config 的探測設定交給 worker
+// Start hands the Config's probe settings to the worker.
 func TestStartPassesProbeOptions(t *testing.T) {
 	var mu sync.Mutex
 	var got []ProbeOptions
@@ -401,7 +401,7 @@ func TestStartPassesProbeOptions(t *testing.T) {
 		return &fakeSession{h: h, stop: make(chan struct{})}, nil
 	})
 	synctest.Test(t, func(t *testing.T) {
-		// 在 bubble 內載入：設定變更的 channel 必須屬於 bubble，worker 的 select 才算 durable 阻塞
+		// load inside the bubble: the config-change channel must belong to it for the worker's select to count as durably blocked
 		cfg := loadProbeConfig(t, "interval: 100ms\nsize: 256\ndf: true\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
 		ctx, cancel := context.WithCancel(context.Background())
 		wait := cfg.Start(ctx)
@@ -416,7 +416,7 @@ func TestStartPassesProbeOptions(t *testing.T) {
 	}
 }
 
-// 設定在讀取之後、session 建立之前就變更時，不以舊設定建立 session
+// If the config changes after it is read but before the session is created, don't create the session with the old config.
 func TestWorkersRestartWhenChangedBeforeStart(t *testing.T) {
 	useSessionFactory(t, func(netip.Addr, time.Duration, ProbeOptions, echoHandlers) (echoSession, error) {
 		t.Error("session must not be created with stale options")
@@ -438,10 +438,10 @@ func TestWorkersRestartWhenChangedBeforeStart(t *testing.T) {
 	}
 }
 
-// 回歸測試：SetProbe 關閉 changed 之後、重設該目標之前，worker 已用新設定重建 session。
-// 舊做法讓 worker 另外讀 Device 的 epoch，拿到舊值，之後所有結果被丟棄，目標停在 Snt=0。
+// Regression test: after SetProbe closes changed but before it resets the target, the worker has already rebuilt the session with the new config.
+// The old approach had the worker read the Device epoch separately, got the old value, and then every result was dropped, leaving the target at Snt=0.
 func TestRebuildBeforeResetStillRecords(t *testing.T) {
-	noStagger(t) // 重建必須發生在 resetForProbe 之前，才重現原本的競態
+	noStagger(t) // the rebuild must happen before resetForProbe to reproduce the original race
 	useSessionFactory(t, func(_ netip.Addr, _ time.Duration, _ ProbeOptions, h echoHandlers) (echoSession, error) {
 		return &scriptedSession{h: h, start: func(h echoHandlers) {
 			h.onSend(0)
@@ -456,7 +456,7 @@ func TestRebuildBeforeResetStillRecords(t *testing.T) {
 		advance(300 * time.Millisecond)
 
 		gen, _ := cfg.probe.set(ProbeOptions{Size: 1472})
-		synctest.Wait() // worker 先醒來，以新設定重建 session
+		synctest.Wait() // the worker wakes first and rebuilds the session with the new config
 		d.resetForProbe(gen)
 		advance(5 * time.Second)
 
