@@ -14,12 +14,13 @@ import (
 // PathErr is the cause of a probe path that cannot work at all, as opposed to ordinary packet loss.
 type PathErr int
 
+// The PathErr causes.
 const (
-	PathOK           PathErr = iota // no known path error
-	PathPingNotFound                // the system ping executable is missing
-	PathNoPermission                // no permission to open an ICMP socket or run ping
-	PathDFUnsupported               // native ICMP cannot set DF here
-	PathOther                       // any other error from starting a probe
+	PathOK            PathErr = iota // no known path error
+	PathPingNotFound                 // the system ping executable is missing
+	PathNoPermission                 // no permission to open an ICMP socket or run ping
+	PathDFUnsupported                // native ICMP cannot set DF here
+	PathOther                        // any other error from starting a probe
 )
 
 // String is the short ASCII reason shown in HISTORY; empty for PathOK.
