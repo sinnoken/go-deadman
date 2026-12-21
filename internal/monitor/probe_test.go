@@ -35,7 +35,7 @@ func TestSetProbeResetsAndSignalsWorkers(t *testing.T) {
 	}
 	d := cfg.Devices[0]
 	d.UpdateStats(5, true, true)
-	_, changed, _ := cfg.probe.get()
+	snap := cfg.probe.snapshot()
 
 	// 相同設定：不重設、不通知
 	if err := cfg.SetProbe(cfg.Probe()); err != nil {
@@ -44,10 +44,8 @@ func TestSetProbeResetsAndSignalsWorkers(t *testing.T) {
 	if d.Snapshot().Snt != 1 {
 		t.Fatal("unchanged options must not reset statistics")
 	}
-	select {
-	case <-changed:
+	if snap.changed() {
 		t.Fatal("unchanged options must not notify workers")
-	default:
 	}
 
 	if err := cfg.SetProbe(ProbeOptions{Size: 512, DF: true}); err != nil {
@@ -56,10 +54,16 @@ func TestSetProbeResetsAndSignalsWorkers(t *testing.T) {
 	if cfg.Probe() != (ProbeOptions{Size: 512, DF: true}) || d.Snapshot().Snt != 0 {
 		t.Fatalf("after SetProbe: %+v, Snt=%d", cfg.Probe(), d.Snapshot().Snt)
 	}
-	select {
-	case <-changed:
-	default:
+	if snap.genCtx.Err() == nil {
 		t.Fatal("workers must be notified of the change")
+	}
+	select {
+	case <-snap.intervalChanged:
+		t.Error("a probe change must not signal an interval change")
+	default:
+	}
+	if cfg.probe.snapshot().genCtx.Err() != nil {
+		t.Error("the new generation's context must be live")
 	}
 	if err := cfg.SetProbe(ProbeOptions{Size: 10}); err == nil {
 		t.Error("an invalid size must be rejected")
@@ -105,15 +109,13 @@ func TestSetIntervalKeepsStatsAndSignals(t *testing.T) {
 	}
 	d := cfg.Devices[0]
 	d.UpdateStats(5, true, true)
-	_, changed, gen := cfg.probe.get()
+	snap := cfg.probe.snapshot()
 
 	if err := cfg.SetInterval(2 * time.Second); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-changed:
+	if snap.changed() {
 		t.Fatal("unchanged interval must not notify workers")
-	default:
 	}
 
 	if err := cfg.SetInterval(500 * time.Millisecond); err != nil {
@@ -123,11 +125,11 @@ func TestSetIntervalKeepsStatsAndSignals(t *testing.T) {
 		t.Fatalf("interval = %s", cfg.CurrentInterval())
 	}
 	select {
-	case <-changed:
+	case <-snap.intervalChanged:
 	default:
 		t.Fatal("workers must be notified of the new interval")
 	}
-	if _, _, g := cfg.probe.get(); g != gen {
+	if g := cfg.probe.snapshot().gen; g != snap.gen || snap.genCtx.Err() != nil {
 		t.Error("an interval change must not bump the probe generation")
 	}
 	if d.Snapshot().Snt != 1 {

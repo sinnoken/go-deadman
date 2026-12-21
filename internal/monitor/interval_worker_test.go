@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -374,6 +376,47 @@ func TestFallbackInFlightPingSurvivesIntervalChange(t *testing.T) {
 		}
 		if s := d.Snapshot(); s.Snt != 0 {
 			t.Errorf("canceled ping was recorded after SetProbe: Snt=%d", s.Snt)
+		}
+	})
+}
+
+// A fallback ping watches for SetProbe with context.AfterFunc, not a goroutine of its own,
+// and SetProbe still cancels it.
+func TestFallbackPingStartsNoWatcherGoroutine(t *testing.T) {
+	useTimedPing(t, 300*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		cfg := loadProbeConfig(t, "interval: 1s\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
+		d := cfg.Devices[0]
+		exit := make(chan fallbackExit, 1)
+		goWorker(t, func(ctx context.Context) { exit <- worker{d, 0, cfg.probe}.fallbackWorker(ctx, testAddr, 0) })
+
+		advance(100 * time.Millisecond) // the first ping is in flight
+		buf := make([]byte, 1<<20)
+		buf = buf[:runtime.Stack(buf, true)]
+		n := 0
+		for g := range strings.SplitSeq(string(buf), "\n\n") {
+			if strings.Contains(g, "pingUntilChanged") {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%d goroutines in pingUntilChanged during a ping, want only the worker:\n%s", n, buf)
+		}
+
+		if err := cfg.SetProbe(ProbeOptions{Size: 512}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		select {
+		case c := <-exit:
+			if c != fallbackChanged {
+				t.Errorf("fallbackWorker = %v, want fallbackChanged", c)
+			}
+		default:
+			t.Fatal("SetProbe did not cancel the in-flight ping")
+		}
+		if s := d.Snapshot(); s.Snt != 0 {
+			t.Errorf("canceled ping was recorded: Snt=%d", s.Snt)
 		}
 	})
 }

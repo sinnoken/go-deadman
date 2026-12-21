@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"time"
@@ -52,12 +53,17 @@ func (o ProbeOptions) Validate() error {
 
 // probeState 讓以值傳遞的 Config 共享同一份可在執行中變更的探測設定
 type probeState struct {
-	mu      sync.RWMutex
-	opts    ProbeOptions
-	changed chan struct{} // 每次變更時關閉並換新，worker 以此得知要重建 session
-	gen     uint64        // 每次變更遞增；與 opts 一起讀取，作為該設定下結果的 epoch
+	mu   sync.RWMutex
+	opts ProbeOptions
+	gen  uint64 // 每次變更遞增；與 opts 一起讀取，作為該設定下結果的 epoch
 
-	interval time.Duration // 執行中可變更的探測間隔；變更時通知 worker 重建，但不遞增 gen、不重設統計
+	// genCtx belongs to gen: set cancels it and starts a new one, so workers watch
+	// genCtx.Done and in-flight system pings stop via context.AfterFunc.
+	genCtx    context.Context
+	genCancel context.CancelFunc
+
+	interval        time.Duration // 執行中可變更的探測間隔；變更時通知 worker 重建，但不遞增 gen、不重設統計
+	intervalChanged chan struct{} // closed and replaced by setInterval; set leaves it open
 }
 
 // IntervalSteps 是畫面上 i／I 循環的探測間隔
@@ -82,8 +88,8 @@ func (p *probeState) setInterval(d time.Duration) bool {
 		return false
 	}
 	p.interval = d
-	close(p.changed)
-	p.changed = make(chan struct{})
+	close(p.intervalChanged)
+	p.intervalChanged = make(chan struct{})
 	return true
 }
 
@@ -105,32 +111,54 @@ func (c Config) SetInterval(d time.Duration) error {
 }
 
 func newProbeState(o ProbeOptions, interval time.Duration) *probeState {
-	return &probeState{opts: o, interval: interval, changed: make(chan struct{})}
+	p := &probeState{opts: o, interval: interval, intervalChanged: make(chan struct{})}
+	p.newGenCtx()
+	return p
 }
 
-// probeSnapshot 是同一次加鎖內讀到的探測設定：opts、interval 與 gen 必定屬於同一個時間點，
-// changed 會在這之後的下一次變更（SetProbe 或 SetInterval）時關閉
+// newGenCtx starts the context of the current gen. Done is called here so its channel is
+// made by the goroutine that changes the settings (inside the synctest bubble in tests).
+// Callers hold mu or own p exclusively.
+func (p *probeState) newGenCtx() {
+	p.genCtx, p.genCancel = context.WithCancel(context.Background())
+	p.genCtx.Done()
+}
+
+// probeSnapshot holds settings read under one lock, so opts, interval and gen belong together.
+// genCtx is cancelled by the next SetProbe; intervalChanged is closed by the next SetInterval.
+//
+// Workers use gen as the epoch of their results, so the epoch always matches the options
+// the session was built with. Reading the Device's epoch separately instead would let a
+// session rebuilt between set and resetForProbe take the old epoch, drop every result and
+// leave the target at Snt=0.
 type probeSnapshot struct {
-	opts     ProbeOptions
-	interval time.Duration
-	changed  <-chan struct{}
-	gen      uint64
+	opts            ProbeOptions
+	interval        time.Duration
+	gen             uint64
+	genCtx          context.Context
+	intervalChanged <-chan struct{}
 }
 
 // snapshot reads the current settings under one lock
 func (p *probeState) snapshot() probeSnapshot {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return probeSnapshot{opts: p.opts, interval: p.interval, changed: p.changed, gen: p.gen}
+	return probeSnapshot{
+		opts: p.opts, interval: p.interval, gen: p.gen,
+		genCtx: p.genCtx, intervalChanged: p.intervalChanged,
+	}
 }
 
-// get 在同一次加鎖內回傳目前的設定、「下次變更時會關閉」的 channel 與設定版本。
-// worker 以這個版本作為結果的 epoch，所以 epoch 必定對應它建立 session 時用的設定；
-// 若改成另外讀 Device 的 epoch，SetProbe 關閉 channel 到重設該 Device 之間的空檔裡
-// 重建的 session 會拿到舊 epoch，結果全被丟棄，該目標就停在 Snt=0。
-func (p *probeState) get() (ProbeOptions, <-chan struct{}, uint64) {
-	s := p.snapshot()
-	return s.opts, s.changed, s.gen
+// changed reports whether the options or the interval changed after the snapshot.
+func (s probeSnapshot) changed() bool {
+	select {
+	case <-s.genCtx.Done():
+		return true
+	case <-s.intervalChanged:
+		return true
+	default:
+		return false
+	}
 }
 
 // set 變更設定並回傳新的版本；與目前相同時不做事並回傳 false
@@ -142,15 +170,14 @@ func (p *probeState) set(o ProbeOptions) (uint64, bool) {
 	}
 	p.opts = o
 	p.gen++
-	close(p.changed)
-	p.changed = make(chan struct{})
+	p.genCancel()
+	p.newGenCtx()
 	return p.gen, true
 }
 
 // Probe 回傳目前的探測設定
 func (c Config) Probe() ProbeOptions {
-	o, _, _ := c.probe.get()
-	return o
+	return c.probe.snapshot().opts
 }
 
 // SetProbe 在執行中變更封包大小或 DF：worker 會以新設定重建探測 session，
