@@ -10,12 +10,12 @@ import (
 	"time"
 )
 
-// probeTimeout 是未明確設定 timeout 時的單次探測逾時：clamp(interval, 1s, 5s)，native 與 fallback 共用
+// probeTimeout is the per-probe timeout when none is set: clamp(interval, 1s, 5s), shared by native and fallback.
 func probeTimeout(interval time.Duration) time.Duration {
 	return min(max(interval, time.Second), 5*time.Second)
 }
 
-// sleepCtx 等待 d；ctx 先被取消時回傳 false
+// sleepCtx waits d; returns false if ctx is cancelled first.
 func sleepCtx(ctx context.Context, d time.Duration) bool {
 	t := time.NewTimer(d)
 	defer t.Stop()
@@ -27,26 +27,26 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// randOffset 讓各目標的發送時間錯開
+// randOffset staggers targets' send times.
 func randOffset(interval time.Duration) time.Duration {
-	// #nosec G404 -- 只用於錯開時間，不涉及安全
+	// #nosec G404 -- only used to stagger timing, not security-sensitive
 	return time.Duration(rand.Float64() * float64(interval))
 }
 
-// staggerDelay 回傳 [0, bound) 的錯開延遲；可於測試替換（會在多個 worker goroutine 中同時呼叫）
+// staggerDelay returns a stagger delay in [0, bound); replaceable in tests (called concurrently from many worker goroutines).
 var staggerDelay = randOffset
 
-// staggerBound 是錯開的上限：min(間隔, 1s)。錯開 interval 全長的話，5 分鐘間隔下要等到 5 分鐘才有結果
+// staggerBound caps the stagger: min(interval, 1s). Staggering over a full 5-minute interval would delay the first result by 5 minutes.
 func staggerBound(interval time.Duration) time.Duration {
 	return min(interval, time.Second)
 }
 
-// staggerWait 在（重新）建立探測 session 之前等待一段隨機延遲（上限 staggerBound(目前的間隔)），
-// 讓各目標不會在同一刻送出：起始時、以及設定變更（SetInterval、SetProbe）後所有 worker 同時重建時，
-// 否則每個新 session 都立即送出第一個探測，一次湧出的封包可能被限制 ICMP 速率的路由器丟掉，顯示成假的丟包。
+// staggerWait waits a random delay (up to staggerBound(current interval)) before (re)creating a probe session,
+// so targets don't send at the same instant: at start, and when a config change (SetInterval, SetProbe) rebuilds all workers at once.
+// Otherwise every new session sends its first probe immediately, and the burst can be dropped by ICMP rate-limiting routers, showing as false loss.
 //
-// 等待中設定再次變更時，以最新的間隔重新抽一次延遲；所以按住 i／p 連續變更時，不會每按一次就多送一個探測。
-// ctx 取消時立即回傳 false。
+// If the config changes again while waiting, the delay is redrawn with the latest interval, so holding i/p doesn't send an extra probe per keypress.
+// Returns false immediately on ctx cancel.
 func staggerWait(ctx context.Context, probe *probeState) bool {
 	for {
 		cur := probe.snapshot()
@@ -72,10 +72,10 @@ type worker struct {
 	probe  *probeState
 }
 
-// runDevice 是一個目標的 worker：補齊位址或名稱後交給 deviceWorker，直到 ctx 取消。
-//   - 只寫 ip：立即開始探測；名稱由 fillNameByPTR 在另一個 goroutine 反解，不延遲第一個探測。
-//   - host 或只寫 name：解析成功才開始探測（失敗時以退避重試），之後每 dnsRefresh 重新解析一次，
-//     目前位址不在答案中（輪替順序不算）時改探測新的優先位址（preferIPv4），見 followAddress。
+// runDevice is one target's worker: it fills in the address or name, then hands off to deviceWorker until ctx is cancelled.
+//   - ip only: probing starts at once; fillNameByPTR reverse-resolves the name in another goroutine without delaying the first probe.
+//   - host or name only: probing starts after a successful resolve (retrying with backoff on failure), then re-resolves every dnsRefresh;
+//     when the current address is absent from the answer (rotation doesn't count) it probes the new preferred address (preferIPv4); see followAddress.
 //
 // The address is parsed into a netip.Addr here, once; the probe paths below never re-parse it.
 func (w worker) runDevice(ctx context.Context) {
@@ -90,9 +90,9 @@ func (w worker) runDevice(ctx context.Context) {
 		if err != nil {
 			return
 		}
-		d.setResolved(ip) // 位址已知：標記等待第一個回覆（LoadConfig 也已設定，未經它建立的 Device 靠這裡）
+		d.setResolved(ip) // address known: mark as waiting for the first reply (LoadConfig also sets it; Devices built without it rely on this)
 		if name == "" {
-			// 等反解結束才返回，讓 Config.Start 的 wait 涵蓋它；反解有 ctx 與逾時，最多多等 reverseLookupTimeout
+			// wait for the lookup so Config.Start's wait covers it; it has ctx and a timeout, so at most reverseLookupTimeout extra
 			var wg sync.WaitGroup
 			wg.Go(func() { fillNameByPTR(ctx, d, ip) })
 			defer wg.Wait()
@@ -102,7 +102,7 @@ func (w worker) runDevice(ctx context.Context) {
 	}
 
 	if host == "" {
-		host = name // 只寫 name 時，name 本身就是要解析的主機名稱
+		host = name // with name only, the name itself is the host to resolve
 	}
 	addr, ok := resolveUntilOK(ctx, d, host)
 	if !ok {
@@ -111,22 +111,22 @@ func (w worker) runDevice(ctx context.Context) {
 	followAddress(ctx, d, host, addr, w.deviceWorker)
 }
 
-// deviceWorker 先試 native，不可用時改走系統 ping。探測設定（SetProbe）變更時，
-// 兩條路徑都會結束目前的 session，回到這裡以新設定重新開始；fallback 也會先重試 native，
-// 因為新設定可能讓 native 又能使用（例如 FreeBSD 等 pro-bing 不支援 DF 的系統關掉 DF）。
-// 只有間隔變更（SetInterval）時，native 同樣回到這裡以新間隔重建 session，fallback 則留在原地，
-// 從下一輪起改用新間隔（間隔不影響 native 能否使用）。
-// 起始與每次重建前都先以 staggerWait 錯開，避免所有目標在同一刻送出。
+// deviceWorker tries native first and falls back to the system ping. When the probe config (SetProbe) changes,
+// both paths end the current session and return here to restart with the new config; fallback also retries native first,
+// since the new config may make native usable again (e.g. turning off DF on FreeBSD, where pro-bing doesn't support DF).
+// On an interval-only change (SetInterval) native likewise returns here to rebuild the session, while fallback stays put
+// and uses the new interval from the next round (the interval doesn't affect whether native works).
+// Before the first start and every rebuild it staggers via staggerWait so targets don't all send at once.
 //
 // The interval is read from probe on every session build and every fallback round.
 //
-// native 暫時失敗（nativeFailed，例如開機、VPN 重連或喚醒時網路還沒好，第一個封包就送不出去）時，
-// fallback 跑一段時間後回到這裡重試 native，間隔從 nativeRetryMin 起倍增到 nativeRetryMax（issue #18）；
-// 開不了 socket 等長期無法使用的情況（nativeUnavailable）不重試，直到探測設定變更。
+// When native fails transiently (nativeFailed, e.g. the network isn't up yet at boot, VPN reconnect or wake, so the first packet can't be sent),
+// fallback runs a while then returns here to retry native, with the interval doubling from nativeRetryMin to nativeRetryMax (issue #18);
+// long-term failures such as being unable to open a socket (nativeUnavailable) are not retried until the probe config changes.
 func (w worker) deviceWorker(ctx context.Context, addr netip.Addr) {
-	var retry time.Duration // fallback 多久後重試 native；0 表示不重試
+	var retry time.Duration // how long before fallback retries native; 0 means no retry
 	for {
-		// 起始與每次重建前都錯開（見 staggerWait）
+		// stagger at start and before every rebuild (see staggerWait)
 		if !staggerWait(ctx, w.probe) {
 			return
 		}
@@ -141,7 +141,7 @@ func (w worker) deviceWorker(ctx context.Context, addr netip.Addr) {
 			retry = 0
 		case nativeFailed:
 			if time.Since(started) >= nativeRetryMax {
-				retry = 0 // native 曾正常運作一段時間才停，退避從頭開始
+				retry = 0 // native ran normally for a while before stopping, so backoff restarts
 			}
 			retry = nextNativeRetry(retry)
 		}
@@ -155,13 +155,13 @@ func (w worker) deviceWorker(ctx context.Context, addr netip.Addr) {
 	}
 }
 
-// native 暫時失敗後，fallback 重試 native 的退避範圍。重試的代價只是開一個 socket、送一個封包。
+// Backoff range for fallback retrying native after a transient failure; a retry only costs one socket and one packet.
 const (
 	nativeRetryMin = 30 * time.Second
 	nativeRetryMax = 2 * time.Minute
 )
 
-// nextNativeRetry 回傳下一次重試 native 的等待時間：nativeRetryMin 起倍增，上限 nativeRetryMax
+// nextNativeRetry returns the next wait before retrying native: doubling from nativeRetryMin, capped at nativeRetryMax.
 func nextNativeRetry(cur time.Duration) time.Duration {
 	if cur < nativeRetryMin {
 		return nativeRetryMin
@@ -172,17 +172,17 @@ func nextNativeRetry(cur time.Duration) time.Duration {
 type waitResult int
 
 const (
-	waitDone         waitResult = iota // 等待結束，該送下一個探測了
-	waitCanceled                       // ctx 取消
-	waitProbeChanged                   // 探測設定（gen）已變更
+	waitDone         waitResult = iota // wait finished; time to send the next probe
+	waitCanceled                       // ctx cancelled
+	waitProbeChanged                   // probe config (gen) changed
 )
 
-// waitNext 等到下一輪的時間：從 start 起算一個間隔（扣掉 ping 已花的時間）再乘上 jitter 係數。
-// 等待中只有間隔變更時，以新間隔重新計算剩餘時間：調短會提早送出、調長會延後，
-// 不必等完舊間隔（從 10s 調成 1s 時不會再卡 10 秒）。
+// waitNext waits until the next round: one interval from start (minus time the ping already took) times the jitter factor.
+// If only the interval changes during the wait, the remaining time is recomputed with the new interval: shortening sends earlier,
+// lengthening delays, without finishing the old interval (10s to 1s no longer stalls 10 more seconds).
 //
-// 調短後本輪已經逾期時不立即送出，而是再等 staggerDelay(staggerBound(新間隔))：各目標本輪開始的
-// 時間雖已錯開，但從 10s 調成 1s 時大多數目標都已逾期，立即送出會在變更當下一起湧出（同 staggerWait）。
+// If shortening leaves this round already overdue, don't send immediately but wait staggerDelay(staggerBound(new interval)): targets' round starts
+// were staggered, but going from 10s to 1s makes most of them overdue, and sending at once would burst at the moment of the change (same as staggerWait).
 func (w worker) waitNext(ctx context.Context, epoch uint64, start time.Time, factor float64) waitResult {
 	for changed := false; ; changed = true {
 		cur := w.probe.snapshot()

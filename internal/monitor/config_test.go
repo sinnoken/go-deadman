@@ -27,7 +27,7 @@ func TestLoadConfigPresets(t *testing.T) {
 	}
 }
 
-// 專題 preset 的目標數上限；總覽 internet 與區網範本 tasks 不受限
+// Target cap for topic presets; the internet overview and the tasks LAN template are exempt.
 const maxThemedTargets = 16
 
 func checkPresetContent(t *testing.T, name string, cfg Config) {
@@ -120,9 +120,9 @@ devices:
 		t.Errorf("host-only name = %q", d.Name)
 	}
 	for _, bad := range []string{
-		`devices: [{name: x, ip: 192.0.2.1, host: x.example}]`, // ip 與 host 擇一
-		`devices: [{name: "---", host: x.example}]`,            // 分隔列不可帶目標
-		`devices: [{host: "---"}]`,                             // 分隔列不可寫在 host
+		`devices: [{name: x, ip: 192.0.2.1, host: x.example}]`, // ip or host, not both
+		`devices: [{name: "---", host: x.example}]`,            // a separator cannot have a target
+		`devices: [{host: "---"}]`,                             // a separator cannot be written in host
 		`devices: [{name: "---", ip: 192.0.2.1}]`,
 	} {
 		if _, err := LoadConfig([]byte(bad)); err == nil {
@@ -239,7 +239,7 @@ devices:
 	}
 }
 
-// 執行期欄位（yaml:"-"）不能由設定檔寫入：loss: 之類的鍵視為未知，也不會改到 Device.Loss
+// Runtime fields (yaml:"-") cannot be set from a config file: keys like loss: are unknown and must not touch Device.Loss.
 func TestRuntimeFieldsNotConfigurable(t *testing.T) {
 	data := []byte("devices:\n  - name: a\n    ip: 192.0.2.1\n    loss: 5\n    snt: 9\n    history: [1]\n")
 	got := UnknownKeys(data)

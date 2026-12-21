@@ -1,4 +1,4 @@
-// Package monitor 負責設定載入、ping worker 與每個目標的統計。
+// Package monitor loads configuration, runs ping workers and keeps per-target statistics.
 package monitor
 
 import (
@@ -22,29 +22,29 @@ const (
 	minInterval     = 100 * time.Millisecond
 	separatorName   = "---"
 
-	// DefaultPalette 是未指定 palette 時的延遲配色
+	// DefaultPalette is the latency palette used when none is set.
 	DefaultPalette = "relative"
 )
 
-// Palettes 是可用的延遲配色，依畫面上 c 鍵循環的順序排列
+// Palettes lists the latency palettes in the order the c key cycles them.
 var Palettes = []string{"relative", "classic", "colorblind"}
 
-// Config 是一份 preset 或 -config 檔的內容；由 LoadConfig 解析並驗證
+// Config is the content of a preset or -config file, parsed and validated by LoadConfig.
 type Config struct {
-	Description string    `yaml:"description"` // 選填；-list-presets 顯示用
+	Description string    `yaml:"description"` // optional; shown by -list-presets
 	Interval    string    `yaml:"interval"`
 	Jitter      float64   `yaml:"jitter"`
-	Palette     string    `yaml:"palette"` // 延遲配色：relative（預設）、classic、colorblind
-	Timeout     string    `yaml:"timeout"` // 判定丟包的逾時；空白表示 clamp(interval, 1s, 5s)
-	Size        int       `yaml:"size"`    // ICMP payload 位元組數；0 表示 DefaultSize
-	DF          bool      `yaml:"df"`      // 不可分段
+	Palette     string    `yaml:"palette"` // latency palette: relative (default), classic, colorblind
+	Timeout     string    `yaml:"timeout"` // loss timeout; empty means clamp(interval, 1s, 5s)
+	Size        int       `yaml:"size"`    // ICMP payload bytes; 0 means DefaultSize
+	DF          bool      `yaml:"df"`      // don't fragment
 	Devices     []*Device `yaml:"devices"`
 
 	probe *probeState // runtime probe settings and interval; Interval, Timeout, Size and DF are only the initial values
 }
 
-// LoadConfig 解析 YAML、套用預設值並驗證；通過後每個 Device 都已可交給 worker。
-// 未知的鍵會被忽略；-config 由呼叫端以 UnknownKeys 列出並警告。
+// LoadConfig parses YAML, applies defaults and validates; every Device is ready for a worker afterwards.
+// Unknown keys are ignored; the caller lists them with UnknownKeys for -config.
 func LoadConfig(data []byte) (Config, error) {
 	var cfg Config
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
@@ -107,7 +107,7 @@ func LoadConfig(data []byte) (Config, error) {
 				return cfg, fmt.Errorf("device %d is a separator (%q) and cannot have ip or host", i+1, separatorName)
 			}
 			d.isSep = true
-			// "--- Tier-1 backbone" 的群組名稱是 "Tier-1 backbone"；只寫 "---" 則沒有名稱
+			// "--- Tier-1 backbone" has the group name "Tier-1 backbone"; a bare "---" has none.
 			d.sepLabel = strings.TrimSpace(strings.TrimLeft(d.Name, "-"))
 			continue
 		}
@@ -128,8 +128,8 @@ func LoadConfig(data []byte) (Config, error) {
 	return cfg, nil
 }
 
-// Start 為每個非分隔列的目標啟動一個 worker goroutine；ctx 取消後 worker 會停止
-// （含 pinger 與系統 ping 子行程），回傳的 wait 會等到全部 worker 結束。
+// Start launches one worker goroutine per non-separator target; workers stop on ctx cancel
+// (including the pinger and system-ping child); the returned wait blocks until all have exited.
 func (c Config) Start(ctx context.Context) (wait func()) {
 	var wg sync.WaitGroup
 	for _, d := range c.Devices {
@@ -140,21 +140,21 @@ func (c Config) Start(ctx context.Context) (wait func()) {
 	return wg.Wait
 }
 
-// isSeparatorName：三個以上的 "-"，可再接空白與群組名稱（"---"、"--- Cloud edge"）。
-// "---router" 這類以連字號開頭的一般名稱不算，避免既有設定被誤判成分隔列。
+// isSeparatorName: three or more "-", optionally followed by a space and a group name ("---", "--- Cloud edge").
+// Plain names that merely start with a hyphen, such as "---router", do not count, so existing configs aren't misread.
 func isSeparatorName(name string) bool {
 	rest := strings.TrimLeft(name, "-")
 	return len(name)-len(rest) >= len(separatorName) && (rest == "" || rest[0] == ' ' || rest[0] == '\t')
 }
 
-// configKeys、deviceKeys 是 Config 與 Device 由 yaml 標籤認得的鍵，供 UnknownKeys 比對；
-// 從標籤取得，新增欄位時不必另外維護清單
+// configKeys and deviceKeys are the keys Config and Device accept by yaml tag, for UnknownKeys;
+// derived from tags so new fields need no separate list.
 var (
 	configKeys = yamlKeys(reflect.TypeFor[Config]())
 	deviceKeys = yamlKeys(reflect.TypeFor[Device]())
 )
 
-// yamlKeys 回傳 t 中帶 yaml 標籤的欄位名稱
+// yamlKeys returns the yaml-tagged field names of t.
 func yamlKeys(t reflect.Type) map[string]bool {
 	keys := map[string]bool{}
 	for i := range t.NumField() {
@@ -165,14 +165,14 @@ func yamlKeys(t reflect.Type) map[string]bool {
 	return keys
 }
 
-// UnknownKey 是設定檔中 LoadConfig 不認得、會被忽略的鍵（例如拼錯的 intervall:）
+// UnknownKey is a key LoadConfig doesn't recognise and ignores (e.g. a typo such as intervall:).
 type UnknownKey struct {
 	Key    string
-	Line   int // 1 起算的行號
-	Device int // 在第幾個 device 之下（1 起算）；0 表示頂層
+	Line   int // 1-based line number
+	Device int // 1-based device index; 0 means top level
 }
 
-// String 回傳給使用者看的描述，例如 "intervall (line 2)"、"hostname (device 3, line 9)"
+// String returns the user-facing description, e.g. "intervall (line 2)", "hostname (device 3, line 9)".
 func (k UnknownKey) String() string {
 	if k.Device > 0 {
 		return fmt.Sprintf("%s (device %d, line %d)", k.Key, k.Device, k.Line)
@@ -180,9 +180,9 @@ func (k UnknownKey) String() string {
 	return fmt.Sprintf("%s (line %d)", k.Key, k.Line)
 }
 
-// UnknownKeys 依出現順序列出 data 頂層與 devices 各項中不認得的鍵。LoadConfig 會靜默忽略它們，
-// 所以使用者的 -config 檔由呼叫端以此警告；內嵌 preset 另由 presets/rules_test.go 嚴格檢查。
-// YAML 無法解析時回傳 nil，錯誤留給 LoadConfig 回報。合併鍵 << 不展開檢查。
+// UnknownKeys lists unknown keys in the top level and each device, in order of appearance. LoadConfig ignores them silently,
+// so the caller warns about a user's -config file; embedded presets are checked strictly by presets/rules_test.go.
+// Returns nil on a YAML parse error (LoadConfig reports it). Merge keys (<<) are not expanded.
 func UnknownKeys(data []byte) []UnknownKey {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil || len(doc.Content) == 0 {
@@ -206,7 +206,7 @@ func UnknownKeys(data []byte) []UnknownKey {
 	return out
 }
 
-// eachKey 對 mapping 節點的每一組鍵值呼叫 fn，略過合併鍵 <<；n 不是 mapping 時不做事
+// eachKey calls fn for every key/value pair of a mapping node, skipping merge keys (<<); no-op if n is not a mapping.
 func eachKey(n *yaml.Node, fn func(k, v *yaml.Node)) {
 	if n.Kind != yaml.MappingNode {
 		return
