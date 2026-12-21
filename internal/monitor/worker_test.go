@@ -335,7 +335,7 @@ func TestRunDeviceInvalidIPReturns(t *testing.T) {
 	}
 }
 
-// The timeout fallback passes to the system ping is clamp(interval, 1s, 5s), same as native
+// Fallback passes the system ping the same timeout as native: clamp(interval, 1s, 5s)
 func TestFallbackPingTimeout(t *testing.T) {
 	for _, c := range []struct {
 		interval, want time.Duration
