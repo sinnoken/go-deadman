@@ -13,10 +13,10 @@ import (
 	"time"
 )
 
-// issue #18：改走系統 ping 之後定期重試 native。與 worker_test.go 相同，seam 一律在外層 t 替換。
+// issue #18: after switching to the system ping, native is retried periodically. As in worker_test.go, seams are always replaced on the outer t.
 
-// failingSession 的 Run 在 after 之後回傳 err（after 為 0 時立即回傳），在那之前被 Stop 則回傳 nil；
-// 不送出任何探測
+// failingSession's Run returns err after after (immediately when after is 0), and nil if stopped before that;
+// it sends no probes.
 type failingSession struct {
 	after time.Duration
 	err   error
@@ -40,8 +40,8 @@ func (f *failingSession) Run() error {
 
 func (f *failingSession) Stop() { f.once.Do(func() { close(f.stop) }) }
 
-// useNumberedSessions 替換 newEchoSession：第 i 個（從 0 起算）session 由 build 建立；
-// 回傳目前已建立的各 session 的建立時間
+// useNumberedSessions replaces newEchoSession: the i-th session (from 0) is built by build;
+// returns the creation times of the sessions created so far.
 func useNumberedSessions(t *testing.T, build func(i int, interval time.Duration, h echoHandlers) echoSession) (created func() []time.Time) {
 	t.Helper()
 	var mu sync.Mutex
@@ -60,8 +60,8 @@ func useNumberedSessions(t *testing.T, build func(i int, interval time.Duration,
 	}
 }
 
-// checkSessionTimes 檢查各 session 的建立時間（相對於 start）。重試在到期後的下一輪 fallback 才進行，
-// 每次最多晚一輪（間隔 100ms、jitter 10%），所以第 i 個 session 最多累計晚 i×200ms
+// checkSessionTimes checks session creation times (relative to start). A retry happens in the fallback round after it falls due,
+// at most one round late each time (interval 100ms, jitter 10%), so the i-th session is at most i*200ms late in total.
 func checkSessionTimes(t *testing.T, start time.Time, got []time.Time, want []time.Duration) {
 	t.Helper()
 	if len(got) != len(want) {
@@ -107,8 +107,8 @@ func TestNextNativeRetry(t *testing.T) {
 	}
 }
 
-// native 第一次暫時失敗（例如網路還沒好，第一個封包就送不出去）時先改走系統 ping，
-// nativeRetryMin 之後重試 native；成功就留在 native，不需要 SetProbe
+// When native first fails transiently (e.g. the network isn't up and the first packet can't be sent), switch to the system ping,
+// retry native after nativeRetryMin; on success stay on native, no SetProbe needed.
 func TestNativeRetriedAfterTransientFailure(t *testing.T) {
 	noStagger(t)
 	unreachable := &net.OpError{Op: "write", Net: "udp4", Err: errors.New("network is unreachable")}
@@ -141,7 +141,7 @@ func TestNativeRetriedAfterTransientFailure(t *testing.T) {
 	})
 }
 
-// 暫時失敗一再發生時，重試間隔從 nativeRetryMin 倍增到 nativeRetryMax，其間持續以系統 ping 探測
+// With repeated transient failures the retry interval doubles from nativeRetryMin to nativeRetryMax, probing with the system ping meanwhile.
 func TestNativeRetryBacksOff(t *testing.T) {
 	noStagger(t)
 	created := useNumberedSessions(t, func(int, time.Duration, echoHandlers) echoSession {
@@ -155,7 +155,7 @@ func TestNativeRetryBacksOff(t *testing.T) {
 		goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(testInterval)}.deviceWorker(ctx, testAddr) })
 
 		advance(12 * time.Minute)
-		// 重試間隔 30s、60s、120s、120s……
+		// retry intervals 30s, 60s, 120s, 120s, ...
 		checkSessionTimes(t, start, created(), []time.Duration{
 			0, 30 * time.Second, 90 * time.Second, 210 * time.Second,
 			330 * time.Second, 450 * time.Second, 570 * time.Second, 690 * time.Second,
@@ -166,13 +166,13 @@ func TestNativeRetryBacksOff(t *testing.T) {
 	})
 }
 
-// native 正常運作超過 nativeRetryMax 才停止時，退避從 nativeRetryMin 重新開始
+// If native ran normally past nativeRetryMax before stopping, backoff restarts from nativeRetryMin.
 func TestNativeRetryResetsAfterLongRun(t *testing.T) {
 	noStagger(t)
 	created := useNumberedSessions(t, func(i int, _ time.Duration, _ echoHandlers) echoSession {
 		s := &failingSession{err: errors.New("recvfrom: network is down"), stop: make(chan struct{})}
 		if i == 1 {
-			s.after = 3 * time.Minute // 第二個 session 跑了 3 分鐘才停
+			s.after = 3 * time.Minute // the second session ran 3 minutes before stopping
 		}
 		return s
 	})
@@ -184,15 +184,15 @@ func TestNativeRetryResetsAfterLongRun(t *testing.T) {
 		goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(testInterval)}.deviceWorker(ctx, testAddr) })
 
 		advance(5*time.Minute + 30*time.Second)
-		// 0s 失敗 → 30s 重試、跑到 210s 才停 → 退避重設，240s 重試 → 失敗，60s 後（300s）再試。
-		// 沒有重設的話會是 270s、390s
+		// fails at 0s → retry at 30s, runs until 210s → backoff resets, retry at 240s → fails, retry again 60s later (300s).
+		// Without the reset it would be 270s, 390s.
 		checkSessionTimes(t, start, created(), []time.Duration{
 			0, 30 * time.Second, 240 * time.Second, 300 * time.Second,
 		})
 	})
 }
 
-// 開不了 socket（沒有權限）是長期的，不重試 native，一直用系統 ping
+// Being unable to open a socket (no privileges) is permanent: native isn't retried and the system ping is used throughout.
 func TestNativePermanentFailureNotRetried(t *testing.T) {
 	for name, err := range map[string]error{
 		"datagram socket": os.NewSyscallError("socket", errors.New("permission denied")),

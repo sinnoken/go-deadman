@@ -12,10 +12,10 @@ import (
 )
 
 // ---------------------------------------------------------
-// DNS 解析：名稱解析失敗時以退避方式持續重試
+// DNS resolution: retry with backoff while name resolution fails.
 // ---------------------------------------------------------
 
-// 可於測試替換
+// replaceable in tests
 var (
 	dnsRetryMin = 5 * time.Second
 	dnsRetryMax = 60 * time.Second
@@ -26,9 +26,9 @@ var (
 	lookupAddr = net.DefaultResolver.LookupAddr
 )
 
-// preferIPv4 從解析結果挑第一個 IPv4，沒有才用第一筆。
-// IPv6 在 Windows 一般權限下沒有 native 路徑（只能退回系統 ping），且不少網路沒有 IPv6，
-// 所以名稱解析的目標優先走 IPv4；要測 IPv6 請在設定中直接寫 IPv6 位址。
+// preferIPv4 picks the first IPv4 from the results, falling back to the first entry.
+// IPv6 has no native path on Windows without elevation (only the system ping), and many networks lack IPv6,
+// so resolved names prefer IPv4; to test IPv6 write the IPv6 address directly in the config.
 func preferIPv4(ips []net.IP) net.IP {
 	for _, ip := range ips {
 		if ip.To4() != nil {
@@ -52,16 +52,16 @@ func nextBackoff(cur time.Duration) time.Duration {
 	return min(cur*2, dnsRetryMax)
 }
 
-// reverseLookupTimeout 是反解補名稱的上限。不少網路對私有網段的 PTR 查詢不回應，
-// 系統解析器要等很久才放棄；反解只影響顯示名稱，不值得等那麼久
+// reverseLookupTimeout caps the reverse lookup used to fill in a name. Many networks don't answer PTR queries for private ranges,
+// and the system resolver waits a long time to give up; the name is display-only, so it isn't worth waiting.
 const reverseLookupTimeout = 2 * time.Second
 
-// dnsRefresh 是名稱解析的目標（host 或只寫 name）重新解析的間隔；可於測試替換。
-// 服務類目標靠 DNS 挑最近的節點，CDN／anycast 的紀錄在長時間執行中可能改變（issue #22）。
+// dnsRefresh is how often targets given by name (host or name only) are re-resolved; replaceable in tests.
+// Service targets rely on DNS to pick the nearest node, and CDN/anycast records can change during a long run (issue #22).
 var dnsRefresh = 5 * time.Minute
 
-// fillNameByPTR 以反解取得只寫 ip 的目標的顯示名稱；失敗或逾時（reverseLookupTimeout）時用 IP 本身。
-// 反解期間名稱為空，畫面顯示 resolving...，探測則已照常進行。
+// fillNameByPTR fills the display name of an ip-only target by reverse lookup; on failure or timeout (reverseLookupTimeout) the IP itself is used.
+// The name is empty meanwhile (the UI shows resolving...) and probing already runs.
 func fillNameByPTR(ctx context.Context, d *Device, ip string) {
 	lctx, cancel := context.WithTimeout(ctx, reverseLookupTimeout)
 	defer cancel()
@@ -72,8 +72,8 @@ func fillNameByPTR(ctx context.Context, d *Device, ip string) {
 	d.setName(name)
 }
 
-// resolveUntilOK 解析 host 直到成功，回傳優先的位址；失敗時標記 DNSFail 並以退避重試。
-// ctx 取消時回傳 false。
+// resolveUntilOK resolves host until it succeeds and returns the preferred address; on failure it sets DNSFail and retries with backoff.
+// Returns false when ctx is cancelled.
 func resolveUntilOK(ctx context.Context, d *Device, host string) (netip.Addr, bool) {
 	var backoff time.Duration
 	for {
@@ -91,13 +91,13 @@ func resolveUntilOK(ctx context.Context, d *Device, host string) (netip.Addr, bo
 	}
 }
 
-// followAddress 以 run 探測 addr，同時每 dnsRefresh 重新解析 host；優先位址改變時，取消 run、
-// 更新 ADDRESS，再以 run 探測新位址（deviceWorker 會先錯開再建立 session）。
+// followAddress probes addr with run while re-resolving host every dnsRefresh; when the preferred address changes it cancels run,
+// updates ADDRESS and runs again on the new address (deviceWorker staggers first, then creates the session).
 //
-// 換位址時統計不重設、epoch 不變：同一個服務換了節點仍是同一個目標，RTT 的變化本身就是
-// 使用者想看到的；舊 session 停止時仍在途的探測依 runNative／fallbackWorker 的規則丟棄或計入。
-// 重新解析失敗或沒有結果時繼續探測原本的位址，不標記 DNSFail（位址仍可能有效），下一輪再試。
-// run 只在 ctx 取消時返回；ctx 取消後 followAddress 等 run 結束才返回。
+// Stats are not reset and the epoch is unchanged on a switch: the same service on another node is still the same target, and the RTT change is
+// exactly what the user wants to see; probes in flight when the old session stops are dropped or counted per the runNative/fallbackWorker rules.
+// If re-resolution fails or returns nothing, keep probing the current address without setting DNSFail (it may still be valid) and retry next round.
+// run returns only when ctx is cancelled; after cancellation followAddress waits for run to finish before returning.
 func followAddress(ctx context.Context, d *Device, host string, addr netip.Addr, run func(ctx context.Context, addr netip.Addr)) {
 	for {
 		rctx, cancel := context.WithCancel(ctx)
@@ -117,9 +117,9 @@ func followAddress(ctx context.Context, d *Device, host string, addr netip.Addr,
 	}
 }
 
-// waitAddressChange 每 dnsRefresh 重新解析 host，直到目前的 addr 不在答案中時回傳新的優先位址
-// （解析器會輪替多筆 A 記錄，只是順序變動不算位址改變）；
-// ctx 取消時回傳零值 netip.Addr
+// waitAddressChange re-resolves host every dnsRefresh until the current addr is absent from the answer, then returns the new preferred address
+// (resolvers rotate multiple A records; a mere reordering is not a change);
+// returns the zero netip.Addr when ctx is cancelled.
 func waitAddressChange(ctx context.Context, host string, addr netip.Addr) netip.Addr {
 	for {
 		if !sleepCtx(ctx, dnsRefresh) {

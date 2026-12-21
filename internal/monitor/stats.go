@@ -5,44 +5,44 @@ import (
 	"sync"
 )
 
-// 歷史與統計視窗的大小
+// History and statistics window sizes.
 const (
-	HistSize   = 100 // sparkline 歷史筆數
-	WindowSize = 50  // AvgRTT、Jitter 與 WindowLossRate 的滑動視窗大小
+	HistSize   = 100 // sparkline history length
+	WindowSize = 50  // sliding window for AvgRTT, Jitter and WindowLossRate
 )
 
-// 編譯期檢查 HistSize >= WindowSize（否則陣列長度為負，無法編譯）；WindowLossRate 依賴此條件
+// Compile-time check that HistSize >= WindowSize (otherwise the array length is negative); WindowLossRate relies on it.
 var _ [HistSize - WindowSize]struct{}
 
-// Heartbeat 是一次已結算的探測；如何畫成 sparkline 由 UI 決定
+// Heartbeat is one settled probe; how it is drawn as a sparkline is up to the UI.
 type Heartbeat struct {
-	RTT     float64 // 毫秒；Success 為 false 時無意義
+	RTT     float64 // milliseconds; meaningless unless Success
 	Success bool
 }
 
-// Device 是一個監控目標（或分隔列）：YAML 設定欄位加上 worker 寫入的統計，
-// 統計欄位一律經 mu 存取，畫面透過 Snapshot 讀取
+// Device is one monitored target (or separator): YAML config fields plus statistics written by the worker.
+// Statistics are always accessed under mu; the UI reads them through Snapshot.
 type Device struct {
-	mu   sync.RWMutex // 讀寫鎖，分離「資料更新」與「畫面渲染」
+	mu   sync.RWMutex // separates data updates from rendering
 	Name string       `yaml:"name"`
 	IP   string       `yaml:"ip"`
-	Host string       `yaml:"host"` // 要解析的主機名稱；有它時 Name 只當顯示名稱，與 IP 擇一
+	Host string       `yaml:"host"` // hostname to resolve; when set, Name is display-only; mutually exclusive with IP
 
-	isSep    bool   // 分隔列；由 LoadConfig 在 worker 啟動前設定，之後不再變動
-	sepLabel string // 分隔列的群組名稱（可為空）；同 isSep 只在啟動前寫入
+	isSep    bool   // separator row; set by LoadConfig before workers start, read-only afterwards
+	sepLabel string // separator group name (may be empty); written only before start, like isSep
 
 	Loss     int     `yaml:"-"`
-	Snt      int     `yaml:"-"` // 已結算（成功或逾時）的探測數，也是 LossRate 的分母
+	Snt      int     `yaml:"-"` // settled (success or timeout) probes; the LossRate denominator
 	LossRate float64 `yaml:"-"`
 
-	LastRTT float64 `yaml:"-"` // 最近一次「成功」的 RTT
-	LastOK  bool    `yaml:"-"` // 最近一次探測是否成功
+	LastRTT float64 `yaml:"-"` // RTT of the latest successful probe
+	LastOK  bool    `yaml:"-"` // whether the latest probe succeeded
 
-	Window    []float64 `yaml:"-"` // 最近 WindowSize 筆成功 RTT
-	WindowSum float64   `yaml:"-"` // 增量維護，AvgRTT 為 O(1)
+	Window    []float64 `yaml:"-"` // last WindowSize successful RTTs
+	WindowSum float64   `yaml:"-"` // maintained incrementally so AvgRTT is O(1)
 	AvgRTT    float64   `yaml:"-"`
 
-	JitWindow []float64 `yaml:"-"` // 最近 WindowSize 筆相鄰成功 RTT 差值
+	JitWindow []float64 `yaml:"-"` // last WindowSize differences between adjacent successful RTTs
 	JitSum    float64   `yaml:"-"`
 	Jitter    float64   `yaml:"-"`
 	prevRTT   float64
@@ -56,27 +56,27 @@ type Device struct {
 	Native  bool `yaml:"-"`
 	DNSFail bool `yaml:"-"`
 
-	FragNeeded bool `yaml:"-"` // 最近一次探測因 DF 且封包過大而失敗（需要分段）
+	FragNeeded bool `yaml:"-"` // latest probe failed because DF was set and the packet was too large
 
-	// probeEpoch 在 SetProbe 重設統計時遞增（經 mu 存取）。worker 在建立 session 前讀取，
-	// 結算時經 record 比對：不同代表這筆結果屬於變更前的設定，直接丟棄。
-	// 畫面的 ResetStats 不遞增，維持該處說明的取捨。
+	// probeEpoch increments when SetProbe resets the stats (accessed under mu). A worker reads it before creating a session
+	// and record compares it on settle: a mismatch means the result predates the change and is dropped.
+	// The UI's ResetStats does not bump it, keeping the trade-off described there.
 	probeEpoch uint64
 }
 
-// SeparatorLabel 回傳分隔列的群組名稱（"--- Cloud edge" 為 "Cloud edge"）；
-// 一般目標或未命名的分隔列為空字串。與 IsSeparator 一樣不需加鎖。
+// SeparatorLabel returns the separator's group name ("--- Cloud edge" gives "Cloud edge");
+// empty for ordinary targets or unnamed separators. Lock-free, like IsSeparator.
 func (d *Device) SeparatorLabel() string {
 	return d.sepLabel
 }
 
-// IsSeparator 不需加鎖：isSep 只在 worker 啟動前寫入
+// IsSeparator needs no lock: isSep is written only before workers start.
 func (d *Device) IsSeparator() bool {
 	return d.isSep
 }
 
-// RecordFragNeeded 記錄一次「需要分段但設了 DF」的失敗：計為丟包，並標記 FragNeeded，
-// 讓畫面顯示 FRAG 而不是 FAIL。下一次 UpdateStats 會清除標記。
+// RecordFragNeeded records a "needs fragmentation but DF set" failure: counted as loss and flagged FragNeeded
+// so the UI shows FRAG instead of FAIL. The next UpdateStats clears the flag.
 func (d *Device) RecordFragNeeded(isNative bool) {
 	d.mu.Lock()
 	d.updateLocked(0, false, isNative)
@@ -85,25 +85,25 @@ func (d *Device) RecordFragNeeded(isNative bool) {
 	signalUpdate()
 }
 
-// probeResult 是一次已結算探測的結果種類
+// probeResult is the kind of a settled probe.
 type probeResult int
 
 const (
-	resultLoss       probeResult = iota // 逾時或其他失敗
-	resultOK                            // 有回覆
-	resultFragNeeded                    // 設了 DF 但封包需要分段
+	resultLoss       probeResult = iota // timeout or other failure
+	resultOK                            // reply received
+	resultFragNeeded                    // DF set but the packet needs fragmentation
 )
 
-// epoch 回傳目前的 probeEpoch；worker 在依某份設定建立 session 前讀取
+// epoch returns the current probeEpoch; a worker reads it before creating a session for a config.
 func (d *Device) epoch() uint64 {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return d.probeEpoch
 }
 
-// record 是 worker 的結算入口：epoch 與目前不同（SetProbe 已重設）時丟棄並回傳 false，
-// 否則與 UpdateStats／RecordFragNeeded 走同一段寫入邏輯。比對與寫入在同一次加鎖內完成，
-// 所以舊設定的結果不會在重設之後混進新的統計。
+// record is the worker's settle entry point: if the epoch differs from the current one (SetProbe reset the stats) it drops the result and returns false;
+// otherwise it shares the write path with UpdateStats/RecordFragNeeded. Compare and write happen under one lock,
+// so results from the old config can't leak into the new stats after a reset.
 func (d *Device) record(epoch uint64, res probeResult, rtt float64, isNative bool) bool {
 	d.mu.Lock()
 	if d.probeEpoch != epoch {
@@ -121,13 +121,13 @@ func (d *Device) record(epoch uint64, res probeResult, rtt float64, isNative boo
 	return true
 }
 
-// resetForProbe 是 SetProbe 用的重設：除了 ResetStats 的內容，也把 epoch 設為新設定的版本，
-// 讓舊設定的在途結果失效；以新設定建立、比重設更早送出結果的 session 也會被暫時拒絕，
-// 重設之後就會被接受。
+// resetForProbe is SetProbe's reset: besides what ResetStats clears, it sets the epoch to the new config's generation
+// so in-flight results from the old config are invalidated; a session built from the new config that sends before the reset is also rejected
+// until the reset happens, then accepted.
 //
-// epoch 只會前進：gen 不大於目前的 epoch 時不做事並回傳 false。兩次 SetProbe 交錯時，
-// 較舊版本的重設可能晚於較新版本才到；若照樣把 epoch 設回舊值，worker 以新版本建立的 session
-// 的結果會全被 record 丟棄，該目標就停在 SNT 0（issue #40）。
+// The epoch only moves forward: if gen is not greater than the current epoch it does nothing and returns false. With interleaved SetProbe calls
+// the reset for an older generation may arrive after a newer one; setting the epoch back would make record drop every result from the session
+// the worker built for the newer generation, leaving the target stuck at SNT 0 (issue #40).
 func (d *Device) resetForProbe(gen uint64) bool {
 	d.mu.Lock()
 	if gen <= d.probeEpoch {
@@ -141,7 +141,7 @@ func (d *Device) resetForProbe(gen uint64) bool {
 	return true
 }
 
-// setName 填入反解得到的顯示名稱；設定已給名稱時不覆蓋
+// setName fills in the display name from a reverse lookup; a name given in the config is not overwritten.
 func (d *Device) setName(name string) {
 	d.mu.Lock()
 	if d.Name == "" {
@@ -151,19 +151,19 @@ func (d *Device) setName(name string) {
 	signalUpdate()
 }
 
-// setResolved 記錄目標的位址（設定的 ip、起始解析或重新解析後位址改變），並清除 DNSFail。
-// 統計不重設（見 followAddress）。
+// setResolved records the target's address (configured ip, initial resolution, or a changed re-resolution) and clears DNSFail.
+// Stats are not reset (see followAddress).
 func (d *Device) setResolved(ip string) {
 	d.mu.Lock()
 	d.IP, d.DNSFail = ip, false
 	if d.Snt == 0 {
-		d.Loading = true // 還沒有任何結果：顯示等待第一個回覆的 spinner
+		d.Loading = true // no result yet: show the spinner while waiting for the first reply
 	}
 	d.mu.Unlock()
 	signalUpdate()
 }
 
-// setDNSFail 標記名稱解析失敗；位址清空，畫面顯示 unresolved
+// setDNSFail marks name resolution as failed; the address is cleared and the UI shows unresolved.
 func (d *Device) setDNSFail() {
 	d.mu.Lock()
 	d.IP, d.DNSFail, d.Loading = "", true, false
@@ -171,10 +171,10 @@ func (d *Device) setDNSFail() {
 	signalUpdate()
 }
 
-// ResetStats 清除統計與歷史（丟包、SNT、RTT、平均、jitter、HISTORY），
-// 保留名稱、位址與探測路徑等狀態，供畫面的「重設」使用。
-// 重設當下仍在等待回覆的探測之後結算時會計入新的統計（最多每個目標一筆），
-// 這是刻意的取捨：不必讓兩條 ping 路徑知道重設這件事。
+// ResetStats clears statistics and history (loss, SNT, RTT, average, jitter, HISTORY),
+// keeping name, address and probe-path state, for the UI's reset.
+// A probe still awaiting its reply at reset time is counted in the new stats when it settles (at most one per target);
+// a deliberate trade-off so the two ping paths needn't know about resets.
 func (d *Device) ResetStats() {
 	d.mu.Lock()
 	d.resetLocked()
@@ -182,7 +182,7 @@ func (d *Device) ResetStats() {
 	signalUpdate()
 }
 
-// resetLocked 是 ResetStats 的本體，呼叫端須持有 mu 的寫鎖
+// resetLocked is the body of ResetStats; the caller must hold the write lock on mu.
 func (d *Device) resetLocked() {
 	d.Loss, d.Snt, d.LossRate = 0, 0, 0
 	d.LastRTT, d.LastOK, d.FragNeeded = 0, false, false
@@ -192,11 +192,11 @@ func (d *Device) resetLocked() {
 	d.History, d.HistIdx, d.HistCount = [HistSize]Heartbeat{}, 0, 0
 }
 
-// UpdateStats 是 native 與 fallback 兩條 ping 路徑唯一的結果寫入點，
-// 確保兩者的丟包、平均與 jitter 規則一致。
+// UpdateStats is the only place the native and fallback ping paths write results,
+// so loss, average and jitter follow the same rules in both.
 //
-// jitter 定義為「相鄰兩次成功探測 RTT 差值的平均絕對值」；
-// 中間有丟包時不跨越配對。
+// Jitter is the mean absolute difference between RTTs of adjacent successful probes;
+// pairs are not formed across a loss.
 func (d *Device) UpdateStats(rtt float64, success bool, isNative bool) {
 	d.mu.Lock()
 	d.updateLocked(rtt, success, isNative)
@@ -204,7 +204,7 @@ func (d *Device) UpdateStats(rtt float64, success bool, isNative bool) {
 	signalUpdate()
 }
 
-// updateLocked 是 UpdateStats 的本體，呼叫端須持有 mu 的寫鎖並在解鎖後 signalUpdate
+// updateLocked is the body of UpdateStats; the caller must hold the write lock on mu and call signalUpdate after unlocking.
 func (d *Device) updateLocked(rtt float64, success bool, isNative bool) {
 	d.Native = isNative
 	d.Loading = false
@@ -247,18 +247,18 @@ func (d *Device) updateLocked(rtt float64, success bool, isNative bool) {
 	}
 }
 
-// Snapshot 是 Device 在某一刻的唯讀複本，供畫面渲染使用
+// Snapshot is a read-only copy of a Device at one instant, for rendering.
 type Snapshot struct {
 	Name, IP                          string
 	Loading, Native, DNSFail, LastOK  bool
-	FragNeeded                        bool // 最近一次失敗是「需要分段但設了 DF」
-	HasRTT, HasJitter                 bool // 有成功 RTT／有相鄰成功配對
+	FragNeeded                        bool // latest failure was "needs fragmentation but DF set"
+	HasRTT, HasJitter                 bool // has a successful RTT / has an adjacent successful pair
 	LossRate, LastRTT, AvgRTT, Jitter float64
 	Snt, Loss, HistCount, HistIdx     int
 	History                           [HistSize]Heartbeat
 }
 
-// Snapshot 在讀鎖下複製目前的統計，供畫面渲染使用
+// Snapshot copies the current stats under the read lock, for rendering.
 func (d *Device) Snapshot() Snapshot {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -284,8 +284,8 @@ func (d *Device) Snapshot() Snapshot {
 	}
 }
 
-// WindowLossRate 回傳最近 WindowSize 筆已結算探測的丟包率（百分比）；
-// 尚無探測時為 0。資料取自 History，因此 HistSize 必須不小於 WindowSize。
+// WindowLossRate returns the loss rate (percent) over the last WindowSize settled probes;
+// 0 when there are none. It reads History, so HistSize must be at least WindowSize.
 func (s Snapshot) WindowLossRate() float64 {
 	n := min(s.HistCount, WindowSize)
 	if n == 0 {
@@ -300,13 +300,13 @@ func (s Snapshot) WindowLossRate() float64 {
 	return float64(lost) * 100 / float64(n)
 }
 
-// Recent 回傳倒數第 j 筆歷史（j=1 為最新）
+// Recent returns the j-th most recent history entry (j=1 is the newest).
 func (s Snapshot) Recent(j int) Heartbeat {
 	return s.History[(s.HistIdx-j+HistSize)%HistSize]
 }
 
 // ---------------------------------------------------------
-// 資料變更通知：多次更新合併成一次，供 UI 按需重繪
+// Data-change notification: multiple updates coalesce into one, so the UI redraws on demand.
 // ---------------------------------------------------------
 
 var updateCh = make(chan struct{}, 1)
@@ -318,7 +318,7 @@ func signalUpdate() {
 	}
 }
 
-// Updates 在任何 Device 資料變更後可讀；不保證每次變更各一則
+// Updates is readable after any Device data change; it does not guarantee one message per change.
 func Updates() <-chan struct{} {
 	return updateCh
 }

@@ -16,35 +16,35 @@ import (
 )
 
 // ---------------------------------------------------------
-// Native：持續發送的 ICMP session，以序號結算每個探測
+// Native: a continuous ICMP session; each probe is settled by sequence number.
 // ---------------------------------------------------------
 
-// echoSession 是 native ICMP 實作的抽象，讓 worker 主迴圈可以用假物件測試。
-// Run 會持續發送直到 Stop 或發生錯誤；每次送出與收到回覆都要呼叫對應的 handler。
+// echoSession abstracts the native ICMP implementation so the worker loop can be tested with a fake.
+// Run keeps sending until Stop or an error; the matching handler is called on every send and reply.
 type echoSession interface {
 	Run() error
 	Stop()
 }
 
-// echoHandlers 是 session 回報事件的 callback；同一個序號先 onSend，
-// 之後至多一次 onRecv 或 onFragNeeded（逾時未回報即為丟包）
+// echoHandlers are the session's event callbacks; for a given sequence number onSend comes first,
+// then at most one onRecv or onFragNeeded (no report before the timeout means loss).
 type echoHandlers struct {
 	onSend       func(seq int)
 	onRecv       func(seq int, rtt time.Duration)
-	onFragNeeded func(seq int) // 設了 DF 而封包需要分段（本機 MTU 或路由器回報）
+	onFragNeeded func(seq int) // DF set and the packet needs fragmentation (local MTU or router report)
 }
 
-// newEchoSession 可於測試替換。Windows（icmp_windows.go）與 macOS（icmp_darwin.go）
-// 會在 init 換成各自的實作，必要時再轉回 pro-bing。
+// newEchoSession is replaceable in tests. Windows (icmp_windows.go) and macOS (icmp_darwin.go)
+// swap in their own implementations at init, falling back to pro-bing when needed.
 var newEchoSession = newProBingSession
 
-// proBingDF 表示 pro-bing 能否設定 DF：v0.9.1 只在 Linux 實作，其他系統的 Run 會回傳
-// ErrDFNotSupported。Windows 與 macOS 的 IPv4 DF 不經 pro-bing（各自的 session 自己設定），
-// 所以實際會走到 errDFUnsupported 的只剩其他系統（例如 FreeBSD）。可於測試替換。
+// proBingDF says whether pro-bing can set DF: v0.9.1 implements it on Linux only; elsewhere Run returns
+// ErrDFNotSupported. IPv4 DF on Windows and macOS bypasses pro-bing (their own sessions set it),
+// so only other systems (e.g. FreeBSD) reach errDFUnsupported. Replaceable in tests.
 var proBingDF = runtime.GOOS == "linux"
 
-// errDFUnsupported 表示 native 路徑無法設定 DF；worker 會改用支援 DF 的系統 ping，
-// 而不是默默送出可被分段的封包
+// errDFUnsupported means the native path can't set DF; the worker switches to a system ping that supports DF
+// instead of silently sending packets that may be fragmented.
 var errDFUnsupported = errors.New("此平台的 native 路徑無法設定 DF，改用系統 ping")
 
 func newProBingSession(addr netip.Addr, interval time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
@@ -60,15 +60,15 @@ func newProBingSession(addr netip.Addr, interval time.Duration, opts ProbeOption
 	p.Interval = interval
 	p.Size = opts.Size
 	p.SetDoNotFragment(df)
-	p.RecordRtts = false // 無窮發送時避免 RTT 陣列無限增長
+	p.RecordRtts = false // avoid unbounded RTT array growth in infinite mode
 	p.SetPrivileged(runtime.GOOS == "windows")
-	p.SetLogger(probing.NoopLogger{}) // 預設 logger 寫 stderr，會弄亂 TUI 畫面
+	p.SetLogger(probing.NoopLogger{}) // the default logger writes to stderr and would corrupt the TUI
 	p.OnSend = func(pkt *probing.Packet) { h.onSend(pkt.Seq) }
 	p.OnRecv = func(pkt *probing.Packet) { h.onRecv(pkt.Seq, pkt.Rtt) }
-	// 送出失敗也算一次探測：先記為已送出，之後由逾時結算為丟包；
-	// 設了 DF 而核心回報 EMSGSIZE（封包大於本機或已知的路徑 MTU）則立即結算為需要分段。
-	// pro-bing v0.9.1 送出失敗時不遞增序號，下一輪以同一序號重送，由 probeTracker.sent 處理（issue #17）。
-	// 第一個封包就失敗時 pro-bing 的 Run 會直接結束，worker 改走系統 ping（同樣支援 DF），稍後再重試 native。
+	// A failed send also counts as a probe: it is recorded as sent first, then settled as loss on timeout;
+	// with DF set, an EMSGSIZE from the kernel (packet larger than the local or known path MTU) settles immediately as needs-fragmentation.
+	// pro-bing v0.9.1 doesn't advance the sequence number after a failed send and resends with the same one next round; probeTracker.sent handles it (issue #17).
+	// If the very first packet fails, pro-bing's Run ends and the worker switches to the system ping (which also supports DF), retrying native later.
 	p.OnSendError = func(pkt *probing.Packet, err error) {
 		h.onSend(pkt.Seq)
 		if df && errors.Is(err, syscall.EMSGSIZE) {
@@ -78,36 +78,36 @@ func newProBingSession(addr netip.Addr, interval time.Duration, opts ProbeOption
 	return p, nil
 }
 
-// probeTracker 以序號追蹤在途探測，確保每個序號最多結算一次：
-// 先回覆的記成功，逾時的記丟包，逾時後才到的回覆直接丟棄。
-// 以 map 為 key，序號在 65535 繞回時也不受影響。
+// probeTracker tracks in-flight probes by sequence number so each is settled at most once:
+// a reply first is success, a timeout is loss, and a reply after the timeout is dropped.
+// Keyed by a map, so the wrap at 65535 doesn't matter.
 //
-// pro-bing v0.9.1 送出失敗時（呼叫 OnSendError）不遞增序號，下一輪以同一個序號重送（issue #17）。
-// 若只是覆蓋送出時間，網路斷線期間該序號每一輪都被重新計時、永遠不會逾時，畫面停在最後一次的 RTT，
-// 也不會記任何丟包。所以同一序號再次送出時，前一次若仍在途就立即記為丟包並重新計時。
-// 與前一次相隔不到 resendGap 的重複（ENOBUFS 時 pro-bing 在同一輪內立即重試，或先失敗後成功）
-// 仍是同一次探測，保留原本的送出時間。
+// pro-bing v0.9.1 doesn't advance the sequence number after a failed send (OnSendError) and resends with the same one next round (issue #17).
+// Merely overwriting the send time would restart that sequence's timer every round during an outage, so it never times out, the UI sticks at the last RTT,
+// and no loss is recorded. So when the same sequence is sent again and the previous one is still in flight, it is recorded as loss at once and the timer restarts.
+// A duplicate within resendGap of the previous send (pro-bing retrying at once within a round on ENOBUFS, or fail then succeed)
+// is still the same probe and keeps the original send time.
 type probeTracker struct {
 	pending   map[int]time.Time
 	resendGap time.Duration
 }
 
-// newProbeTracker 建立追蹤器；resendGap 通常是間隔的一半
+// newProbeTracker creates a tracker; resendGap is usually half the interval.
 func newProbeTracker(resendGap time.Duration) *probeTracker {
 	return &probeTracker{pending: make(map[int]time.Time), resendGap: resendGap}
 }
 
-// sent 記錄序號 seq 於 at 送出；回傳 true 表示同一序號的前一次探測仍在途，應記為一次丟包
+// sent records that sequence seq was sent at at; true means the previous probe with the same sequence is still in flight and must be recorded as one loss.
 func (t *probeTracker) sent(seq int, at time.Time) bool {
 	prev, ok := t.pending[seq]
 	if ok && at.Sub(prev) < t.resendGap {
-		return false // 同一次探測的重試，保留原本的送出時間
+		return false // a retry of the same probe keeps the original send time
 	}
 	t.pending[seq] = at
 	return ok
 }
 
-// recv 回傳該序號是否仍在途中（true 表示應結算，成功或需要分段皆同）
+// recv returns whether the sequence is still in flight (true means settle it, whether success or needs-fragmentation).
 func (t *probeTracker) recv(seq int) bool {
 	if _, ok := t.pending[seq]; !ok {
 		return false
@@ -116,7 +116,7 @@ func (t *probeTracker) recv(seq int) bool {
 	return true
 }
 
-// expire 移除已逾時的在途探測，回傳應記為丟包的數量
+// expire removes timed-out in-flight probes and returns how many to record as loss.
 func (t *probeTracker) expire(now time.Time, timeout time.Duration) int {
 	n := 0
 	for seq, at := range t.pending {
@@ -140,23 +140,23 @@ type probeEvent struct {
 	seq  int
 	kind eventKind
 	rtt  float64
-	at   time.Time // evSend 的送出時間：在 callback 中取得，不受事件在 channel 中排隊的影響
+	at   time.Time // send time of evSend, taken in the callback so it is unaffected by queueing in the channel
 }
 
-// nativeExit 是 runNative 結束的原因
+// nativeExit is why runNative returned.
 type nativeExit int
 
 const (
-	nativeCanceled    nativeExit = iota // ctx 取消
-	nativeChanged                       // 探測設定變更，應以新設定重新開始
-	nativeUnavailable                   // native 長期無法使用（建不了 session、開不了 socket），改用 fallback、不重試
-	nativeFailed                        // native 暫時失敗（例如第一個封包送不出去），改用 fallback、稍後重試
+	nativeCanceled    nativeExit = iota // ctx cancelled
+	nativeChanged                       // probe config changed; restart with the new config
+	nativeUnavailable                   // native is permanently unusable (can't create a session or open a socket); use fallback, no retry
+	nativeFailed                        // native failed transiently (e.g. the first packet can't be sent); use fallback and retry later
 )
 
-// permanentNativeError 判斷 Run 的錯誤是否代表 native 長期無法使用：開不了 ICMP socket
-// （例如 Linux 不在 ping_group_range、Windows 的 IPv6 沒有系統管理員權限）。x/net/icmp 的 datagram
-// socket 失敗是 socket 的 *os.SyscallError，raw socket 失敗是 listen 的 *net.OpError。
-// 其餘錯誤（例如網路還沒好時第一個封包就送不出去）都當成暫時的，稍後重試。
+// permanentNativeError says whether a Run error means native is permanently unusable: the ICMP socket can't be opened
+// (e.g. Linux outside ping_group_range, Windows IPv6 without administrator rights). x/net/icmp datagram socket failures are the socket's *os.SyscallError,
+// raw socket failures are listen's *net.OpError.
+// Other errors (e.g. the first packet can't be sent while the network isn't up) are transient and retried later.
 func permanentNativeError(err error) bool {
 	var se *os.SyscallError
 	if errors.As(err, &se) && se.Syscall == "socket" {
@@ -166,14 +166,14 @@ func permanentNativeError(err error) bool {
 	return errors.As(err, &oe) && oe.Op == "listen"
 }
 
-// runNative 以目前的探測設定與間隔跑一個 session，直到 ctx 取消、設定或間隔變更、或 session
-// 無法使用。
+// runNative runs one session with the current probe config and interval until ctx is cancelled, the config or interval changes, or the session
+// becomes unusable.
 //
-// 變更時停止 session：Stop 到 Run 回傳之間才到的回覆照常結算，其餘仍在途的探測直接丟棄，
-// 不算已送出也不算丟包。session 停了就收不到它們的回覆，記成丟包會憑空製造丟包；
-// 而 SNT 只計已結算的探測，丟棄不會讓統計失真，只是少了變更當下的幾筆樣本。
-//   - SetProbe：統計已重設、epoch 已遞增，舊 session 的結果即使被結算也會因 epoch 不符被 record 丟棄。
-//   - SetInterval：epoch 不變、統計不重設，變更前已結算的結果全數保留，新 session 的結果接續累計。
+// On a change it stops the session: replies arriving between Stop and Run's return are settled normally, other in-flight probes are simply dropped,
+// neither sent nor lost. The stopped session can't receive their replies, so recording loss would invent loss;
+// and SNT counts settled probes only, so dropping doesn't distort stats, it just loses a few samples at the moment of change.
+//   - SetProbe: stats are reset and the epoch bumped, so results from the old session are dropped by record on epoch mismatch even if settled.
+//   - SetInterval: epoch unchanged and stats kept; everything settled before the change stays and the new session's results accumulate on top.
 func (w worker) runNative(ctx context.Context, addr netip.Addr) nativeExit {
 	d := w.d
 	// opts, interval and epoch come from one snapshot (see probeSnapshot)
@@ -183,7 +183,7 @@ func (w worker) runNative(ctx context.Context, addr netip.Addr) nativeExit {
 		return nativeChanged
 	}
 
-	// 送出與回覆走同一個 channel，保證 sent 一定先於對應的 recv 被處理
+	// sends and replies share one channel, so sent is always handled before its recv
 	events := make(chan probeEvent, 100)
 	sess, err := newEchoSession(addr, interval, opts, echoHandlers{
 		onSend: func(seq int) { events <- probeEvent{seq: seq, kind: evSend, at: time.Now()} },
@@ -196,8 +196,8 @@ func (w worker) runNative(ctx context.Context, addr netip.Addr) nativeExit {
 		return nativeUnavailable
 	}
 
-	// Run 結束（不論 error 為何）只代表 session 停了；是我們停的或 native 不可用，由呼叫端判斷。
-	// runErr 在 close(runDone) 之前寫入，收到 runDone 之後才讀取
+	// Run returning (whatever the error) only means the session stopped; the caller decides whether we stopped it or native is unavailable.
+	// runErr is written before close(runDone) and read only after receiving runDone
 	var runErr error
 	runDone := make(chan struct{})
 	go func() {
@@ -209,7 +209,7 @@ func (w worker) runNative(ctx context.Context, addr netip.Addr) nativeExit {
 		switch ev.kind {
 		case evSend:
 			if tracker.sent(ev.seq, ev.at) {
-				d.record(epoch, resultLoss, 0, true) // 同一序號重送（前一次送出失敗）
+				d.record(epoch, resultLoss, 0, true) // same sequence resent (the previous send failed)
 			}
 		case evRecv:
 			if tracker.recv(ev.seq) {
@@ -221,14 +221,14 @@ func (w worker) runNative(ctx context.Context, addr netip.Addr) nativeExit {
 			}
 		}
 	}
-	// stop 停止 session，並持續排空 events，避免 Run 卡在 handler 上。排空期間到的回覆照常結算
-	// （epoch 已變更時 record 會丟棄），Run 回傳後仍在途的探測直接丟棄，不記為丟包。
+	// stop stops the session and keeps draining events so Run can't block on a handler. Replies arriving while draining are settled normally
+	// (record drops them if the epoch changed); probes still in flight after Run returns are dropped, not counted as loss.
 	stop := func() {
 		sess.Stop()
 		for {
 			select {
 			case <-runDone:
-				// Run 已回傳，不會再有新事件；select 可能先選到 runDone，緩衝中剩下的也要結算
+				// Run has returned, so no new events come; select may have picked runDone first, so settle what remains in the buffer too
 				for {
 					select {
 					case ev := <-events:
@@ -244,7 +244,7 @@ func (w worker) runNative(ctx context.Context, addr netip.Addr) nativeExit {
 	}
 
 	timeout := opts.timeoutFor(interval)
-	// 間隔或逾時異常（非正值）時仍要有合法的檢查週期，NewTicker 收到 0 會 panic
+	// keep a valid check period when the interval or timeout is abnormal (non-positive); NewTicker panics on 0
 	ticker := time.NewTicker(max(min(interval, timeout)/2, time.Millisecond))
 	defer ticker.Stop()
 
@@ -263,7 +263,7 @@ func (w worker) runNative(ctx context.Context, addr netip.Addr) nativeExit {
 			return nativeChanged
 
 		case <-runDone:
-			// 無窮模式下 Run 自行結束即代表 native 目前無法使用
+			// in infinite mode, Run ending by itself means native is currently unusable
 			if permanentNativeError(runErr) {
 				return nativeUnavailable
 			}
@@ -285,8 +285,8 @@ func isIPv4(addr netip.Addr) bool {
 	return addr.Unmap().Is4()
 }
 
-// effectiveDF 回傳實際要設定的 DF：只對 IPv4 有意義。IPv6 的路由器本來就不分段，
-// 且 macOS 的 -D、Windows 的 -f 都只支援 IPv4，所以 IPv6 一律忽略 DF。
+// effectiveDF returns the DF to actually set: meaningful for IPv4 only. IPv6 routers never fragment,
+// and macOS -D and Windows -f support IPv4 only, so IPv6 ignores DF.
 func effectiveDF(addr netip.Addr, o ProbeOptions) bool {
 	return o.DF && isIPv4(addr)
 }

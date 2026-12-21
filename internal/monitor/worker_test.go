@@ -14,11 +14,11 @@ import (
 	probing "github.com/prometheus-community/pro-bing"
 )
 
-// 這些測試會替換套件層級的 newEchoSession / runPing / lookup*，因此不可平行執行。
+// These tests replace package-level newEchoSession / runPing / lookup*, so they must not run in parallel.
 //
-// 計時相關的測試都在 synctest bubble 中以假時間執行（time.Sleep 立即推進、synctest.Wait 等其他
-// goroutine 靜止），結果與機器快慢無關。seam 一律用「外層」t 替換：外層的 Cleanup 在
-// synctest.Test 回傳後才執行，此時 bubble 內所有 goroutine 都已結束，還原時不會與 worker 競爭。
+// Timing tests run in a synctest bubble with fake time (time.Sleep advances at once, synctest.Wait waits for other
+// goroutines to go idle), so results don't depend on machine speed. Seams are always replaced on the outer t: the outer Cleanup
+// runs after synctest.Test returns, when every goroutine in the bubble has ended, so restoring doesn't race with workers.
 
 const testInterval = 100 * time.Millisecond
 
@@ -31,7 +31,7 @@ func newTestProbe(interval time.Duration) *probeState {
 	return newProbeState(ProbeOptions{Size: DefaultSize}, interval)
 }
 
-// fakeSession 依 script 呼叫 handler，之後阻塞到 Stop；runErr 非 nil 時 Run 立即回傳該錯誤
+// fakeSession calls handlers per script, then blocks until Stop; with a non-nil runErr, Run returns that error at once.
 type fakeSession struct {
 	h       echoHandlers
 	script  func(h echoHandlers)
@@ -53,7 +53,7 @@ func (f *fakeSession) Run() error {
 
 func (f *fakeSession) Stop() { f.stopped.Do(func() { close(f.stop) }) }
 
-// useSessionFactory 替換 newEchoSession，並在 t 結束時還原
+// useSessionFactory replaces newEchoSession and restores it when t ends.
 func useSessionFactory(t *testing.T, f func(ip netip.Addr, interval time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error)) {
 	t.Helper()
 	orig := newEchoSession
@@ -94,9 +94,9 @@ func useLookupAddr(t *testing.T, f func(ctx context.Context, addr string) ([]str
 	lookupAddr = f
 }
 
-// goWorker 在背景執行 fn；cleanup 時先取消並等它結束，之後才還原被替換的全域函式
-// （t.Cleanup 為後進先出，所以必須在 useFake* 之後呼叫）。
-// 在 synctest bubble 中傳入 bubble 的 t 即可：cleanup 在 bubble 內執行，逾時用的是假時間。
+// goWorker runs fn in the background; at cleanup it cancels and waits for it before restoring the replaced globals
+// (t.Cleanup is LIFO, so call it after useFake*).
+// Inside a synctest bubble pass the bubble's t: cleanup runs in the bubble and timeouts use fake time.
 func goWorker(t *testing.T, fn func(ctx context.Context)) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -115,14 +115,14 @@ func goWorker(t *testing.T, fn func(ctx context.Context)) {
 	})
 }
 
-// advance 在 bubble 內推進假時間 d，並等其他 goroutine 處理完畢
+// advance moves fake time forward by d inside the bubble and waits for the other goroutines to finish.
 func advance(d time.Duration) {
 	time.Sleep(d)
 	synctest.Wait()
 }
 
-// startNative 在 bubble 內以預設探測設定啟動 runNative；回傳的 stop 取消 ctx，
-// 並回報 runNative 是否因取消而結束
+// startNative starts runNative with the default probe config inside the bubble; the returned stop cancels ctx
+// and reports whether runNative ended because of the cancel.
 func startNative(d *Device, interval time.Duration) (stop func() bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan nativeExit, 1)
@@ -137,10 +137,10 @@ func TestNativeSettlesEachSequenceOnce(t *testing.T) {
 	useFakeSession(t, func(h echoHandlers) {
 		h.onSend(0)
 		h.onRecv(0, 10*time.Millisecond)
-		h.onSend(1) // 永遠沒有回覆 → 逾時丟包
+		h.onSend(1) // never replied → timeout, loss
 		h.onSend(2)
 		h.onRecv(2, 30*time.Millisecond)
-		h.onRecv(2, 30*time.Millisecond) // 重複回覆不可再計
+		h.onRecv(2, 30*time.Millisecond) // a duplicate reply must not count again
 	}, nil)
 
 	synctest.Test(t, func(t *testing.T) {
@@ -158,17 +158,17 @@ func TestNativeSettlesEachSequenceOnce(t *testing.T) {
 	})
 }
 
-// issue #17：網路在執行中斷線時，pro-bing 每一輪都以同一個序號重送（送出失敗不遞增序號）。
-// 每一輪都要記一次丟包，而不是停在最後一次的 RTT；網路恢復後同一序號送出成功、照常記成功。
+// issue #17: when the network drops at run time, pro-bing resends with the same sequence every round (a failed send doesn't advance it).
+// Each round must record one loss rather than stick at the last RTT; once the network recovers, the same sequence sends successfully and counts as success.
 func TestNativeSendErrorsKeepRecordingLoss(t *testing.T) {
 	useFakeSession(t, func(h echoHandlers) {
 		h.onSend(4)
 		h.onRecv(4, 10*time.Millisecond)
-		for range 5 { // t=1s…5s：斷線，pro-bing 的 OnSendError 每一輪都回報 seq 5
+		for range 5 { // t=1s..5s: offline, pro-bing's OnSendError reports seq 5 every round
 			time.Sleep(time.Second)
 			h.onSend(5)
 		}
-		time.Sleep(time.Second) // t=6s：網路恢復，seq 5 送出成功並收到回覆
+		time.Sleep(time.Second) // t=6s: network back, seq 5 is sent and gets a reply
 		h.onSend(5)
 		h.onRecv(5, 20*time.Millisecond)
 	}, nil)
@@ -177,12 +177,12 @@ func TestNativeSendErrorsKeepRecordingLoss(t *testing.T) {
 		d := &Device{}
 		stop := startNative(d, time.Second)
 
-		// t=5.5s：t=1s…4s 的送出都已記為丟包，t=5s 的還在逾時內
+		// t=5.5s: sends at t=1s..4s are already recorded as loss; the one at t=5s is still within the timeout
 		advance(5500 * time.Millisecond)
 		if s := d.Snapshot(); s.Snt != 5 || s.Loss != 4 || s.LastOK || !s.Native {
 			t.Errorf("during outage: Snt=%d Loss=%d LastOK=%v Native=%v, want 5/4/false/true", s.Snt, s.Loss, s.LastOK, s.Native)
 		}
-		// t=6.5s：t=5s 的也記為丟包，t=6s 的成功
+		// t=6.5s: the one at t=5s is also loss, and the one at t=6s succeeds
 		advance(time.Second)
 		if s := d.Snapshot(); s.Snt != 7 || s.Loss != 5 || !s.LastOK || s.LastRTT != 20 {
 			t.Errorf("after recovery: Snt=%d Loss=%d LastOK=%v LastRTT=%v, want 7/5/true/20", s.Snt, s.Loss, s.LastOK, s.LastRTT)
@@ -193,34 +193,34 @@ func TestNativeSendErrorsKeepRecordingLoss(t *testing.T) {
 	})
 }
 
-// 自動逾時為 clamp(interval, 1s, 5s)：interval 100ms 時 500ms 的回覆仍算成功，
-// 超過 1s 才到的回覆記為丟包且之後被忽略；interval 3s 時 2.5s 的回覆也算成功。
+// The automatic timeout is clamp(interval, 1s, 5s): with interval 100ms a 500ms reply still counts as success,
+// a reply after 1s is recorded as loss and then ignored; with interval 3s a 2.5s reply also counts as success.
 func TestNativeTimeoutIsMaxIntervalOneSecond(t *testing.T) {
 	t.Run("short interval", func(t *testing.T) {
 		useFakeSession(t, func(h echoHandlers) {
 			h.onSend(0)
 			time.Sleep(500 * time.Millisecond)
-			h.onRecv(0, 500*time.Millisecond) // 未逾時 → 成功
+			h.onRecv(0, 500*time.Millisecond) // within the timeout → success
 			h.onSend(1)
 			time.Sleep(1100 * time.Millisecond)
-			h.onRecv(1, 1100*time.Millisecond) // 已逾時 → 忽略
+			h.onRecv(1, 1100*time.Millisecond) // past the timeout → ignored
 		}, nil)
 
 		synctest.Test(t, func(t *testing.T) {
 			d := &Device{}
 			stop := startNative(d, testInterval)
 
-			// t=1.25s：seq 0 已成功，seq 1 尚在 1s 逾時內
+			// t=1.25s: seq 0 succeeded, seq 1 is still within the 1s timeout
 			advance(1250 * time.Millisecond)
 			if s := d.Snapshot(); s.Snt != 1 || s.Loss != 0 || s.LastRTT != 500 {
 				t.Errorf("t=1.25s: Snt=%d Loss=%d LastRTT=%v, want 1/0/500", s.Snt, s.Loss, s.LastRTT)
 			}
-			// t=1.55s：seq 1 已逾時記為丟包
+			// t=1.55s: seq 1 has timed out and is recorded as loss
 			advance(300 * time.Millisecond)
 			if s := d.Snapshot(); s.Snt != 2 || s.Loss != 1 || s.LastOK {
 				t.Errorf("t=1.55s: Snt=%d Loss=%d LastOK=%v, want 2/1/false", s.Snt, s.Loss, s.LastOK)
 			}
-			// t=3s：t=1.6s 晚到的回覆不可改變結果
+			// t=3s: the reply that arrived late at t=1.6s must not change the result
 			advance(1450 * time.Millisecond)
 			if s := d.Snapshot(); s.Snt != 2 || s.Loss != 1 || s.LastOK || s.LastRTT != 500 {
 				t.Errorf("late reply counted: Snt=%d Loss=%d LastOK=%v LastRTT=%v", s.Snt, s.Loss, s.LastOK, s.LastRTT)
@@ -235,7 +235,7 @@ func TestNativeTimeoutIsMaxIntervalOneSecond(t *testing.T) {
 		useFakeSession(t, func(h echoHandlers) {
 			h.onSend(0)
 			time.Sleep(2500 * time.Millisecond)
-			h.onRecv(0, 2500*time.Millisecond) // 小於 interval 3s → 成功
+			h.onRecv(0, 2500*time.Millisecond) // below the 3s interval → success
 		}, nil)
 
 		synctest.Test(t, func(t *testing.T) {
@@ -252,8 +252,8 @@ func TestNativeTimeoutIsMaxIntervalOneSecond(t *testing.T) {
 	})
 }
 
-// floodSession 在 Stop 之後、Run 回傳之前仍持續呼叫 onSend（超過 events 緩衝），
-// 模擬 pro-bing 在停止途中還有 callback 的情況
+// floodSession keeps calling onSend after Stop and before Run returns (beyond the events buffer),
+// simulating pro-bing callbacks still firing while it stops.
 type floodSession struct {
 	h    echoHandlers
 	stop chan struct{}
@@ -270,7 +270,7 @@ func (f *floodSession) Run() error {
 
 func (f *floodSession) Stop() { f.once.Do(func() { close(f.stop) }) }
 
-// 取消時 runNative 必須一邊等 Run 結束一邊排空 events，否則 Run 卡在 handler 上而死結
+// On cancel runNative must wait for Run to end while draining events; otherwise Run blocks on a handler and deadlocks.
 func TestNativeShutdownDrainsEvents(t *testing.T) {
 	useSessionFactory(t, func(_ netip.Addr, _ time.Duration, _ ProbeOptions, h echoHandlers) (echoSession, error) {
 		return &floodSession{h: h, stop: make(chan struct{})}, nil
@@ -335,7 +335,7 @@ func TestRunDeviceInvalidIPReturns(t *testing.T) {
 	}
 }
 
-// fallback 交給系統 ping 的逾時與 native 相同，都是 clamp(interval, 1s, 5s)
+// Fallback passes the system ping the same timeout as native: clamp(interval, 1s, 5s)
 func TestFallbackPingTimeout(t *testing.T) {
 	for _, c := range []struct {
 		interval, want time.Duration
@@ -379,7 +379,7 @@ func TestFallbackStopsOnCancel(t *testing.T) {
 	orig := runPing
 	t.Cleanup(func() { runPing = orig })
 	runPing = func(ctx context.Context, _ netip.Addr, _ time.Duration, _ ProbeOptions) string {
-		<-ctx.Done() // 模擬卡住的 ping 子行程，只能靠取消結束
+		<-ctx.Done() // simulates a stuck ping child that only cancellation can end
 		return ""
 	}
 
@@ -436,7 +436,7 @@ func TestDNSRetryUntilResolved(t *testing.T) {
 	})
 }
 
-// DNS 退避等待必須能被 ctx 中斷：取消後 runDevice 要立刻返回，不可等完 1 小時的退避
+// The DNS backoff wait must be interruptible by ctx: after cancel runDevice returns at once rather than waiting out the 1-hour backoff.
 func TestDNSBackoffStopsOnCancel(t *testing.T) {
 	origMin, origMax := dnsRetryMin, dnsRetryMax
 	t.Cleanup(func() { dnsRetryMin, dnsRetryMax = origMin, origMax })
@@ -444,7 +444,7 @@ func TestDNSBackoffStopsOnCancel(t *testing.T) {
 
 	useLookupIP(t, func(ctx context.Context, _ string) ([]net.IP, error) {
 		if ctx.Err() != nil {
-			// 取消後改為成功，讓不理會 ctx 的退避實作仍會結束（而不是讓測試卡住）
+			// succeed after cancel, so a backoff that ignores ctx still ends (rather than hanging the test)
 			return []net.IP{net.ParseIP("192.0.2.1")}, nil
 		}
 		return nil, errors.New("no such host")
@@ -473,7 +473,7 @@ func TestDNSBackoffStopsOnCancel(t *testing.T) {
 	})
 }
 
-// 名稱解析同時有 IPv6 與 IPv4 時，runDevice 要經 preferIPv4 取 IPv4
+// When a name resolves to both IPv6 and IPv4, runDevice must pick the IPv4 via preferIPv4.
 func TestResolvePrefersIPv4(t *testing.T) {
 	useLookupIP(t, func(context.Context, string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP("2001:db8::1"), net.ParseIP("192.0.2.5")}, nil
@@ -556,7 +556,7 @@ func TestHostResolvedKeepsDisplayName(t *testing.T) {
 	}
 }
 
-// Start 只為非分隔列啟動 worker，取消後 wait 要等到全部結束
+// Start launches workers for non-separator rows only, and after cancel wait blocks until all have ended.
 func TestStartSkipsSeparatorsAndStops(t *testing.T) {
 	var mu sync.Mutex
 	var started []string
@@ -566,13 +566,13 @@ func TestStartSkipsSeparatorsAndStops(t *testing.T) {
 		mu.Unlock()
 		return &fakeSession{h: h, stop: make(chan struct{})}, nil
 	})
-	// 分隔列若被誤啟動，會拿 "---" 去解析；讓它解析成功，好由 session 次數抓出來
+	// if a separator were started by mistake it would resolve "---"; make that succeed so the session count exposes it
 	useLookupIP(t, func(context.Context, string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP("192.0.2.99")}, nil
 	})
 
 	synctest.Test(t, func(t *testing.T) {
-		// 在 bubble 內載入：設定變更的 channel 必須屬於 bubble，worker 的 select 才算 durable 阻塞
+		// load inside the bubble: the config-change channel must belong to it for the worker's select to count as durably blocked
 		cfg, err := LoadConfig([]byte(`
 interval: 100ms
 devices:
@@ -640,7 +640,7 @@ func TestNewProBingSessionRejectsBadAddress(t *testing.T) {
 	}
 }
 
-// pro-bing 的設定與 callback 接線：不實際送封包，只直接呼叫 OnSend / OnRecv
+// pro-bing config and callback wiring: no packets sent, OnSend / OnRecv called directly.
 func TestNewProBingSessionWiring(t *testing.T) {
 	var sentSeq, recvSeq = -1, -1
 	var recvRTT time.Duration

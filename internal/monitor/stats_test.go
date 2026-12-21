@@ -20,7 +20,7 @@ func TestUpdateStats(t *testing.T) {
 	if d.AvgRTT != 30 {
 		t.Errorf("AvgRTT = %v, want 30", d.AvgRTT)
 	}
-	// 只配對 10→20 與 50→40，不跨越中間的丟包（否則會含 |50-20|）
+	// only 10→20 and 50→40 are paired, not across the loss in between (otherwise |50-20| would be included)
 	if d.Jitter != 10 {
 		t.Errorf("Jitter = %v, want 10", d.Jitter)
 	}
@@ -68,7 +68,7 @@ func TestWindowLossRate(t *testing.T) {
 	if r := d.Snapshot().WindowLossRate(); r != 0 {
 		t.Fatalf("empty device: %v", r)
 	}
-	// 前 50 筆全掉、後 50 筆全成功：累計 50%，最近 WindowSize 筆為 0%
+	// first 50 all lost, last 50 all succeed: 50% cumulative, 0% over the last WindowSize
 	for range WindowSize {
 		d.UpdateStats(0, false, true)
 	}
@@ -84,7 +84,7 @@ func TestWindowLossRate(t *testing.T) {
 		t.Fatalf("one loss in window: %v", r)
 	}
 
-	// 未滿視窗時以實際筆數為分母
+	// below a full window the actual count is the denominator
 	d2 := &Device{}
 	d2.UpdateStats(0, false, true)
 	d2.UpdateStats(10, true, true)
@@ -101,7 +101,7 @@ func TestHasRTTAndJitter(t *testing.T) {
 		t.Errorf("only losses: HasRTT=%v HasJitter=%v", s.HasRTT, s.HasJitter)
 	}
 
-	// 成功、丟包、成功：兩次成功不相鄰，不可配成 jitter
+	// success, loss, success: the two successes aren't adjacent, so no jitter pair
 	d.UpdateStats(10, true, true)
 	d.UpdateStats(0, false, true)
 	d.UpdateStats(30, true, true)
@@ -116,7 +116,7 @@ func TestHasRTTAndJitter(t *testing.T) {
 }
 
 func TestUpdatesSignalsAfterUpdateStats(t *testing.T) {
-	// 先清掉其他測試留下的通知
+	// drain notifications left by other tests
 	select {
 	case <-Updates():
 	default:
@@ -128,7 +128,7 @@ func TestUpdatesSignalsAfterUpdateStats(t *testing.T) {
 	default:
 		t.Fatal("UpdateStats should signal Updates()")
 	}
-	// 多次更新合併成一則，不會阻塞
+	// multiple updates coalesce into one message and don't block
 	d.UpdateStats(1, true, true)
 	d.UpdateStats(1, true, true)
 	<-Updates()
@@ -158,7 +158,7 @@ func TestResetStats(t *testing.T) {
 	if want := (Snapshot{Name: "a", IP: "192.0.2.1", Native: true}); s != want {
 		t.Fatalf("after reset: %+v, want %+v", s, want)
 	}
-	// 重設後的第一筆不能和重設前的探測配對 jitter
+	// the first result after a reset must not pair with a pre-reset probe for jitter
 	d.UpdateStats(10, true, true)
 	if s := d.Snapshot(); s.Snt != 1 || s.HasJitter || s.AvgRTT != 10 || s.WindowLossRate() != 0 {
 		t.Fatalf("first probe after reset: %+v", s)

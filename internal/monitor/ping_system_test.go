@@ -10,12 +10,12 @@ import (
 	"time"
 )
 
-// replyHint 判斷系統 ping 是否印出了回覆行（有 TTL= 或 =N ms）；
-// 用來區分「parseRTT 解析錯誤」與「環境不允許 ping（沙箱、無權限）」
+// replyHint says whether the system ping printed a reply line (TTL= or =N ms);
+// it separates a parseRTT parse error from an environment that doesn't allow ping (sandbox, no privileges).
 var replyHint = regexp.MustCompile(`(?i)ttl=|[=<]\s*[0-9.,]+\s*ms`)
 
-// 呼叫真正的系統 ping（不經測試替換點），確認 pingArgs 與 parseRTT 在目前的作業系統上
-// 搭配正確。GitHub runner 擋外部 ICMP，但 loopback 可以；環境不允許 ping 時略過而不是失敗。
+// Calls the real system ping (bypassing the test seams) to confirm pingArgs and parseRTT work together on this OS.
+// GitHub runners block external ICMP but allow loopback; skips rather than fails if the environment disallows ping.
 func TestSystemPingLoopback(t *testing.T) {
 	if _, err := exec.LookPath("ping"); err != nil {
 		t.Skip("no ping executable:", err)
@@ -33,8 +33,8 @@ func TestSystemPingLoopback(t *testing.T) {
 	}
 }
 
-// IPv6 loopback：macOS 要改用 ping6（issue #19），其他系統的 ping 直接支援 IPv6。
-// 環境沒有 IPv6 loopback 或不允許 ping 時略過。
+// IPv6 loopback: macOS must use ping6 (issue #19); ping elsewhere supports IPv6 directly.
+// Skipped if there is no IPv6 loopback or ping isn't allowed.
 func TestSystemPingLoopbackIPv6(t *testing.T) {
 	ip := netip.MustParseAddr("::1")
 	if _, err := exec.LookPath(pingName(runtime.GOOS, ip)); err != nil {
@@ -53,7 +53,7 @@ func TestSystemPingLoopbackIPv6(t *testing.T) {
 	}
 }
 
-// 192.0.2.1 是 TEST-NET-1，不會有回覆：必須判定失敗，且在逾時後約 1 秒內返回
+// 192.0.2.1 is TEST-NET-1 and never replies: it must be judged a failure and return within about 1s after the timeout.
 func TestSystemPingBlackhole(t *testing.T) {
 	if _, err := exec.LookPath("ping"); err != nil {
 		t.Skip("no ping executable:", err)
@@ -73,7 +73,7 @@ func TestSystemPingBlackhole(t *testing.T) {
 	}
 }
 
-// 取消 ctx 時，卡在等待回覆的系統 ping 要立即結束
+// On ctx cancel, a system ping stuck waiting for a reply must end at once.
 func TestSystemPingCancel(t *testing.T) {
 	if _, err := exec.LookPath("ping"); err != nil {
 		t.Skip("no ping executable:", err)
@@ -87,7 +87,7 @@ func TestSystemPingCancel(t *testing.T) {
 	}
 }
 
-// 指定大小的系統 ping：1472 bytes 在 loopback 上必定成功（loopback MTU 遠大於 1500）
+// System ping with a given size: 1472 bytes always succeeds on loopback (loopback MTU is far above 1500).
 func TestSystemPingLoopbackSize(t *testing.T) {
 	if _, err := exec.LookPath("ping"); err != nil {
 		t.Skip("no ping executable:", err)
@@ -106,9 +106,9 @@ func TestSystemPingLoopbackSize(t *testing.T) {
 	}
 }
 
-// DF + 9000 bytes：loopback 的 MTU 通常夠大而成功，但各系統的上限不同（例如 macOS 一般權限
-// 約 8 KB，會印 Message too long），所以只確認不當機、且解析結果與輸出一致：
-// 有回覆行就必須解析成成功，否則是丟包或需要分段。不支援 DF 參數的 ping 會略過。
+// DF + 9000 bytes: the loopback MTU is usually large enough to succeed, but limits differ per system (e.g. unprivileged macOS
+// is about 8 KB and prints Message too long), so only check there is no crash and the parse matches the output:
+// a reply line must parse as success, otherwise loss or needs-fragmentation. A ping without the DF option is skipped.
 func TestSystemPingLoopbackDF(t *testing.T) {
 	if _, err := exec.LookPath("ping"); err != nil {
 		t.Skip("no ping executable:", err)
@@ -131,8 +131,8 @@ func TestSystemPingLoopbackDF(t *testing.T) {
 	}
 }
 
-// unsupportedFlag 比對「不認得參數」的常見訊息（例如 busybox 沒有 -M）
+// unsupportedFlag matches common "unknown option" messages (e.g. busybox has no -M).
 var unsupportedFlag = regexp.MustCompile(`(?i)invalid option|unrecognized option|illegal option|bad option|usage:`)
 
-// replyLine 判斷輸出是否有回覆行（含 TTL= 或 hlim=），排除統計列的 ms
+// replyLine says whether the output has a reply line (TTL= or hlim=), excluding the ms in the statistics line.
 var replyLine = regexp.MustCompile(`(?i)ttl=|hlim=`)

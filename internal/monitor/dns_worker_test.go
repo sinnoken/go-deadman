@@ -12,9 +12,9 @@ import (
 	"time"
 )
 
-// 名稱解析在 worker 中的行為（issue #22）。與 worker_test.go 相同，seam 一律在外層 t 替換。
+// Name resolution behaviour in the worker (issue #22). As in worker_test.go, seams are always replaced on the outer t.
 
-// useDNSRefresh 替換重新解析的間隔，並在 t 結束時還原
+// useDNSRefresh replaces the re-resolution interval and restores it when t ends.
 func useDNSRefresh(t *testing.T, d time.Duration) {
 	t.Helper()
 	orig := dnsRefresh
@@ -22,13 +22,13 @@ func useDNSRefresh(t *testing.T, d time.Duration) {
 	dnsRefresh = d
 }
 
-// blockingLookupAddr 模擬不回應 PTR 查詢的網路：一直等到 ctx 結束
+// blockingLookupAddr simulates a network that doesn't answer PTR queries: it waits until ctx ends.
 func blockingLookupAddr(ctx context.Context, _ string) ([]string, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
 
-// 只寫 ip 的目標：反解不回應時，第一個探測不可被延遲；反解逾時後名稱改用 IP
+// An ip-only target: when the reverse lookup doesn't answer, the first probe must not be delayed; after the lookup times out the name falls back to the IP.
 func TestReverseLookupDoesNotDelayFirstProbe(t *testing.T) {
 	noStagger(t)
 	useLookupAddr(t, blockingLookupAddr)
@@ -53,7 +53,7 @@ func TestReverseLookupDoesNotDelayFirstProbe(t *testing.T) {
 	})
 }
 
-// 反解進行中取消：runDevice 要立刻返回（反解的 goroutine 也跟著結束）
+// Cancelling during a reverse lookup: runDevice must return at once (and the lookup goroutine ends with it).
 func TestReverseLookupStopsOnCancel(t *testing.T) {
 	useLookupAddr(t, blockingLookupAddr)
 	useFakeSession(t, nil, nil)
@@ -77,8 +77,8 @@ func TestReverseLookupStopsOnCancel(t *testing.T) {
 	})
 }
 
-// host 目標每 dnsRefresh 重新解析：答案不變或解析失敗時繼續探測原位址，
-// 優先位址改變時以新位址重建 session、更新 ADDRESS，統計接續累計
+// A host target re-resolves every dnsRefresh: if the answer is unchanged or resolution fails, keep probing the old address;
+// when the preferred address changes, rebuild the session on the new one and update ADDRESS, with stats continuing to accumulate.
 func TestHostReResolvedOnAddressChange(t *testing.T) {
 	noStagger(t)
 	useDNSRefresh(t, time.Second)
@@ -129,13 +129,13 @@ func TestHostReResolvedOnAddressChange(t *testing.T) {
 			t.Fatalf("sessions = %v, want one for 192.0.2.10", got)
 		}
 
-		advance(time.Second) // 第 1 秒重新解析，答案不變
+		advance(time.Second) // re-resolve at 1s, answer unchanged
 		if got := created(); len(got) != 1 {
 			t.Errorf("unchanged answer rebuilt the session: %v", got)
 		}
 
 		setAnswer(true)
-		advance(time.Second) // 第 2 秒重新解析失敗
+		advance(time.Second) // re-resolve at 2s fails
 		if s := d.Snapshot(); s.IP != "192.0.2.10" || s.DNSFail {
 			t.Errorf("failed re-resolve: IP=%q DNSFail=%v, want to keep 192.0.2.10", s.IP, s.DNSFail)
 		}
@@ -144,7 +144,7 @@ func TestHostReResolvedOnAddressChange(t *testing.T) {
 		}
 
 		setAnswer(false, "2001:db8::1", "192.0.2.20")
-		advance(time.Second) // 第 3 秒重新解析，位址改變
+		advance(time.Second) // re-resolve at 3s, address changes
 		if got := created(); !slices.Equal(got, []string{"192.0.2.10", "192.0.2.20"}) {
 			t.Errorf("sessions = %v, want a rebuild on 192.0.2.20 (old address gone)", got)
 		}
@@ -152,21 +152,21 @@ func TestHostReResolvedOnAddressChange(t *testing.T) {
 			t.Errorf("after the change: IP=%q Name=%q Snt=%d, want 192.0.2.20, Store, 2 (stats continue)", s.IP, s.Name, s.Snt)
 		}
 
-		// 輪替：舊位址仍在答案中（排到後面）就不重建
+		// rotation: the old address is still in the answer (just later), so no rebuild
 		setAnswer(false, "192.0.2.30", "192.0.2.20")
 		advance(time.Second)
 		if got := created(); len(got) != 2 {
 			t.Errorf("rotated answer rebuilt the session: %v", got)
 		}
 
-		// 答案多了 IPv6 位址、舊 IPv4 仍在：不重建
+		// the answer gains an IPv6 address while the old IPv4 remains: no rebuild
 		setAnswer(false, "2001:db8::2", "2001:db8::3", "192.0.2.20")
 		advance(time.Second)
 		if got := created(); len(got) != 2 {
 			t.Errorf("added IPv6 rebuilt the session: %v", got)
 		}
 
-		// 舊位址消失才切換到優先的 IPv4
+		// switch to the preferred IPv4 only once the old address is gone
 		setAnswer(false, "2001:db8::2", "192.0.2.40")
 		advance(time.Second)
 		if got := created(); !slices.Equal(got, []string{"192.0.2.10", "192.0.2.20", "192.0.2.40"}) {
@@ -186,7 +186,7 @@ func TestHostReResolvedOnAddressChange(t *testing.T) {
 	}
 }
 
-// 只寫 name 的目標同樣會重新解析（name 本身就是主機名稱）；ip 目標不重新解析
+// A name-only target also re-resolves (the name itself is the hostname); ip targets don't.
 func TestNameOnlyReResolvedIPNot(t *testing.T) {
 	noStagger(t)
 	useDNSRefresh(t, time.Second)

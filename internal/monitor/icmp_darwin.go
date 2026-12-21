@@ -17,9 +17,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// pro-bing v0.9.1 在 macOS 無法設定 DF（回傳 ErrDFNotSupported），但 macOS 的 socket 支援
-// IP_DONTFRAG。所以設了 DF 的 IPv4 目標改用這裡自己實作的 session（一般權限的 ICMP datagram
-// socket，不需 root）；沒設 DF 或 IPv6 照舊用 pro-bing。
+// pro-bing v0.9.1 can't set DF on macOS (it returns ErrDFNotSupported), but macOS sockets support
+// IP_DONTFRAG. So IPv4 targets with DF use the session implemented here (an unprivileged ICMP datagram
+// socket, no root needed); without DF, or for IPv6, pro-bing is used as before.
 func init() {
 	newEchoSession = newDarwinSession
 }
@@ -32,33 +32,33 @@ func newDarwinSession(addr netip.Addr, interval time.Duration, opts ProbeOptions
 }
 
 const (
-	// ipStripHdr 是 macOS 的 IP_STRIPHDR：ICMP datagram socket 讀到的資料不含 IPv4 header
-	// （x/net/icmp 也設這個值；x/sys/unix 沒有定義）
+	// ipStripHdr is macOS IP_STRIPHDR: reads from an ICMP datagram socket exclude the IPv4 header
+	// (x/net/icmp sets the same value; x/sys/unix doesn't define it)
 	ipStripHdr = 0x17
-	// sockBufSize 是 socket 的收送 buffer。macOS 預設只有 8 KB：送出時 payload 超過約 8 KB
-	// 會直接 EMSGSIZE（與 DF 無關，會被誤判為需要分段），接收時較大的回覆會被丟掉。
-	// 加大後 EMSGSIZE 只會來自 DF（實測 lo0 MTU 16384：payload 16356 成功、16357 EMSGSIZE），
-	// 也能容納本機其他 ICMP socket 的回覆（datagram socket 會收到本機所有的 echo reply）。
+	// sockBufSize is the socket send/receive buffer. The macOS default is only 8 KB: a payload above about 8 KB on send
+	// fails with EMSGSIZE (unrelated to DF, and would be misread as needs-fragmentation), and larger replies are dropped on receive.
+	// After enlarging it EMSGSIZE can only come from DF (measured with lo0 MTU 16384: payload 16356 succeeds, 16357 gives EMSGSIZE),
+	// and it also holds replies for other local ICMP sockets (a datagram socket receives every echo reply on the machine).
 	sockBufSize = 256 << 10
-	// readHeadroom 是讀取 buffer 在 payload 之外多留的空間：ICMP header 8 bytes、
-	// 未去掉的 IPv4 header（最多 60），以及需要分段通知引用的原始封包
+	// readHeadroom is extra read-buffer space beyond the payload: 8-byte ICMP header,
+	// an unstripped IPv4 header (up to 60), and the original packet quoted by a needs-fragmentation notice
 	readHeadroom = 8 + 60 + 60 + 8
 )
 
-// listenICMPv4 開一個一般權限的 ICMPv4 datagram socket（同 x/net/icmp 的 ListenPacket("udp4")），
-// 但在包成 net.PacketConn 之前先設好 socket option：x/net/icmp 沒有提供設定 IP_DONTFRAG 的方法。
+// listenICMPv4 opens an unprivileged ICMPv4 datagram socket (like x/net/icmp ListenPacket("udp4")),
+// but sets socket options before wrapping it in a net.PacketConn: x/net/icmp offers no way to set IP_DONTFRAG.
 func listenICMPv4(df bool) (*net.UDPConn, error) {
 	syscall.ForkLock.RLock()
 	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, unix.IPPROTO_ICMP)
 	if err == nil {
-		unix.CloseOnExec(fd) // 與 net 套件相同：持 ForkLock 時設定，避免 fd 洩漏到 exec 的子行程（系統 ping）
+		unix.CloseOnExec(fd) // as in package net: set under ForkLock so the fd doesn't leak into exec'd children (the system ping)
 	}
 	syscall.ForkLock.RUnlock()
 	if err != nil {
 		return nil, os.NewSyscallError("socket", err)
 	}
 	f := os.NewFile(uintptr(fd), "icmp4-dgram")
-	defer func() { _ = f.Close() }() // FilePacketConn 會 dup 一份 fd，原本的這份一律關閉
+	defer func() { _ = f.Close() }() // FilePacketConn dups the fd, so always close the original
 
 	if err := unix.SetsockoptInt(fd, unix.IPPROTO_IP, ipStripHdr, 1); err != nil {
 		return nil, os.NewSyscallError("setsockopt IP_STRIPHDR", err)
@@ -68,7 +68,7 @@ func listenICMPv4(df bool) (*net.UDPConn, error) {
 			return nil, os.NewSyscallError("setsockopt IP_DONTFRAG", err)
 		}
 	}
-	// buffer 是盡力而為：設不成功時大封包可能失敗，但不影響一般大小的探測
+	// buffers are best effort: if they can't be set, large packets may fail but normal-size probes are unaffected
 	_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_SNDBUF, sockBufSize)
 	_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF, sockBufSize)
 
@@ -84,14 +84,14 @@ func listenICMPv4(df bool) (*net.UDPConn, error) {
 	return uc, nil
 }
 
-// dfSession 每個 interval 送出一個 echo request，另一個 goroutine 讀回覆。
-// 序號由本端產生；結算（成功／逾時／晚到）交給 runNative 的 probeTracker，
-// 所以這裡不處理逾時，晚到的回覆照常回報、由 tracker 丟棄。
+// dfSession sends one echo request per interval, with another goroutine reading replies.
+// Sequence numbers are generated locally; settling (success/timeout/late) is left to runNative's probeTracker,
+// so no timeout handling here, and late replies are reported as usual and dropped by the tracker.
 type dfSession struct {
 	conn     *net.UDPConn
 	dst      *net.UDPAddr
 	match    echoMatch
-	base     time.Time // 時間戳的基準；RTT = 收到時的 time.Since(base) − 封包內的時間戳（單調時鐘）
+	base     time.Time // timestamp base; RTT = time.Since(base) at receipt minus the timestamp in the packet (monotonic clock)
 	interval time.Duration
 	size     int
 	df       bool
@@ -105,8 +105,8 @@ func newDFSession(addr netip.Addr, interval time.Duration, opts ProbeOptions, df
 		return nil, fmt.Errorf("not an IPv4 address: %v", addr)
 	}
 	v4 := net.IP(addr.Unmap().AsSlice()) // 4-byte form, as echoMatch.dst expects
-	// ID 與 token 都隨機：同一台機器上的多個 session（每個目標一個）與其他 ping 程式
-	// 共用同一份 echo reply，靠這兩者分辨
+	// Both ID and token are random: sessions on one machine (one per target) and other ping programs
+	// share the same echo replies, and these two tell them apart
 	var rnd [2 + echoTokenLen]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
 		return nil, err
@@ -132,7 +132,7 @@ func newDFSession(addr netip.Addr, interval time.Duration, opts ProbeOptions, df
 	}, nil
 }
 
-// Stop 讓 Run 盡快返回：關閉 socket 會讓阻塞中的讀取立即失敗
+// Stop makes Run return promptly: closing the socket fails a blocked read at once.
 func (s *dfSession) Stop() {
 	s.once.Do(func() {
 		close(s.stop)
@@ -149,9 +149,9 @@ func (s *dfSession) stopped() bool {
 	}
 }
 
-// Run 送出直到 Stop（回傳 nil）或 socket 無法再讀取（回傳該錯誤，worker 改走系統 ping）。
-// Run 返回前會等讀取的 goroutine 結束，所以返回之後不會再呼叫任何 handler；
-// Stop 之後到 Run 返回之間也會先檢查 stop 才呼叫（runNative 在這段期間會持續排空事件）。
+// Run sends until Stop (returns nil) or the socket can't be read (returns that error; the worker switches to the system ping).
+// Run waits for the reader goroutine before returning, so no handler is called afterwards;
+// between Stop and Run's return it also checks stop before calling (runNative keeps draining events meanwhile).
 func (s *dfSession) Run() error {
 	readDone := make(chan struct{})
 	var readErr error
@@ -166,7 +166,7 @@ func (s *dfSession) Run() error {
 	return errors.Join(err, readErr)
 }
 
-// sendLoop 每個 interval 送出一次，直到 Stop（nil）或讀取結束（nil，由 Run 回傳讀取的錯誤）
+// sendLoop sends once per interval until Stop (nil) or the reader ends (nil; Run returns the read error)
 func (s *dfSession) sendLoop(readDone <-chan struct{}) error {
 	t := time.NewTimer(0)
 	defer t.Stop()
@@ -185,9 +185,9 @@ func (s *dfSession) sendLoop(readDone <-chan struct{}) error {
 		}
 		s.h.onSend(seq)
 		if _, err := s.conn.WriteTo(pkt, s.dst); err != nil && !s.stopped() {
-			// 設了 DF 而封包大於本機（或已從路由器得知）的路徑 MTU：核心直接回 EMSGSIZE，
-			// 立即結算為需要分段。其他錯誤（網路中斷、沒有路由等）不回報，由逾時記為丟包，
-			// 並繼續送出，網路恢復後就會恢復正常。
+			// DF set and the packet exceeds the local (or router-reported) path MTU: the kernel returns EMSGSIZE directly,
+			// settle at once as needs-fragmentation. Other errors (network down, no route, ...) aren't reported; the timeout records loss
+			// and sending continues, so it recovers when the network does.
 			if s.df && errors.Is(err, syscall.EMSGSIZE) {
 				s.h.onFragNeeded(seq)
 			}
@@ -196,7 +196,7 @@ func (s *dfSession) sendLoop(readDone <-chan struct{}) error {
 	}
 }
 
-// readLoop 讀取回覆直到 socket 關閉。Stop 造成的錯誤回傳 nil。
+// readLoop reads replies until the socket closes. An error caused by Stop returns nil.
 func (s *dfSession) readLoop() error {
 	buf := make([]byte, s.size+readHeadroom)
 	for {

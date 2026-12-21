@@ -10,39 +10,39 @@ import (
 	"golang.org/x/net/ipv4"
 )
 
-// 自行組裝與解析 ICMPv4 echo 的輔助函式（目前只有 macOS 的 DF session 使用，見 icmp_darwin.go）。
-// 不加 build tag，讓封包格式與比對規則在所有 OS 的 CI 上都有測試。
+// Helpers to build and parse ICMPv4 echo by hand (currently used only by the macOS DF session; see icmp_darwin.go).
+// No build tag, so the packet format and matching rules are tested in CI on every OS.
 //
-// payload 格式：前 8 bytes 是 session 的隨機 token，接著 8 bytes 是送出時距 session 開始的
-// 單調時間（奈秒，big-endian），其餘補 0。macOS 一般權限的 ICMP datagram socket 會收到本機
-// 所有的 echo reply（包括其他目標、其他程式的），所以除了 ID 之外還要比對 token 與來源位址。
+// Payload format: the first 8 bytes are the session's random token, then 8 bytes of monotonic time since the session started
+// (nanoseconds, big-endian), the rest zero. An unprivileged macOS ICMP datagram socket receives every echo reply on the machine
+// (other targets and other programs included), so besides the ID, the token and source address must match.
 
 const (
 	echoTokenLen  = 8
-	echoHeaderLen = echoTokenLen + 8 // token + 時間戳；MinSize（24）一定放得下
-	icmpProtoNum  = 1                // IPv4 header 的 protocol 欄位與 icmp.ParseMessage 使用的 ICMP 協定號
+	echoHeaderLen = echoTokenLen + 8 // token + timestamp; always fits in MinSize (24)
+	icmpProtoNum  = 1                // protocol field of the IPv4 header and the ICMP protocol number icmp.ParseMessage uses
 )
 
-// echoMatch 是辨識「這個 session 送出的封包」所需的資訊
+// echoMatch is the information needed to recognise packets this session sent.
 type echoMatch struct {
-	id    int    // ICMP identifier（16 位元）
+	id    int    // ICMP identifier (16 bits)
 	token []byte // echoTokenLen bytes
-	dst   net.IP // 目標 IPv4（4 bytes）
+	dst   net.IP // target IPv4 (4 bytes)
 }
 
-// echoReply 是 parseEchoReply 的結果：一般回覆帶送出時的時間戳；需要分段（ICMP type 3 code 4）
-// 只有序號
+// echoReply is parseEchoReply's result: a normal reply carries the send timestamp; needs-fragmentation (ICMP type 3 code 4)
+// carries only the sequence number.
 type echoReply struct {
 	seq        int
 	stamp      time.Duration
 	fragNeeded bool
 }
 
-// buildEchoRequest 組出 payload 為 size bytes 的 ICMPv4 echo request（含 checksum）
+// buildEchoRequest builds an ICMPv4 echo request with a payload of size bytes (checksum included).
 func buildEchoRequest(m echoMatch, seq int, stamp time.Duration, size int) ([]byte, error) {
 	data := make([]byte, max(size, echoHeaderLen))
 	copy(data, m.token)
-	binary.BigEndian.PutUint64(data[echoTokenLen:], uint64(stamp)) // #nosec G115 -- 單調時間差，非負
+	binary.BigEndian.PutUint64(data[echoTokenLen:], uint64(stamp)) // #nosec G115 -- monotonic time difference, non-negative
 	msg := icmp.Message{
 		Type: ipv4.ICMPTypeEcho,
 		Body: &icmp.Echo{ID: m.id, Seq: seq, Data: data},
@@ -50,9 +50,9 @@ func buildEchoRequest(m echoMatch, seq int, stamp time.Duration, size int) ([]by
 	return msg.Marshal(nil)
 }
 
-// stripIPv4Header 去掉開頭的 IPv4 header（若有）。macOS 的 ICMP datagram socket 設了
-// IP_STRIPHDR 後不帶 header，但舊版核心仍會帶（golang/go#47369），比照 pro-bing 兩者都接受。
-// ICMP 的 type 不會讓第一個 byte 的高 4 位元是 4（echo reply 為 0、目的地無法到達為 3）。
+// stripIPv4Header removes a leading IPv4 header if present. With IP_STRIPHDR, a macOS ICMP datagram socket delivers none,
+// but older kernels still include it (golang/go#47369); like pro-bing, accept both.
+// No ICMP type has 4 in the high nibble of the first byte (echo reply is 0, destination unreachable is 3).
 func stripIPv4Header(b []byte) []byte {
 	if len(b) < ipv4.HeaderLen || b[0]>>4 != 4 {
 		return b
@@ -63,9 +63,9 @@ func stripIPv4Header(b []byte) []byte {
 	return b
 }
 
-// parseEchoReply 判斷收到的封包是否為本 session 的 echo reply 或「需要分段」通知。
-// from 是送來的位址：echo reply 必須來自目標；需要分段的通知來自路徑上的路由器，
-// 改以內含的原始封包（目的地、ID，以及有帶到的 token）比對。
+// parseEchoReply decides whether a received packet is this session's echo reply or a needs-fragmentation notice.
+// from is the sender: an echo reply must come from the target; a needs-fragmentation notice comes from a router on the path,
+// so it is matched by the embedded original packet (destination, ID, and the token if included).
 func parseEchoReply(b []byte, from net.IP, m echoMatch) (echoReply, bool) {
 	msg, err := icmp.ParseMessage(icmpProtoNum, stripIPv4Header(b))
 	if err != nil {
@@ -77,7 +77,7 @@ func parseEchoReply(b []byte, from net.IP, m echoMatch) (echoReply, bool) {
 			len(body.Data) < echoHeaderLen || !bytes.Equal(body.Data[:echoTokenLen], m.token) {
 			return echoReply{}, false
 		}
-		stamp := time.Duration(binary.BigEndian.Uint64(body.Data[echoTokenLen:echoHeaderLen])) // #nosec G115 -- 由本 session 寫入
+		stamp := time.Duration(binary.BigEndian.Uint64(body.Data[echoTokenLen:echoHeaderLen])) // #nosec G115 -- written by this session
 		return echoReply{seq: body.Seq, stamp: stamp}, true
 	case *icmp.DstUnreach:
 		if msg.Code != 4 { // fragmentation needed and DF set
@@ -90,8 +90,8 @@ func parseEchoReply(b []byte, from net.IP, m echoMatch) (echoReply, bool) {
 	return echoReply{}, false
 }
 
-// matchQuotedEcho 檢查 ICMP 錯誤訊息引用的原始封包（IPv4 header + 至少 8 bytes 的 ICMP）
-// 是否為本 session 送出的 echo request，回傳其序號。路由器有引用到 payload 時一併比對 token。
+// matchQuotedEcho checks whether the original packet quoted by an ICMP error (IPv4 header + at least 8 bytes of ICMP)
+// is an echo request sent by this session and returns its sequence number. If the router quoted the payload, the token is checked too.
 func matchQuotedEcho(q []byte, m echoMatch) (int, bool) {
 	if len(q) < ipv4.HeaderLen || q[0]>>4 != 4 {
 		return 0, false
