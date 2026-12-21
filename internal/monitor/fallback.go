@@ -191,7 +191,7 @@ func parsePing(out string, df bool) (probeResult, float64) {
 
 // rttPattern matches "=N ms" or "<N ms" in system ping output; group 1 is the whitespace after =/<, group 2 the number.
 //
-// It does not match locale keywords (time, 時間, 时间, ...) because Windows ping.exe writes in the console code page
+// It does not match locale keywords (the word for "time" in each language) because Windows ping.exe writes in the console code page
 // (CP950, CP936, CP932, CP949, CP437, ...), not UTF-8, so non-English keywords would never match.
 // These code pages are ASCII-compatible, and the second byte of a double-byte character is always >= 0x40 but never =, <, a digit,
 // whitespace or newline; ms directly follows a digit or space, so it can't be part of a double-byte character either. ASCII-only
