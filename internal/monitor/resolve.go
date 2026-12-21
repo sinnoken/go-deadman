@@ -132,6 +132,10 @@ func waitAddressChange(ctx context.Context, host string, addr netip.Addr) netip.
 		if slices.ContainsFunc(ips, func(a net.IP) bool { return addrOf(a) == addr }) {
 			continue
 		}
-		return addrOf(preferIPv4(ips))
+		next := addrOf(preferIPv4(ips))
+		if !next.IsValid() {
+			continue // a malformed answer must not look like ctx cancellation
+		}
+		return next
 	}
 }

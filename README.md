@@ -260,7 +260,7 @@ go-winres make --in winres/winres.json --out cmd/go-deadman/rsrc --product-versi
 | Path | Contents |
 |---|---|
 | `cmd/go-deadman/` | Entry point: flags, config source, program start |
-| `internal/monitor/` | Config loading/validation, ping workers (`probeTracker`, Windows `IcmpSendEcho`, fallback), per-target statistics |
+| `internal/monitor/` | Config loading/validation, ping workers (`worker.go` lifecycle, `resolve.go` DNS, `native.go`/`icmp_*.go` native ICMP, `fallback.go` system ping, `probeTracker`, Windows `IcmpSendEcho`), per-target statistics |
 | `internal/tui/` | Bubble Tea model, width-aware layout, scrolling, sorting, help, state-change alerts, rendering |
 | `presets/` | Target lists (`*.yaml`), all embedded and selected at runtime |
 | `winres/` | Windows icon and version-info manifest |

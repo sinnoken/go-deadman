@@ -14,8 +14,8 @@ import (
 // HISTORY sparkline and latency palettes
 // ---------------------------------------------------------
 
-// Bar height follows a log scale (base 2.4: 1ms is the lowest level ▁/_, about 190ms and up the highest ▇/*);
-// the characters come from glyphSet.bars and glyphSet.loss (see glyphs.go).
+// Bar height follows a log scale (base 2.4: 1ms is the lowest level ▁, about 190ms and up the highest ▇);
+// the characters come from glyphs.bars and glyphs.loss (see glyphs.go).
 
 const (
 	warnRTT = 50.0  // ms; classic is yellow from here

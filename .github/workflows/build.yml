@@ -42,8 +42,8 @@ jobs:
         run: |
           unformatted=$(gofmt -l .)
           if [ -n "$unformatted" ]; then
-            # 印出 gofmt -d 的差異：本機沒有 Go，只能從 log 得知要改哪裡
-            echo "::error::gofmt needed:"; echo "$unformatted"; gofmt -d $unformatted; exit 1
+            # Print the diff: there is no local Go, so the log is the only way to see what to change.
+            echo "::error::gofmt needed:"; echo "$unformatted"; gofmt -d .; exit 1
           fi
 
       # go vet 由 lint job 的 golangci-lint（內建 govet）在 linux、darwin、windows 各跑一次，這裡不重複

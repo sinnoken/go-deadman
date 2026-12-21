@@ -45,7 +45,7 @@ var proBingDF = runtime.GOOS == "linux"
 
 // errDFUnsupported means the native path can't set DF; the worker switches to a system ping that supports DF
 // instead of silently sending packets that may be fragmented.
-var errDFUnsupported = errors.New("此平台的 native 路徑無法設定 DF，改用系統 ping")
+var errDFUnsupported = errors.New("native ICMP cannot set DF on this platform; using system ping")
 
 func newProBingSession(addr netip.Addr, interval time.Duration, opts ProbeOptions, h echoHandlers) (echoSession, error) {
 	df := effectiveDF(addr, opts)
