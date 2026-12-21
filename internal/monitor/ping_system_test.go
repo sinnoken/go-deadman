@@ -20,7 +20,7 @@ func TestSystemPingLoopback(t *testing.T) {
 	if _, err := exec.LookPath("ping"); err != nil {
 		t.Skip("no ping executable:", err)
 	}
-	out := systemPing(context.Background(), netip.MustParseAddr("127.0.0.1"), time.Second, ProbeOptions{Size: DefaultSize})
+	out := systemPingOut(context.Background(), netip.MustParseAddr("127.0.0.1"), time.Second, ProbeOptions{Size: DefaultSize})
 	rtt, ok := parseRTT(out)
 	if !ok {
 		if !replyHint.MatchString(out) {
@@ -40,7 +40,7 @@ func TestSystemPingLoopbackIPv6(t *testing.T) {
 	if _, err := exec.LookPath(pingName(runtime.GOOS, ip)); err != nil {
 		t.Skip("no ping executable for IPv6:", err)
 	}
-	out := systemPing(context.Background(), ip, time.Second, ProbeOptions{Size: DefaultSize})
+	out := systemPingOut(context.Background(), ip, time.Second, ProbeOptions{Size: DefaultSize})
 	rtt, ok := parseRTT(out)
 	if !ok {
 		if !replyHint.MatchString(out) {
@@ -58,12 +58,12 @@ func TestSystemPingBlackhole(t *testing.T) {
 	if _, err := exec.LookPath("ping"); err != nil {
 		t.Skip("no ping executable:", err)
 	}
-	if _, ok := parseRTT(systemPing(context.Background(), netip.MustParseAddr("127.0.0.1"), time.Second, ProbeOptions{Size: DefaultSize})); !ok {
+	if _, ok := parseRTT(systemPingOut(context.Background(), netip.MustParseAddr("127.0.0.1"), time.Second, ProbeOptions{Size: DefaultSize})); !ok {
 		t.Skip("loopback ping does not work here; blackhole result would prove nothing")
 	}
 	const timeout = time.Second
 	start := time.Now()
-	out := systemPing(context.Background(), testAddr, timeout, ProbeOptions{Size: DefaultSize})
+	out := systemPingOut(context.Background(), testAddr, timeout, ProbeOptions{Size: DefaultSize})
 	elapsed := time.Since(start)
 	if rtt, ok := parseRTT(out); ok {
 		t.Errorf("parseRTT = %v, true for an unreachable target, output:\n%s", rtt, out)
@@ -81,7 +81,7 @@ func TestSystemPingCancel(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_ = systemPing(ctx, testAddr, 5*time.Second, ProbeOptions{Size: DefaultSize})
+	_ = systemPingOut(ctx, testAddr, 5*time.Second, ProbeOptions{Size: DefaultSize})
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Errorf("canceled ping took %v", elapsed)
 	}
@@ -93,7 +93,7 @@ func TestSystemPingLoopbackSize(t *testing.T) {
 		t.Skip("no ping executable:", err)
 	}
 	opts := ProbeOptions{Size: 1472}
-	out := systemPing(context.Background(), netip.MustParseAddr("127.0.0.1"), time.Second, opts)
+	out := systemPingOut(context.Background(), netip.MustParseAddr("127.0.0.1"), time.Second, opts)
 	res, rtt := parsePing(out, false)
 	if res != resultOK {
 		if !replyHint.MatchString(out) {
@@ -113,11 +113,11 @@ func TestSystemPingLoopbackDF(t *testing.T) {
 	if _, err := exec.LookPath("ping"); err != nil {
 		t.Skip("no ping executable:", err)
 	}
-	if _, ok := parseRTT(systemPing(context.Background(), netip.MustParseAddr("127.0.0.1"), time.Second, ProbeOptions{Size: DefaultSize})); !ok {
+	if _, ok := parseRTT(systemPingOut(context.Background(), netip.MustParseAddr("127.0.0.1"), time.Second, ProbeOptions{Size: DefaultSize})); !ok {
 		t.Skip("loopback ping does not work here")
 	}
 	opts := ProbeOptions{Size: 9000, DF: true}
-	out := systemPing(context.Background(), netip.MustParseAddr("127.0.0.1"), time.Second, opts)
+	out := systemPingOut(context.Background(), netip.MustParseAddr("127.0.0.1"), time.Second, opts)
 	if unsupportedFlag.MatchString(out) {
 		t.Skipf("this ping lacks the size/DF flags, output:\n%s", out)
 	}
@@ -136,3 +136,9 @@ var unsupportedFlag = regexp.MustCompile(`(?i)invalid option|unrecognized option
 
 // replyLine says whether the output has a reply line (TTL= or hlim=), excluding the ms in the statistics line.
 var replyLine = regexp.MustCompile(`(?i)ttl=|hlim=`)
+
+// systemPingOut is systemPing without the error, for tests that only parse the output.
+func systemPingOut(ctx context.Context, addr netip.Addr, timeout time.Duration, opts ProbeOptions) string {
+	out, _ := systemPing(ctx, addr, timeout, opts)
+	return out
+}

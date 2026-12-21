@@ -3,10 +3,14 @@ package monitor
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net"
 	"net/netip"
+	"os"
+	"os/exec"
 	"runtime"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -72,11 +76,11 @@ func useFakePing(t *testing.T, out string) {
 	t.Helper()
 	orig := runPing
 	t.Cleanup(func() { runPing = orig })
-	runPing = func(ctx context.Context, _ netip.Addr, _ time.Duration, _ ProbeOptions) string {
+	runPing = func(ctx context.Context, _ netip.Addr, _ time.Duration, _ ProbeOptions) (string, error) {
 		if ctx.Err() != nil {
-			return ""
+			return "", nil
 		}
-		return out
+		return out, nil
 	}
 }
 
@@ -348,11 +352,11 @@ func TestFallbackPingTimeout(t *testing.T) {
 			var got []time.Duration
 			orig := runPing
 			t.Cleanup(func() { runPing = orig })
-			runPing = func(_ context.Context, _ netip.Addr, timeout time.Duration, _ ProbeOptions) string {
+			runPing = func(_ context.Context, _ netip.Addr, timeout time.Duration, _ ProbeOptions) (string, error) {
 				mu.Lock()
 				got = append(got, timeout)
 				mu.Unlock()
-				return "Reply from 192.0.2.1: bytes=32 time=1ms TTL=64"
+				return "Reply from 192.0.2.1: bytes=32 time=1ms TTL=64", nil
 			}
 
 			synctest.Test(t, func(t *testing.T) {
@@ -378,9 +382,9 @@ func TestFallbackPingTimeout(t *testing.T) {
 func TestFallbackStopsOnCancel(t *testing.T) {
 	orig := runPing
 	t.Cleanup(func() { runPing = orig })
-	runPing = func(ctx context.Context, _ netip.Addr, _ time.Duration, _ ProbeOptions) string {
+	runPing = func(ctx context.Context, _ netip.Addr, _ time.Duration, _ ProbeOptions) (string, error) {
 		<-ctx.Done() // simulates a stuck ping child that only cancellation can end
-		return ""
+		return "", nil
 	}
 
 	synctest.Test(t, func(t *testing.T) {
@@ -679,5 +683,97 @@ func TestPreferIPv4(t *testing.T) {
 	}
 	if got := preferIPv4([]net.IP{v6}); !got.Equal(v6) {
 		t.Errorf("IPv6-only result should keep IPv6, got %v", got)
+	}
+}
+
+// A system ping that cannot start is reported as the path error and shown for failed results; a later run that starts clears it.
+func TestFallbackPingNotFoundSetsPathErr(t *testing.T) {
+	useSessionFactory(t, func(netip.Addr, time.Duration, ProbeOptions, echoHandlers) (echoSession, error) {
+		return nil, errors.New("no icmp")
+	})
+	var mu sync.Mutex
+	var pingErr error = &exec.Error{Name: "ping", Err: exec.ErrNotFound}
+	orig := runPing
+	t.Cleanup(func() { runPing = orig })
+	runPing = func(context.Context, netip.Addr, time.Duration, ProbeOptions) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return "", pingErr
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		d := &Device{}
+		goWorker(t, func(ctx context.Context) { worker{d, 0.1, newTestProbe(testInterval)}.deviceWorker(ctx, testAddr) })
+
+		advance(time.Second)
+		if s := d.Snapshot(); s.Snt < 1 || s.Loss != s.Snt || s.PathErr != PathPingNotFound {
+			t.Errorf("Snt=%d Loss=%d PathErr=%v", s.Snt, s.Loss, s.PathErr)
+		}
+		mu.Lock()
+		pingErr = nil
+		mu.Unlock()
+		advance(time.Second)
+		if s := d.Snapshot(); s.PathErr != PathOK {
+			t.Errorf("PathErr=%v after ping ran, want none", s.PathErr)
+		}
+	})
+}
+
+// Native errors are kept and classified: a socket failure is a permission problem, DF on an unsupported platform is its own cause.
+func TestNativeErrorsSetPathErr(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		make func() (echoSession, error)
+		want PathErr
+	}{
+		{"socket", func() (echoSession, error) {
+			return &fakeSession{runErr: &os.SyscallError{Syscall: "socket", Err: syscall.EACCES}, stop: make(chan struct{})}, nil
+		}, PathNoPermission},
+		{"df", func() (echoSession, error) { return nil, errDFUnsupported }, PathDFUnsupported},
+		{"other", func() (echoSession, error) { return nil, errors.New("boom") }, PathOther},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			useSessionFactory(t, func(netip.Addr, time.Duration, ProbeOptions, echoHandlers) (echoSession, error) { return c.make() })
+			synctest.Test(t, func(t *testing.T) {
+				d := &Device{}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				w := worker{d, 0.1, newTestProbe(testInterval)}
+				w.runNative(ctx, testAddr)
+				if got := d.Snapshot().PathErr; got != c.want {
+					t.Errorf("PathErr = %v, want %v", got, c.want)
+				}
+			})
+		})
+	}
+}
+
+func TestClassifyPathErr(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want PathErr
+	}{
+		{nil, PathOK},
+		{exec.ErrNotFound, PathPingNotFound},
+		{&exec.Error{Name: "ping", Err: exec.ErrNotFound}, PathPingNotFound},
+		{fs.ErrPermission, PathNoPermission},
+		{errDFUnsupported, PathDFUnsupported},
+		{errors.New("x"), PathOther},
+	} {
+		if got := classifyPathErr(c.err); got != c.want {
+			t.Errorf("classifyPathErr(%v) = %v, want %v", c.err, got, c.want)
+		}
+	}
+	if PathOK.String() != "" || PathOther.String() == "" {
+		t.Error("String: PathOK must be empty, others non-empty")
+	}
+}
+
+// A ping that does not exist makes systemPing return the start error; one that exits nonzero does not.
+func TestSystemPingStartError(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	_, err := systemPing(context.Background(), testAddr, time.Second, ProbeOptions{Size: DefaultSize})
+	if classifyPathErr(err) != PathPingNotFound {
+		t.Errorf("err = %v, want ping not found", err)
 	}
 }
