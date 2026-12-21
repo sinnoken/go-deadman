@@ -12,11 +12,11 @@ import (
 	"time"
 )
 
-// 執行中變更探測間隔（SetInterval）在 worker 中的效果。seam 一律在外層 t 替換，
-// LoadConfig 在 bubble 內執行（設定變更的 channel 必須屬於 bubble）。
+// Effect of changing the probe interval at run time (SetInterval) in the worker. Seams are always replaced on the outer t,
+// and LoadConfig runs inside the bubble (the config-change channel must belong to the bubble).
 
-// cadenceSession 每個 interval 送出一個探測；rtt > 0 時立即回覆，否則一直在途。
-// afterStop 在 Stop 之後、Run 回傳之前執行（模擬排空期間才到的回覆）。
+// cadenceSession sends one probe per interval; with rtt > 0 it replies at once, otherwise the probe stays in flight.
+// afterStop runs after Stop and before Run returns (simulating replies that arrive while draining).
 type cadenceSession struct {
 	h         echoHandlers
 	interval  time.Duration
@@ -47,7 +47,7 @@ func (c *cadenceSession) Run() error {
 
 func (c *cadenceSession) Stop() { c.once.Do(func() { close(c.stop) }) }
 
-// useStagger 替換 staggerDelay（錯開延遲）並在 t 結束時還原；f 會在多個 worker goroutine 中同時呼叫
+// useStagger replaces staggerDelay and restores it when t ends; f is called concurrently from several worker goroutines.
 func useStagger(t *testing.T, f func(bound time.Duration) time.Duration) {
 	t.Helper()
 	orig := staggerDelay
@@ -55,7 +55,7 @@ func useStagger(t *testing.T, f func(bound time.Duration) time.Duration) {
 	staggerDelay = f
 }
 
-// noStagger 讓重建後的 session 立即送出，發送時間才固定
+// noStagger makes a rebuilt session send immediately, so send times are fixed.
 func noStagger(t *testing.T) {
 	t.Helper()
 	useStagger(t, func(time.Duration) time.Duration { return 0 })
@@ -66,8 +66,8 @@ type sessionCall struct {
 	opts     ProbeOptions
 }
 
-// useCadenceSessions 替換 newEchoSession：第 i 個 session 由 make(i) 決定 rtt 與 afterStop，
-// interval 一律用 worker 傳入的值；回傳目前已建立的 session 參數
+// useCadenceSessions replaces newEchoSession: the i-th session gets rtt and afterStop from make(i),
+// interval is always the value the worker passes; returns the parameters of the sessions created so far.
 func useCadenceSessions(t *testing.T, setup func(i int, s *cadenceSession)) (created func() []sessionCall) {
 	t.Helper()
 	var mu sync.Mutex
@@ -88,16 +88,16 @@ func useCadenceSessions(t *testing.T, setup func(i int, s *cadenceSession)) (cre
 	}
 }
 
-// SetInterval 讓 native session 以新間隔重建恰好一次：統計不重設、變更前的 RTT 保留，
-// 排空期間才到的回覆照常計入，仍在途的探測既不算送出也不算丟包；之後的發送節奏隨新間隔改變
+// SetInterval rebuilds the native session with the new interval exactly once: stats are not reset, RTTs from before the change are kept,
+// replies arriving while draining are counted, probes still in flight are neither sent nor lost; the send cadence then follows the new interval.
 func TestNativeRebuildsOnIntervalChange(t *testing.T) {
 	created := useCadenceSessions(t, func(i int, s *cadenceSession) {
 		if i == 0 {
 			s.rtt = 10 * time.Millisecond
 			s.afterStop = func(h echoHandlers, last int) {
 				h.onSend(last + 1)
-				h.onRecv(last+1, 20*time.Millisecond) // 排空期間才到：gen 未變，應計入
-				h.onSend(last + 2)                    // 仍在途：丟棄
+				h.onRecv(last+1, 20*time.Millisecond) // arrives while draining: gen unchanged, so it counts
+				h.onSend(last + 2)                    // still in flight: dropped
 			}
 			return
 		}
@@ -111,14 +111,14 @@ func TestNativeRebuildsOnIntervalChange(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			// 與 deviceWorker 相同的重建迴圈，但不加隨機起始延遲，發送時間才固定
+			// same rebuild loop as deviceWorker but without the random start delay, so send times are fixed
 			exit := nativeChanged
 			for exit == nativeChanged {
 				exit = worker{d: d, probe: cfg.probe}.runNative(ctx, testAddr)
 			}
 		}()
 
-		advance(950 * time.Millisecond) // 0, 100, …, 900ms：10 次
+		advance(950 * time.Millisecond) // 0, 100, ..., 900ms: 10 sends
 		before := d.Snapshot()
 		if before.Snt != 10 || before.LastRTT != 10 || before.Loss != 0 {
 			t.Fatalf("before change: Snt=%d LastRTT=%v Loss=%d, want 10/10/0", before.Snt, before.LastRTT, before.Loss)
@@ -129,7 +129,7 @@ func TestNativeRebuildsOnIntervalChange(t *testing.T) {
 		}
 		synctest.Wait()
 		mid := d.Snapshot()
-		// 排空期間的回覆（20ms）計入，新 session 立即送出第一個探測（42ms）
+		// the reply during draining (20ms) is counted and the new session sends its first probe at once (42ms)
 		if mid.Snt != before.Snt+2 || mid.Loss != 0 || mid.LastRTT != 42 {
 			t.Fatalf("right after change: Snt=%d Loss=%d LastRTT=%v, want %d/0/42", mid.Snt, mid.Loss, mid.LastRTT, before.Snt+2)
 		}
@@ -137,7 +137,7 @@ func TestNativeRebuildsOnIntervalChange(t *testing.T) {
 			t.Errorf("reply drained during rebuild: %+v, want 20ms OK", got)
 		}
 
-		advance(2 * time.Second) // 新間隔 500ms：+4 次；舊 session 的在途探測早已超過逾時，不可記成丟包
+		advance(2 * time.Second) // new interval 500ms: +4 sends; in-flight probes of the old session are long past the timeout and must not be recorded as loss
 		after := d.Snapshot()
 		if after.Snt != mid.Snt+4 || after.Loss != 0 {
 			t.Errorf("after change: Snt=%d Loss=%d, want %d/0", after.Snt, after.Loss, mid.Snt+4)
@@ -157,14 +157,14 @@ func TestNativeRebuildsOnIntervalChange(t *testing.T) {
 	}
 }
 
-// 重建後的逾時為 probeTimeout(新間隔) = clamp(interval, 1s, 5s)
+// After a rebuild the timeout is probeTimeout(new interval) = clamp(interval, 1s, 5s).
 func TestNativeIntervalChangeUpdatesTimeout(t *testing.T) {
 	noStagger(t)
 	useCadenceSessions(t, func(i int, s *cadenceSession) {
 		if i == 0 {
 			s.rtt = 5 * time.Millisecond
 		}
-		// 之後的 session 永不回覆，用來觀察逾時
+		// later sessions never reply, to observe the timeout
 	})
 	synctest.Test(t, func(t *testing.T) {
 		cfg := loadProbeConfig(t, "interval: 100ms\ndevices:\n  - {name: a, ip: 192.0.2.1}\n")
@@ -176,20 +176,20 @@ func TestNativeIntervalChangeUpdatesTimeout(t *testing.T) {
 		if err := cfg.SetInterval(3 * time.Second); err != nil {
 			t.Fatal(err)
 		}
-		synctest.Wait() // 新 session 在變更當下送出 seq 0
+		synctest.Wait() // the new session sends seq 0 at the moment of the change
 		advance(2900 * time.Millisecond)
 		if s := d.Snapshot(); s.Snt != base {
 			t.Fatalf("settled before the 3s timeout: Snt=%d, want %d", s.Snt, base)
 		}
-		advance(time.Second + 600*time.Millisecond) // 3s 的逾時檢查以 interval/2 為週期
+		advance(time.Second + 600*time.Millisecond) // the 3s timeout check runs every interval/2
 		if s := d.Snapshot(); s.Snt != base+1 || s.Loss != 1 {
 			t.Errorf("after the 3s timeout: Snt=%d Loss=%d, want %d/1", s.Snt, s.Loss, base+1)
 		}
 	})
 }
 
-// 先後呼叫 SetInterval 與 SetProbe：最後的 session 同時使用新間隔與新設定，SetProbe 重設統計；
-// 之後再變更間隔不會重設
+// SetInterval then SetProbe: the final session uses both the new interval and the new config, and SetProbe resets stats;
+// changing the interval afterwards doesn't reset.
 func TestIntervalAndProbeChangeTogether(t *testing.T) {
 	noStagger(t)
 	created := useCadenceSessions(t, func(i int, s *cadenceSession) {
@@ -239,7 +239,7 @@ type timedPing struct {
 	timeout time.Duration
 }
 
-// useTimedPing 替換 runPing：記錄每次的時間與逾時；每次 ping 花 took，之後回覆 7ms
+// useTimedPing replaces runPing: records each call's time and timeout; each ping takes took, then replies 7ms.
 func useTimedPing(t *testing.T, took time.Duration) (calls func() []timedPing) {
 	t.Helper()
 	var mu sync.Mutex
@@ -262,8 +262,8 @@ func useTimedPing(t *testing.T, took time.Duration) (calls func() []timedPing) {
 	}
 }
 
-// fallback 從下一輪起使用新間隔與逾時；等待中的長間隔不必等完，也不會回頭重試 native。
-// 調短後本輪已逾期時，先錯開 staggerDelay(min(新間隔, 1s)) 才送出，不在變更當下一起送
+// fallback uses the new interval and timeout from the next round; a long wait in progress needn't finish, and native isn't retried.
+// If shortening leaves this round overdue, it first staggers by staggerDelay(min(new interval, 1s)) before sending, rather than all sending at the moment of change.
 func TestFallbackPicksUpNewInterval(t *testing.T) {
 	var mu sync.Mutex
 	var bounds []time.Duration
@@ -280,7 +280,7 @@ func TestFallbackPicksUpNewInterval(t *testing.T) {
 	}
 	sessions := 0
 	useSessionFactory(t, func(netip.Addr, time.Duration, ProbeOptions, echoHandlers) (echoSession, error) {
-		sessions++ // 只在 worker goroutine 中呼叫
+		sessions++ // called only on the worker goroutine
 		return nil, errors.New("no icmp")
 	})
 	calls := useTimedPing(t, 0)
@@ -297,13 +297,13 @@ func TestFallbackPicksUpNewInterval(t *testing.T) {
 		if err := cfg.SetInterval(200 * time.Millisecond); err != nil {
 			t.Fatal(err)
 		}
-		synctest.Wait() // 新間隔從本輪開始算早已過了：錯開 200ms/4 後送出下一個
+		synctest.Wait() // the new interval is long overdue from this round's start: send the next after a stagger of 200ms/4
 		if n := len(calls()); n != 1 {
 			t.Fatalf("overdue ping sent at the instant of the change: %d calls", n)
 		}
 		advance(time.Second)
 		got := calls()
-		if len(got) != 6 { // 1.05s、1.25s、…、1.85s
+		if len(got) != 6 { // 1.05s, 1.25s, ..., 1.85s
 			t.Fatalf("pings after change: %d, want 6 (%+v)", len(got), got)
 		}
 		if got[1].at.Sub(t0) != time.Second+50*time.Millisecond {
@@ -318,7 +318,7 @@ func TestFallbackPicksUpNewInterval(t *testing.T) {
 			}
 		}
 
-		// 調長：等待改以新間隔從本輪（1.85s）開始重新計算，未逾期所以不錯開
+		// lengthening: the wait is recomputed from this round's start (1.85s) with the new interval; not overdue, so no stagger
 		if err := cfg.SetInterval(5 * time.Second); err != nil {
 			t.Fatal(err)
 		}
@@ -343,7 +343,7 @@ func TestFallbackPicksUpNewInterval(t *testing.T) {
 	}
 }
 
-// 間隔在系統 ping 途中變更時不取消它，結果照常計入；SetProbe 則仍會取消並回到 deviceWorker
+// An interval change during a system ping doesn't cancel it and the result is counted as usual; SetProbe still cancels and returns to deviceWorker.
 func TestFallbackInFlightPingSurvivesIntervalChange(t *testing.T) {
 	useTimedPing(t, 300*time.Millisecond)
 	synctest.Test(t, func(t *testing.T) {
@@ -361,7 +361,7 @@ func TestFallbackInFlightPingSurvivesIntervalChange(t *testing.T) {
 			t.Fatalf("in-flight ping across SetInterval: Snt=%d LastRTT=%v, want 1/7", s.Snt, s.LastRTT)
 		}
 
-		advance(1800 * time.Millisecond) // 第二個 ping 在 2s 送出、2.3s 完成；此時正在途中
+		advance(1800 * time.Millisecond) // the second ping is sent at 2s and finishes at 2.3s; it is in flight now
 		if err := cfg.SetProbe(ProbeOptions{Size: 512}); err != nil {
 			t.Fatal(err)
 		}
@@ -421,7 +421,7 @@ func TestFallbackPingStartsNoWatcherGoroutine(t *testing.T) {
 	})
 }
 
-// fallback：系統 ping 回報的 RTT 超過明確設定的逾時，與 native 一樣記為丟包
+// fallback: an RTT reported by the system ping above the explicit timeout is recorded as loss, like native.
 func TestFallbackLateReplyBeyondTimeoutIsLoss(t *testing.T) {
 	useSessionFactory(t, func(netip.Addr, time.Duration, ProbeOptions, echoHandlers) (echoSession, error) {
 		return nil, errors.New("no icmp")
@@ -438,7 +438,7 @@ func TestFallbackLateReplyBeyondTimeoutIsLoss(t *testing.T) {
 	})
 }
 
-// stampedSession 記錄建立時間與 worker 傳入的設定；Run 開始即送出第一個探測（與 cadenceSession 相同）
+// stampedSession records its creation time and the config the worker passed; Run sends its first probe at once (like cadenceSession).
 type stampedSession struct {
 	at       time.Time
 	ip       string
@@ -446,7 +446,7 @@ type stampedSession struct {
 	opts     ProbeOptions
 }
 
-// useStampedSessions 以 cadenceSession（立即回覆 1ms）替換 newEchoSession，並記錄每個 session 的建立時間
+// useStampedSessions replaces newEchoSession with cadenceSession (replies at once with 1ms) and records each session's creation time.
 func useStampedSessions(t *testing.T) (created func() []stampedSession) {
 	t.Helper()
 	var mu sync.Mutex
@@ -464,7 +464,7 @@ func useStampedSessions(t *testing.T) (created func() []stampedSession) {
 	}
 }
 
-// cyclingStagger 依呼叫順序回傳 0、bound/n、2·bound/n、…（循環），並記錄每次的上限
+// cyclingStagger returns 0, bound/n, 2*bound/n, ... in call order (cycling) and records each bound.
 func cyclingStagger(t *testing.T, n int) (bounds func() []time.Duration) {
 	t.Helper()
 	var mu sync.Mutex
@@ -487,8 +487,8 @@ const fourDevices = "interval: 100ms\ndevices:\n" +
 	"  - {name: a, ip: 192.0.2.1}\n  - {name: b, ip: 192.0.2.2}\n" +
 	"  - {name: c, ip: 192.0.2.3}\n  - {name: d, ip: 192.0.2.4}\n"
 
-// SetInterval 後各目標的 native session 不在同一刻重建：每個都先錯開 [0, min(新間隔, 1s))，
-// 新 session 的第一個探測分散在這段時間內，而不是一起在變更當下送出
+// After SetInterval the targets' native sessions aren't rebuilt at the same instant: each first staggers over [0, min(new interval, 1s)),
+// so the new sessions' first probes spread over that period instead of all sending at the moment of change.
 func TestIntervalChangeStaggersNativeRebuild(t *testing.T) {
 	created := useStampedSessions(t)
 	bounds := cyclingStagger(t, 4)
@@ -507,7 +507,7 @@ func TestIntervalChangeStaggersNativeRebuild(t *testing.T) {
 			t.Fatal(err)
 		}
 		synctest.Wait()
-		if n := len(created()) - 4; n != 1 { // 只有抽到 0 的那一個
+		if n := len(created()) - 4; n != 1 { // only the one that drew 0
 			t.Errorf("%d sessions rebuilt at the instant of the change, want only the one with offset 0", n)
 		}
 		advance(time.Second)
@@ -542,7 +542,7 @@ func TestIntervalChangeStaggersNativeRebuild(t *testing.T) {
 	})
 }
 
-// 錯開等待中 ctx 被取消時 worker 立即結束，不建立新 session
+// If ctx is cancelled during the stagger wait, the worker exits at once without creating a new session.
 func TestStaggerWaitCanceled(t *testing.T) {
 	created := useStampedSessions(t)
 	useStagger(t, func(bound time.Duration) time.Duration { return bound - 1 })
@@ -559,7 +559,7 @@ func TestStaggerWaitCanceled(t *testing.T) {
 		if err := cfg.SetInterval(5 * time.Second); err != nil {
 			t.Fatal(err)
 		}
-		advance(100 * time.Millisecond) // 錯開 1s 中
+		advance(100 * time.Millisecond) // in the middle of the 1s stagger
 		start := time.Now()
 		cancel()
 		<-done
@@ -572,7 +572,7 @@ func TestStaggerWaitCanceled(t *testing.T) {
 	})
 }
 
-// 錯開等待中再次變更間隔：以最新的間隔重新錯開，只重建一次且用最新的間隔（連按 i 不會每按一次就多送一個探測）
+// If the interval changes again during the stagger wait: re-stagger with the latest interval, rebuild only once with it (holding i doesn't send an extra probe per keypress).
 func TestStaggerWaitFollowsLatestInterval(t *testing.T) {
 	created := useStampedSessions(t)
 	var mu sync.Mutex
@@ -589,12 +589,12 @@ func TestStaggerWaitFollowsLatestInterval(t *testing.T) {
 		goWorker(t, func(ctx context.Context) { worker{d, 0, cfg.probe}.deviceWorker(ctx, netip.MustParseAddr(d.IP)) })
 		advance(time.Second)
 
-		if err := cfg.SetInterval(2 * time.Second); err != nil { // 錯開 1s/2 = 500ms
+		if err := cfg.SetInterval(2 * time.Second); err != nil { // stagger 1s/2 = 500ms
 			t.Fatal(err)
 		}
 		advance(200 * time.Millisecond)
 		second := time.Now()
-		if err := cfg.SetInterval(600 * time.Millisecond); err != nil { // 重新錯開 600ms/2 = 300ms
+		if err := cfg.SetInterval(600 * time.Millisecond); err != nil { // re-stagger 600ms/2 = 300ms
 			t.Fatal(err)
 		}
 		advance(250 * time.Millisecond)

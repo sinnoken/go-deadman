@@ -5,8 +5,8 @@ import (
 	"unicode/utf8"
 )
 
-// 各語系 Windows ping 與 Linux／macOS 的輸出。非英文格式依各語系 Windows 的已知輸出整理，
-// 尚未在實機逐一驗證；英文與繁中格式另見 TestParseRTT。
+// Windows ping in each locale and Linux/macOS output. Non-English formats are compiled from known Windows output per locale,
+// not yet verified on real machines one by one; the English and Traditional Chinese formats are also in TestParseRTT.
 func TestParseRTTLocales(t *testing.T) {
 	cases := []struct {
 		name, out string
@@ -26,23 +26,23 @@ func TestParseRTTLocales(t *testing.T) {
 		{"pt", "Resposta de 8.8.8.8: bytes=32 tempo=15ms TTL=117", 15, true},
 		{"decimal comma", "Antwort von 8.8.8.8: Zeit=1,5ms", 1.5, true},
 
-		// Windows 對「目的地無法連線」仍會印出 Reply from，但沒有 RTT，必須算失敗
+		// for destination unreachable Windows still prints Reply from but without an RTT; it must count as failure
 		{"win unreachable", "Reply from 192.168.1.5: Destination host unreachable.", 0, false},
 		{"zh-TW unreachable", "回覆自 192.168.1.5: 目的地主機無法連線。", 0, false},
 		{"linux unreachable", "From 192.168.1.5 icmp_seq=1 Destination Host Unreachable", 0, false},
-		// Linux 統計列的 "time 0ms" 不是 RTT
+		// the "time 0ms" in the Linux statistics line is not an RTT
 		{"linux summary", "1 packets transmitted, 0 received, 100% packet loss, time 0ms", 0, false},
 		{"no unit", "Reply from 8.8.8.8: time=12", 0, false},
 		{"ttl expired", "Reply from 10.0.0.1: TTL expired in transit.", 0, false},
 		{"linux ttl exceeded", "From 10.0.0.1 icmp_seq=1 Time to live exceeded", 0, false},
 
-		// IPv6 回覆沒有 TTL：Windows 只印 time，macOS 印 hlim
+		// IPv6 replies have no TTL: Windows prints only time, macOS prints hlim
 		{"win ipv6", "Reply from ::1: time<1ms", 1, true},
 		{"win ipv6 15ms", "Reply from 2001:4860:4860::8888: time=15ms", 15, true},
 		{"macos ipv6", "16 bytes from ::1, icmp_seq=0 hlim=64 time=0.067 ms", 0.067, true},
 		{"linux ipv6", "64 bytes from ::1: icmp_seq=1 ttl=64 time=0.030 ms", 0.03, true},
 
-		// 統計列永遠不是 RTT
+		// a statistics line is never an RTT
 		{"win stats", "    Minimum = 0ms, Maximum = 0ms, Average = 0ms", 0, false},
 		{"win stats one value", "    Minimum = 0ms", 0, false},
 		{"linux rtt summary", "rtt min/avg/max/mdev = 0.045/0.045/0.045/0.000 ms", 0, false},
@@ -56,9 +56,9 @@ func TestParseRTTLocales(t *testing.T) {
 	}
 }
 
-// Windows 的 ping.exe 以主控台字碼頁輸出，不是 UTF-8。以下是各語系的原始位元組
-// （以 Python 的 str.encode('cp950'／'gbk'／'shift_jis'／'cp949') 產生），
-// parseRTT 不解碼也必須能取出 RTT。
+// Windows ping.exe writes in the console code page, not UTF-8. These are the raw bytes per locale
+// (produced with Python str.encode('cp950'/'gbk'/'shift_jis'/'cp949')),
+// and parseRTT must extract the RTT without decoding.
 func TestParseRTTCodePages(t *testing.T) {
 	cases := []struct {
 		name, out string
@@ -74,7 +74,7 @@ func TestParseRTTCodePages(t *testing.T) {
 		// 回覆自 192.168.1.5: 目的地主機無法連線。
 		{"cp950 unreachable", "\xa6^\xc2\xd0\xa6\xdb 192.168.1.5: \xa5\xd8\xaa\xba\xa6a\xa5D\xbe\xf7\xb5L\xaak\xb3s\xbdu\xa1C", 0, false},
 		// 要求等候逾時。
-		{"cp950 timeout", "\xadn\xa8D\xb5\xa5\xad\xd4\xb9O\xae\xc9\xa1C", 0, false}, //nolint:misspell // CP950 位元組跳脫，不是英文
+		{"cp950 timeout", "\xadn\xa8D\xb5\xa5\xad\xd4\xb9O\xae\xc9\xa1C", 0, false}, //nolint:misspell // CP950 byte escapes, not English
 		// 最小值 = 0ms，最大值 = 0ms，平均 = 0ms
 		{"cp950 stats", "    \xb3\xcc\xa4p\xad\xc8 = 0ms\xa1A\xb3\xcc\xa4j\xad\xc8 = 0ms\xa1A\xa5\xad\xa7\xa1 = 0ms", 0, false},
 		// 来自 8.8.8.8 的回复: 字节=32 时间=15ms TTL=117
@@ -99,7 +99,7 @@ func TestParseRTTCodePages(t *testing.T) {
 	}
 }
 
-// Windows ping.exe 的完整輸出（CRLF 換行），包含標頭與統計區塊
+// Full Windows ping.exe output (CRLF line endings), including the header and statistics block
 func TestParseRTTWindowsFullOutput(t *testing.T) {
 	cases := []struct {
 		name, out string
@@ -116,7 +116,7 @@ func TestParseRTTWindowsFullOutput(t *testing.T) {
 			"Request timed out.\r\n\r\n" +
 			"Ping statistics for 192.0.2.1:\r\n" +
 			"    Packets: Sent = 1, Received = 0, Lost = 1 (100% loss),\r\n", 0, false},
-		// 「目的地無法連線」算 Received = 1，統計區塊照樣印出 Minimum = 0ms
+		// destination unreachable counts as Received = 1, and the statistics block still prints Minimum = 0ms
 		{"unreachable", "\r\nPinging 192.168.1.5 with 32 bytes of data:\r\n" +
 			"Reply from 192.168.1.2: Destination host unreachable.\r\n\r\n" +
 			"Ping statistics for 192.168.1.5:\r\n" +
@@ -129,7 +129,7 @@ func TestParseRTTWindowsFullOutput(t *testing.T) {
 			"    Packets: Sent = 1, Received = 1, Lost = 0 (0% loss),\r\n" +
 			"Approximate round trip times in milli-seconds:\r\n" +
 			"    Minimum = 0ms, Maximum = 0ms, Average = 0ms\r\n", 1, true},
-		// CP950 的成功輸出：Ping 8.8.8.8 (使用 32 位元組的資料):／回覆自 …／8.8.8.8 的 Ping 統計資料:
+		// CP950 success output: Ping 8.8.8.8 (使用 32 位元組的資料):／回覆自 ...／8.8.8.8 的 Ping 統計資料:
 		{"cp950 success", "\r\nPing 8.8.8.8 (\xa8\xcf\xa5\xce 32 \xa6\xec\xa4\xb8\xb2\xd5\xaa\xba\xb8\xea\xae\xc6):\r\n" +
 			"\xa6^\xc2\xd0\xa6\xdb 8.8.8.8: \xa6\xec\xa4\xb8\xb2\xd5=32 \xae\xc9\xb6\xa1=12ms TTL=117\r\n\r\n" +
 			"    \xb3\xcc\xa4p\xad\xc8 = 12ms\xa1A\xb3\xcc\xa4j\xad\xc8 = 12ms\xa1A\xa5\xad\xa7\xa1 = 12ms\r\n", 12, true},
@@ -144,7 +144,7 @@ func TestParseRTTWindowsFullOutput(t *testing.T) {
 	}
 }
 
-// Linux／macOS 的完整輸出：統計列（time 0ms、rtt min/avg/max）不可被當成 RTT
+// Full Linux/macOS output: the statistics lines (time 0ms, rtt min/avg/max) must not be taken as an RTT
 func TestParseRTTUnixFullOutput(t *testing.T) {
 	cases := []struct {
 		name, out string
@@ -171,8 +171,8 @@ func TestParseRTTUnixFullOutput(t *testing.T) {
 		{"macos timeout", "PING 192.0.2.1 (192.0.2.1): 56 data bytes\n\n" +
 			"--- 192.0.2.1 ping statistics ---\n" +
 			"1 packets transmitted, 0 packets received, 100.0% packet loss\n", 0, false},
-		// macOS ping6 的實際輸出（macOS 26）：回覆行沒有 TTL，只有 hlim=；統計列的
-		// std-dev 可能是 nan，數字後接 / 而不是 ms
+		// Real macOS ping6 output (macOS 26): reply lines have no TTL, only hlim=; the statistics line's
+		// std-dev may be nan, followed by / rather than ms
 		{"macos ping6 success", "PING6(56=40+8+8 bytes) ::1 --> ::1\n" +
 			"16 bytes from ::1, icmp_seq=0 hlim=64 time=0.112 ms\n\n" +
 			"--- ::1 ping6 statistics ---\n" +
@@ -188,7 +188,7 @@ func TestParseRTTUnixFullOutput(t *testing.T) {
 		{"macos ping6 timeout", "PING6(56=40+8+8 bytes) 2001:db8:1::2 --> 2001:db8::1\n\n" +
 			"--- 2001:db8::1 ping6 statistics ---\n" +
 			"1 packets transmitted, 0 packets received, 100.0% packet loss\n", 0, false},
-		// systemPing 在逾時時結束 ping6，只剩標頭
+		// systemPing ends ping6 on timeout, leaving only the header
 		{"macos ping6 killed", "PING6(56=40+8+8 bytes) 2001:db8:1::2 --> 2001:db8::1\n", 0, false},
 		{"macos ping6 too big", "ping6: you need -b to increase socket buffer size\n" +
 			"ping6: sendmsg: Message too long\n" +
@@ -205,8 +205,8 @@ func TestParseRTTUnixFullOutput(t *testing.T) {
 	}
 }
 
-// parsePing 區分成功／丟包／需要分段；有 RTT 時行為與 parseRTT 相同，
-// 分段訊息只在設了 DF 時才算需要分段
+// parsePing separates success / loss / needs-fragmentation; with an RTT it behaves like parseRTT,
+// and a fragmentation message counts only when DF is set
 func TestParsePing(t *testing.T) {
 	cases := []struct {
 		name, out string
@@ -227,23 +227,23 @@ func TestParsePing(t *testing.T) {
 		{"win english", "\r\nPinging 8.8.8.8 with 1473 bytes of data:\r\nPacket needs to be fragmented but DF set.\r\n\r\nPing statistics for 8.8.8.8:\r\n    Packets: Sent = 1, Received = 0, Lost = 1 (100% loss),\r\n", true, resultFragNeeded, 0},
 		{"fragmentation needed", "ICMP fragmentation needed", true, resultFragNeeded, 0},
 
-		// 沒設 DF：同樣的訊息只是封包超過系統上限，記為丟包
+		// no DF: the same message just means the packet exceeds the system limit, recorded as loss
 		{"macos too big no df", "ping: sendto: Message too long", false, resultLoss, 0},
-		// IPv6 不設 DF（effectiveDF），ping6 的 Message too long 一律是丟包
+		// IPv6 never sets DF (effectiveDF), so ping6's Message too long is always loss
 		{"macos ping6 too big", "ping6: you need -b to increase socket buffer size\nping6: sendmsg: Message too long\nPING6(9048=40+8+9000 bytes) ::1 --> ::1\n", false, resultLoss, 0},
 		{"linux no df", "ping: local error: message too long, mtu=1500", false, resultLoss, 0},
 
-		// 有回覆一律成功，即使同一份輸出也有分段訊息（例如第一包失敗、之後成功）
+		// a reply is always success, even if the same output also has a fragmentation message (e.g. first packet fails, later ones succeed)
 		{"reply wins", "ping: sendto: Message too long\n64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time=0.1 ms", true, resultOK, 0.1},
-		// 不可把 TTL 或一般文字誤認為 mtu=
+		// TTL or ordinary text must not be mistaken for mtu=
 		{"no false mtu", "Reply from 10.0.0.1: Destination net unreachable. smtu x", true, resultLoss, 0},
 
-		// 字碼頁原始位元組包住 ASCII 訊息：以 cp950 的「錯誤」（\xbf\xf9\xbb\x7e）前後夾住
+		// raw code-page bytes wrapped around an ASCII message: cp950 for "error" (\xbf\xf9\xbb\x7e) on both sides
 		{"cp950 around marker", "\xbf\xf9\xbb\x7e: Packet needs to be fragmented but DF set. \xbf\xf9\xbb\x7e", true, resultFragNeeded, 0},
 		{"gbk around mtu", "\xb4\xed\xce\xf3 mtu=1400 \xb4\xed\xce\xf3", true, resultFragNeeded, 0},
-		// 本地化的 Windows 訊息（非 ASCII）比對不到，只能記為丟包（已知限制）。
-		// 封包需要分段，但已設定 DF。（cp950）
-		{"cp950 localized", "\xab\xca\xa5]\xbb\xdd\xadn\xa4\xc0\xacq\xa1A\xa6\xfd\xa4w\xb3]\xa9w DF\xa1C", true, resultLoss, 0}, //nolint:misspell // CP950 位元組跳脫，不是英文
+		// A localized Windows message (non-ASCII) doesn't match and is recorded only as loss (known limitation).
+		// "封包需要分段，但已設定 DF。" (cp950)
+		{"cp950 localized", "\xab\xca\xa5]\xbb\xdd\xadn\xa4\xc0\xacq\xa1A\xa6\xfd\xa4w\xb3]\xa9w DF\xa1C", true, resultLoss, 0}, //nolint:misspell // CP950 byte escapes, not English
 	}
 	for _, c := range cases {
 		res, rtt := parsePing(c.out, c.df)
