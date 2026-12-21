@@ -58,6 +58,10 @@ type Device struct {
 
 	FragNeeded bool `yaml:"-"` // latest probe failed because DF was set and the packet was too large
 
+	// PathErr is why the probe path itself could not work (ping missing, no ICMP permission, ...); cleared by the next success
+	// or by a system ping that ran. Written via setPathErr, which checks the epoch like record.
+	PathErr PathErr `yaml:"-"`
+
 	// probeEpoch increments when SetProbe resets the stats (accessed under mu). A worker reads it before creating a session
 	// and record compares it on settle: a mismatch means the result predates the change and is dropped.
 	// The UI's ResetStats does not bump it, keeping the trade-off described there.
@@ -209,6 +213,9 @@ func (d *Device) updateLocked(rtt float64, success bool, isNative bool) {
 	d.Native = isNative
 	d.Loading = false
 	d.FragNeeded = false
+	if success {
+		d.PathErr = PathOK
+	}
 
 	d.Snt++
 	d.LastOK = success
@@ -256,6 +263,7 @@ type Snapshot struct {
 	LossRate, LastRTT, AvgRTT, Jitter float64
 	Snt, Loss, HistCount, HistIdx     int
 	History                           [HistSize]Heartbeat
+	PathErr                           PathErr
 }
 
 // Snapshot copies the current stats under the read lock, for rendering.
@@ -270,6 +278,7 @@ func (d *Device) Snapshot() Snapshot {
 		DNSFail:    d.DNSFail,
 		LastOK:     d.LastOK,
 		FragNeeded: d.FragNeeded,
+		PathErr:    d.PathErr,
 		HasRTT:     len(d.Window) > 0,
 		HasJitter:  len(d.JitWindow) > 0,
 		LossRate:   d.LossRate,

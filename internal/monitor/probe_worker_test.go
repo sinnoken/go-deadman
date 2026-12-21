@@ -208,11 +208,11 @@ func useRecordingPing(t *testing.T, reply func(ctx context.Context, opts ProbeOp
 	var got []pingCall
 	orig := runPing
 	t.Cleanup(func() { runPing = orig })
-	runPing = func(ctx context.Context, _ netip.Addr, _ time.Duration, opts ProbeOptions) string {
+	runPing = func(ctx context.Context, _ netip.Addr, _ time.Duration, opts ProbeOptions) (string, error) {
 		mu.Lock()
 		got = append(got, pingCall{opts})
 		mu.Unlock()
-		return reply(ctx, opts)
+		return reply(ctx, opts), nil
 	}
 	return func() []pingCall {
 		mu.Lock()

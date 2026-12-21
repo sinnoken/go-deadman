@@ -293,6 +293,14 @@ func forEachModeView(t *testing.T, fn func(m model, what string)) {
 			}
 		}
 	}
+	// a failed row whose probe path cannot run shows the cause in HISTORY (every cause, since the lengths differ)
+	for e := monitor.PathOK + 1; e <= monitor.PathOther; e++ {
+		for width := 20; width <= 200; width++ {
+			m := testModel(t, width)
+			m.cfg.Devices[1].PathErr = e
+			fn(m, fmt.Sprintf("path error %d", e))
+		}
+	}
 	// help, waiting targets (spinner indicator) and the preset menu (box and full-screen list)
 	for width := 20; width <= 200; width++ {
 		m := testModel(t, width)
@@ -596,6 +604,23 @@ func TestUnresolvedAddress(t *testing.T) {
 	m := testModel(t, 120) // d[3] DNS failed, no IP yet
 	if v := m.View(); !strings.Contains(v, "unresolved") {
 		t.Fatalf("DNS failure should show unresolved:\n%s", v)
+	}
+}
+
+func TestPathErrShownInHistory(t *testing.T) {
+	m := testModel(t, 120) // d[1] latest probe failed
+	base := m.View()
+	if strings.Contains(base, "ping not found") {
+		t.Fatal("no path error: row must be unchanged")
+	}
+	m.cfg.Devices[1].PathErr = monitor.PathPingNotFound
+	if v := m.View(); !strings.Contains(v, "ping not found") {
+		t.Fatalf("failed probe with a path error should show the cause:\n%s", v)
+	}
+	// a success (d[0]) never shows it even if the field were stale
+	m.cfg.Devices[0].PathErr = monitor.PathOther
+	if v := m.View(); strings.Contains(v, "probe error") {
+		t.Fatalf("a successful target must not show a path error:\n%s", v)
 	}
 }
 

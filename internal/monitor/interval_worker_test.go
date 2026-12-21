@@ -246,14 +246,14 @@ func useTimedPing(t *testing.T, took time.Duration) (calls func() []timedPing) {
 	var got []timedPing
 	orig := runPing
 	t.Cleanup(func() { runPing = orig })
-	runPing = func(ctx context.Context, _ netip.Addr, timeout time.Duration, _ ProbeOptions) string {
+	runPing = func(ctx context.Context, _ netip.Addr, timeout time.Duration, _ ProbeOptions) (string, error) {
 		mu.Lock()
 		got = append(got, timedPing{time.Now(), timeout})
 		mu.Unlock()
 		if took > 0 && !sleepCtx(ctx, took) {
-			return ""
+			return "", nil
 		}
-		return "Reply from 192.0.2.1: bytes=56 time=7ms TTL=64"
+		return "Reply from 192.0.2.1: bytes=56 time=7ms TTL=64", nil
 	}
 	return func() []timedPing {
 		mu.Lock()

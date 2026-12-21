@@ -193,6 +193,7 @@ func (w worker) runNative(ctx context.Context, addr netip.Addr) nativeExit {
 		onFragNeeded: func(seq int) { events <- probeEvent{seq: seq, kind: evFrag} },
 	})
 	if err != nil {
+		d.setPathErr(epoch, classifyPathErr(err))
 		return nativeUnavailable
 	}
 
@@ -264,6 +265,7 @@ func (w worker) runNative(ctx context.Context, addr netip.Addr) nativeExit {
 
 		case <-runDone:
 			// in infinite mode, Run ending by itself means native is currently unusable
+			d.setPathErr(epoch, classifyPathErr(runErr))
 			if permanentNativeError(runErr) {
 				return nativeUnavailable
 			}

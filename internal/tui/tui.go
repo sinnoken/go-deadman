@@ -327,6 +327,9 @@ func renderRow(l layout, ds monitor.Snapshot, cols colMode, lm lossMode, pal pal
 		hist.WriteString(strings.Repeat(" ", histGapW))
 		if ds.DNSFail {
 			hist.WriteString(downStyle.Render(truncWidth("DNS RESOLVE FAILED, retrying", l.hist)))
+		} else if ds.Snt > 0 && !ds.LastOK && ds.PathErr != monitor.PathOK {
+			// the probe cannot run at all: say why instead of showing a plain loss history
+			hist.WriteString(downStyle.Render(truncWidth(ds.PathErr.String(), l.hist)))
 		} else {
 			hist.WriteString(renderHistory(ds, l.hist, paint))
 		}

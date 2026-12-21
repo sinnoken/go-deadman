@@ -5,6 +5,7 @@ package monitor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"math"
 	"math/rand"
 	"net/netip"
@@ -69,13 +70,14 @@ func pingName(goos string, addr netip.Addr) string {
 	return "ping"
 }
 
-// runPing runs the system ping once and returns its output; replaceable in tests.
+// runPing runs the system ping once and returns its output; replaceable in tests. The error is set only when ping could not
+// run at all (not found, not executable); a nonzero exit (no reply) is normal and not an error.
 var runPing = systemPing
 
 // systemPing is runPing's real implementation. Output is in the system locale's encoding (the Windows console code page,
 // e.g. CP950, CP936) and is passed to parsePing undecoded. stderr is collected too,
 // since local errors like "Message too long" go to stderr on macOS/Linux.
-func systemPing(ctx context.Context, addr netip.Addr, timeout time.Duration, opts ProbeOptions) string {
+func systemPing(ctx context.Context, addr netip.Addr, timeout time.Duration, opts ProbeOptions) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, timeout+500*time.Millisecond)
 	defer cancel()
 	// #nosec G204 -- the address is a parsed netip.Addr; the binary name (ping/ping6) and other args are generated
@@ -83,8 +85,12 @@ func systemPing(ctx context.Context, addr netip.Addr, timeout time.Duration, opt
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
-	_ = cmd.Run()
-	return out.String()
+	err := cmd.Run()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) || cctx.Err() != nil {
+		err = nil // ping ran; exit status or our own timeout only means no reply
+	}
+	return out.String(), err
 }
 
 // fallbackExit is why fallbackWorker returned.
@@ -128,13 +134,15 @@ func (w worker) fallbackWorker(ctx context.Context, addr netip.Addr, retry time.
 		d.mu.Unlock()
 		signalUpdate()
 
-		out := pingUntilChanged(ctx, first.genCtx, addr, timeout, opts)
+		out, perr := pingUntilChanged(ctx, first.genCtx, addr, timeout, opts)
 		if ctx.Err() != nil {
 			return fallbackCanceled
 		}
 		if first.genCtx.Err() != nil {
 			return fallbackChanged
 		}
+		// ping ran (or could not): either way this supersedes any earlier native error
+		d.setPathErr(epoch, classifyPathErr(perr))
 		res, rtt := parsePing(out, df)
 		// system ping's -W/-w have only coarse second or millisecond units; a reply arriving after the timeout counts as loss, as in native
 		if res == resultOK && rtt > float64(timeout)/float64(time.Millisecond) {
@@ -157,7 +165,7 @@ func (w worker) fallbackWorker(ctx context.Context, addr netip.Addr, retry time.
 // pingUntilChanged runs runPing once and cancels it if genCtx ends (SetProbe) on the way.
 // An interval change does not cancel it: the ping completes and counts. context.AfterFunc
 // starts no goroutine unless genCtx is cancelled, and stop unregisters it afterwards.
-func pingUntilChanged(ctx, genCtx context.Context, addr netip.Addr, timeout time.Duration, opts ProbeOptions) string {
+func pingUntilChanged(ctx, genCtx context.Context, addr netip.Addr, timeout time.Duration, opts ProbeOptions) (string, error) {
 	pctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(genCtx, cancel)
