@@ -46,7 +46,7 @@ func TestPingArgs(t *testing.T) {
 	}
 }
 
-// macOS 的 ping 只支援 IPv4，IPv6 要用 ping6（issue #19）；其他系統一律用 ping
+// macOS ping supports IPv4 only, so IPv6 needs ping6 (issue #19); other systems always use ping
 func TestPingName(t *testing.T) {
 	cases := []struct {
 		goos, ip, want string
@@ -78,15 +78,15 @@ func TestPingArgsSizeAndDF(t *testing.T) {
 		{"darwin", v4, big, []string{"-c", "1", "-W", "1000", "-t", "1", "-s", "1472", "-D", v4}},
 		{"linux", v4, big, []string{"-c", "1", "-W", "1", "-s", "1472", "-M", "do", v4}},
 		{"freebsd", v4, big, []string{"-c", "1", "-W", "1", "-s", "1472", "-M", "do", v4}},
-		// 沒設 DF：只帶大小
+		// no DF: size only
 		{"windows", v4, ProbeOptions{Size: 512}, []string{"-n", "1", "-w", "1000", "-l", "512", v4}},
 		{"linux", v4, ProbeOptions{Size: 512}, []string{"-c", "1", "-W", "1", "-s", "512", v4}},
-		// IPv6 忽略 DF（-f／-D 只支援 IPv4）
+		// IPv6 ignores DF (-f/-D are IPv4 only)
 		{"windows", v6, big, []string{"-n", "1", "-w", "1000", "-l", "1472", v6}},
-		// macOS 的 IPv6 走 ping6：沒有逾時參數（-W／-t 在 ping6 是節點資訊查詢），也不帶 -D
+		// macOS IPv6 uses ping6: no timeout option (-W/-t are node-information queries in ping6) and no -D
 		{"darwin", v6, big, []string{"-c", "1", "-s", "1472", v6}},
 		{"darwin", "::1", ProbeOptions{Size: DefaultSize}, []string{"-c", "1", "-s", "56", "::1"}},
-		// IPv4-mapped IPv6 視為 IPv4，仍走 ping
+		// IPv4-mapped IPv6 counts as IPv4 and still uses ping
 		{"darwin", "::ffff:192.0.2.1", ProbeOptions{Size: DefaultSize}, []string{"-c", "1", "-W", "1000", "-t", "1", "-s", "56", "::ffff:192.0.2.1"}},
 		{"linux", v6, big, []string{"-c", "1", "-W", "1", "-s", "1472", v6}},
 	}

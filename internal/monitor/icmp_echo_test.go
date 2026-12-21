@@ -13,7 +13,7 @@ import (
 
 var testMatch = echoMatch{id: 0xbeef, token: []byte("tok12345"), dst: net.IPv4(192, 0, 2, 7).To4()}
 
-// echoReplyFor 把 request 改成對應的 reply（type 0，重算 checksum），模擬目標的回應
+// echoReplyFor turns a request into the matching reply (type 0, checksum recomputed), simulating the target's response
 func echoReplyFor(t *testing.T, req []byte) []byte {
 	t.Helper()
 	m, err := icmp.ParseMessage(icmpProtoNum, req)
@@ -59,7 +59,7 @@ func TestBuildEchoRequest(t *testing.T) {
 			binary.BigEndian.Uint64(e.Data[echoTokenLen:]) != uint64(1500*time.Microsecond) {
 			t.Errorf("payload header = %x", e.Data[:echoHeaderLen])
 		}
-		// checksum 正確：整個封包以 16 位元一補數加總為 0xffff
+		// checksum is correct: the 16-bit one's-complement sum of the whole packet is 0xffff
 		var sum uint32
 		for i := 0; i+1 < len(req); i += 2 {
 			sum += uint32(req[i])<<8 | uint32(req[i+1])
@@ -74,7 +74,7 @@ func TestBuildEchoRequest(t *testing.T) {
 			t.Errorf("size %d: bad checksum (sum %#x)", size, sum)
 		}
 	}
-	// 小於 token + 時間戳時仍放得下（不會 panic），實際上 Validate 不允許 < MinSize
+	// still fits (no panic) when smaller than token + timestamp; in practice Validate rejects < MinSize
 	if req, err := buildEchoRequest(testMatch, 0, 0, 4); err != nil || len(req) != 8+echoHeaderLen {
 		t.Errorf("tiny size: len=%d err=%v", len(req), err)
 	}
@@ -91,7 +91,7 @@ func TestParseEchoReply(t *testing.T) {
 	if !ok || r.seq != 42 || r.stamp != 7*time.Millisecond || r.fragNeeded {
 		t.Errorf("own reply: %+v ok=%v", r, ok)
 	}
-	// 未去掉 IPv4 header（舊版核心）也接受，含帶選項的 header
+	// an unstripped IPv4 header (older kernels) is accepted too, including one with options
 	for _, ihl := range []int{20, 24} {
 		withHdr := append(ipv4Header(icmpProtoNum, testMatch.dst, net.IPv4(10, 0, 0, 1), ihl), reply...)
 		if r, ok := parseEchoReply(withHdr, testMatch.dst, testMatch); !ok || r.seq != 42 {
@@ -135,7 +135,7 @@ func mustMarshal(t *testing.T, typ ipv4.ICMPType, code int, body icmp.MessageBod
 	return b
 }
 
-// quoted 模擬路由器在 ICMP 錯誤訊息中引用的原始封包：IPv4 header + ICMP 的前 n bytes
+// quoted simulates the original packet a router quotes in an ICMP error: IPv4 header + the first n bytes of ICMP
 func quoted(req []byte, n int) []byte {
 	return append(ipv4Header(icmpProtoNum, net.IPv4(10, 0, 0, 2), testMatch.dst, 20), req[:min(n, len(req))]...)
 }
@@ -150,7 +150,7 @@ func TestParseFragNeeded(t *testing.T) {
 		return mustMarshal(t, ipv4.ICMPTypeDestinationUnreachable, 4, &icmp.DstUnreach{Data: q})
 	}
 
-	// 只引用 8 bytes（RFC 792 的最低要求）與引用到 token 都要認得
+	// both a quote of only 8 bytes (the RFC 792 minimum) and one that reaches the token must be recognised
 	for _, n := range []int{8, 8 + echoTokenLen, 128} {
 		r, ok := parseEchoReply(fragNeeded(quoted(req, n)), router, testMatch)
 		if !ok || !r.fragNeeded || r.seq != 9 {
@@ -197,7 +197,7 @@ func TestStripIPv4Header(t *testing.T) {
 	if got := stripIPv4Header(append(hdr, icmpOnly...)); !bytes.Equal(got, icmpOnly) {
 		t.Errorf("with header: %x", got)
 	}
-	// IHL 超過資料長度時原樣返回，交給 ParseMessage 判斷
+	// if IHL exceeds the data length, return as is and let ParseMessage decide
 	long := append([]byte{}, hdr...)
 	long[0] = 0x4f
 	if got := stripIPv4Header(long); len(got) != len(long) {

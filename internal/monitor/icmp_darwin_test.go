@@ -14,8 +14,8 @@ import (
 	probing "github.com/prometheus-community/pro-bing"
 )
 
-// 這些測試在 macOS 上真的對 127.0.0.1 送 ICMP（一般權限的 datagram socket），用真實時間，
-// 不在 synctest 中執行。沙箱禁止 ICMP socket 時略過。
+// These tests really send ICMP to 127.0.0.1 on macOS (an unprivileged datagram socket) and use real time,
+// so they don't run in synctest. Skipped when the sandbox forbids ICMP sockets.
 
 type recordedEvents struct {
 	mu   sync.Mutex
@@ -38,7 +38,7 @@ func (r *recordedEvents) handlers() echoHandlers {
 	}
 }
 
-// waitFor 輪詢到 cond 成立或 3 秒期限（不用固定等待，機器忙時也穩定）
+// waitFor polls until cond holds or 3 seconds pass (no fixed sleep, so it's stable on busy machines)
 func (r *recordedEvents) waitFor(cond func(r *recordedEvents) bool) {
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		r.mu.Lock()
@@ -62,7 +62,7 @@ func newTestDFSession(t *testing.T, size int, df bool, h echoHandlers) *dfSessio
 	return s
 }
 
-// runSession 在背景執行 Run，回傳停止並確認 Run 在期限內返回的函式
+// runSession runs Run in the background and returns a function that stops it and checks Run returns in time
 func runSession(t *testing.T, s *dfSession) func() {
 	t.Helper()
 	done := make(chan error, 1)
@@ -114,8 +114,8 @@ func TestDarwinSessionSelection(t *testing.T) {
 	}
 }
 
-// DF 開啟時，不超過 lo0 MTU（16384）的封包都能收到回覆：56、1472，以及超過 macOS 預設
-// socket buffer（8 KB）的 9000
+// With DF on, packets up to the lo0 MTU (16384) get replies: 56, 1472, and 9000, which exceeds the macOS default
+// socket buffer (8 KB)
 func TestDarwinDFSessionLoopback(t *testing.T) {
 	for _, size := range []int{DefaultSize, 1472, 9000} {
 		var r recordedEvents
@@ -141,7 +141,7 @@ func TestDarwinDFSessionLoopback(t *testing.T) {
 			}
 		}
 		for _, rtt := range r.rtts {
-			if rtt <= 0 || rtt > 500*time.Millisecond { // 共用的 CI 機器可能很忙，loopback 上限放寬
+			if rtt <= 0 || rtt > 500*time.Millisecond { // shared CI machines can be busy, so the loopback upper bound is relaxed
 				t.Errorf("size %d: loopback rtt out of range: %v", size, rtt)
 			}
 		}
@@ -149,8 +149,8 @@ func TestDarwinDFSessionLoopback(t *testing.T) {
 	}
 }
 
-// 超過 lo0 MTU 的封包：設了 DF 時 sendto 回 EMSGSIZE，每個序號都立即結算為需要分段；
-// 沒設 DF 時照常分段送出並收到回覆（證明 EMSGSIZE 來自 DF，而不是 socket buffer 的上限）
+// A packet above the lo0 MTU: with DF set, sendto returns EMSGSIZE and every sequence settles at once as needs-fragmentation;
+// without DF it is fragmented and sent as usual and gets a reply (proving EMSGSIZE comes from DF, not the socket buffer limit)
 func TestDarwinDFSessionFragNeeded(t *testing.T) {
 	const size = 20000
 	var r recordedEvents
@@ -176,7 +176,7 @@ func TestDarwinDFSessionFragNeeded(t *testing.T) {
 	nodf.mu.Unlock()
 }
 
-// Stop 必須讓 Run 立即返回（即使 interval 很長、讀取正阻塞中），且返回後不再呼叫 handler
+// Stop must make Run return at once (even with a long interval and a blocked read), and no handler may be called afterwards
 func TestDarwinDFSessionStopLatency(t *testing.T) {
 	var r recordedEvents
 	var mu sync.Mutex
@@ -219,7 +219,7 @@ func TestDarwinDFSessionStopLatency(t *testing.T) {
 	mu.Lock()
 	stopped = true
 	mu.Unlock()
-	s.Stop() // 重複呼叫無妨
+	s.Stop() // repeated calls are harmless
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -228,7 +228,7 @@ func TestDarwinDFSessionStopLatency(t *testing.T) {
 	}
 }
 
-// socket 在 Stop 以外的原因關閉時，Run 回傳錯誤，worker 會改走系統 ping
+// If the socket closes for a reason other than Stop, Run returns an error and the worker switches to the system ping
 func TestDarwinDFSessionReadErrorEndsRun(t *testing.T) {
 	var r recordedEvents
 	s := newTestDFSession(t, DefaultSize, true, r.handlers())
@@ -246,7 +246,7 @@ func TestDarwinDFSessionReadErrorEndsRun(t *testing.T) {
 	}
 }
 
-// 經過 runNative 的完整路徑：DF 開啟的 IPv4 目標在 macOS 走 native，而不是系統 ping
+// The full runNative path: a DF-enabled IPv4 target uses native on macOS, not the system ping
 func TestDarwinDFNativeEndToEnd(t *testing.T) {
 	calls := useRecordingPing(t, func(_ context.Context, _ ProbeOptions) string { return "" })
 	cfg := loadProbeConfig(t, "interval: 100ms\nsize: 1472\ndf: true\ndevices:\n  - name: lo\n    ip: 127.0.0.1\n")

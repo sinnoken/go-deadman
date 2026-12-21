@@ -35,7 +35,7 @@ func TestWindowsSessionLoopback(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() { done <- sess.Run() }()
-	// 輪詢到收滿 3 個回覆或 3 秒期限，而不是固定等待（CI 機器忙時固定時間不夠）
+	// poll until 3 replies arrive or 3 seconds pass, not a fixed wait (a fixed time is too short on busy CI machines)
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		mu.Lock()
 		n := len(recv)
@@ -89,7 +89,7 @@ func TestWindowsNativeWorkerEndToEnd(t *testing.T) {
 	waitFor(t, d, 3*time.Second, func(d *Device) bool { return d.Snt >= 3 && d.Native && d.Loss == 0 })
 }
 
-// 192.0.2.1（TEST-NET-1）不會回覆：仍持續發送、不呼叫 onRecv
+// 192.0.2.1 (TEST-NET-1) never replies: it keeps sending and never calls onRecv
 func TestWindowsSessionBlackhole(t *testing.T) {
 	var mu sync.Mutex
 	var sent, recv int
@@ -102,7 +102,7 @@ func TestWindowsSessionBlackhole(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- sess.Run() }()
-	// 每次呼叫最多阻塞 probeTimeout（1 秒），輪詢到送出 2 次為止
+	// each call blocks at most probeTimeout (1s); poll until 2 sends
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		mu.Lock()
 		n := sent
@@ -132,8 +132,8 @@ func TestWindowsNativeWorkerBlackhole(t *testing.T) {
 	})
 }
 
-// IcmpSendEcho 會阻塞到逾時（interval 3 秒時為 3 秒），超過 main 結束時的 2 秒等待；
-// Stop 必須不等在途的呼叫，立即讓 Run 返回
+// IcmpSendEcho blocks until the timeout (3s for a 3s interval), longer than main's 2s wait on exit;
+// Stop must not wait for the in-flight call and must make Run return at once
 func TestWindowsSessionStopDuringEcho(t *testing.T) {
 	sentCh := make(chan struct{}, 1)
 	sess, err := newWindowsSession(netip.MustParseAddr("192.0.2.1"), 3*time.Second, ProbeOptions{Size: DefaultSize}, echoHandlers{
@@ -151,7 +151,7 @@ func TestWindowsSessionStopDuringEcho(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- sess.Run() }()
 	<-sentCh
-	time.Sleep(50 * time.Millisecond) // 讓呼叫進入 IcmpSendEcho
+	time.Sleep(50 * time.Millisecond) // let the call enter IcmpSendEcho
 	start := time.Now()
 	sess.Stop()
 	select {
@@ -167,7 +167,7 @@ func TestWindowsSessionStopDuringEcho(t *testing.T) {
 	}
 }
 
-// waitFor 輪詢直到 cond 成立或逾時；只給無法用假時間的 Windows 真實 loopback 測試使用；放在 windows 專屬檔案，否則 Linux 的 lint 會判定為未使用
+// waitFor polls until cond holds or times out; only for the real-loopback Windows tests that can't use fake time; kept in the windows-only file, otherwise Linux lint flags it as unused
 func waitFor(t *testing.T, d *Device, timeout time.Duration, cond func(*Device) bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -186,7 +186,7 @@ func waitFor(t *testing.T, d *Device, timeout time.Duration, cond func(*Device) 
 		d.Snt, d.Loss, d.LastOK, d.Native, d.DNSFail, d.Name, d.IP)
 }
 
-// 指定大小與 DF 的 loopback：1472 bytes + DF 在 loopback 上必定成功（不會需要分段）
+// loopback with a given size and DF: 1472 bytes + DF always succeeds on loopback (no fragmentation needed)
 func TestWindowsSessionSizeAndDF(t *testing.T) {
 	d := &Device{}
 	probe := newProbeState(ProbeOptions{Size: 1472, DF: true}, 100*time.Millisecond)
@@ -213,15 +213,15 @@ func TestWindowsSessionOptions(t *testing.T) {
 
 func TestIcmpReplySize(t *testing.T) {
 	for _, size := range []int{MinSize, DefaultSize, 1472, MaxSize} {
-		// ICMP_ECHO_REPLY（64 位元 40 bytes）+ payload + 8 bytes ICMP 錯誤 + IO_STATUS_BLOCK（16）
+		// ICMP_ECHO_REPLY (40 bytes on 64-bit) + payload + 8 bytes of ICMP error + IO_STATUS_BLOCK (16)
 		if got, need := icmpReplySize(size), 40+size+8+16; got < need {
 			t.Errorf("icmpReplySize(%d) = %d, need at least %d", size, got, need)
 		}
 	}
 }
 
-// IP_OPTION_INFORMATION 的記憶體排列必須與 Win32 相同：Ttl、Tos、Flags、OptionsSize 各 1 byte，
-// 之後是指標（對齊到指標大小）
+// The memory layout of IP_OPTION_INFORMATION must match Win32: Ttl, Tos, Flags and OptionsSize one byte each,
+// then a pointer (aligned to pointer size)
 func TestIPOptionInformationLayout(t *testing.T) {
 	var o ipOptionInformation
 	ptr := unsafe.Sizeof(uintptr(0))

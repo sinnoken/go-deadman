@@ -37,7 +37,7 @@ func TestSetProbeResetsAndSignalsWorkers(t *testing.T) {
 	d.UpdateStats(5, true, true)
 	snap := cfg.probe.snapshot()
 
-	// 相同設定：不重設、不通知
+	// same config: no reset, no notification
 	if err := cfg.SetProbe(cfg.Probe()); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestProbeTimeout(t *testing.T) {
 			t.Errorf("probeTimeout(%s) = %s, want clamp(interval, 1s, 5s) = %s", interval, got, want)
 		}
 	}
-	// 明確設定的 timeout 固定，與間隔無關
+	// an explicit timeout is fixed, regardless of the interval
 	fixed := ProbeOptions{Size: DefaultSize, Timeout: 2 * time.Second}
 	if fixed.timeoutFor(time.Minute) != 2*time.Second || fixed.timeoutFor(500*time.Millisecond) != 2*time.Second {
 		t.Error("an explicit timeout must not follow the interval")

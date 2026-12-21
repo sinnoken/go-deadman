@@ -50,8 +50,8 @@ func TestProbeTrackerSeqWrap(t *testing.T) {
 	}
 }
 
-// issue #17：pro-bing 送出失敗時不遞增序號、下一輪以同一序號重送。前一次若仍在途，
-// 重送時記為一次丟包並重新計時；同一輪內的立即重試（ENOBUFS）或先失敗後成功不重複計算
+// issue #17: pro-bing doesn't advance the sequence number after a failed send and resends with the same one next round. If the previous one is still in flight,
+// the resend is recorded as one loss and the timer restarts; an immediate retry within a round (ENOBUFS) or fail-then-succeed isn't double counted
 func TestProbeTrackerResendSameSeq(t *testing.T) {
 	tr := newProbeTracker(500 * time.Millisecond)
 	t0 := time.Unix(0, 0)
@@ -66,7 +66,7 @@ func TestProbeTrackerResendSameSeq(t *testing.T) {
 	if losses != 2 {
 		t.Errorf("re-sending seq 5 three times: %d losses, want 2", losses)
 	}
-	// 最後一次在 t0+2s 重新計時：逾時從那時起算
+	// the last restart is at t0+2s: the timeout counts from then
 	if n := tr.expire(t0.Add(2900*time.Millisecond), timeout); n != 0 {
 		t.Errorf("expired %d before the re-armed timeout", n)
 	}
@@ -74,7 +74,7 @@ func TestProbeTrackerResendSameSeq(t *testing.T) {
 		t.Errorf("expired %d, want 1", n)
 	}
 
-	// 同一輪內的重試保留原本的送出時間，之後的回覆照常結算一次
+	// a retry within the same round keeps the original send time, and a later reply settles once as usual
 	tr.sent(7, t0)
 	if tr.sent(7, t0.Add(time.Millisecond)) {
 		t.Error("an immediate retry of the same probe must not count as a loss")
