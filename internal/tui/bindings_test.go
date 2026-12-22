@@ -1,9 +1,10 @@
 package tui
 
 import (
-	"fmt"
 	"slices"
 	"testing"
+
+	"golang.org/x/text/width"
 )
 
 // boundKeys returns the keys of every binding matching keep.
@@ -81,7 +82,7 @@ func TestZhuyinNeverMapsToDestructiveKeys(t *testing.T) {
 
 // The help rows and footer hints generated from the table match the hand-written ones they replaced (issue #35).
 func TestBindingsHelpAndFooterUnchanged(t *testing.T) {
-	sortHelp := fmt.Sprintf("Next / previous sort: none, LOSS %[1]s%[2]s, RTT %[1]s%[2]s, AVG %[1]s%[2]s, JIT %[1]s%[2]s (%[1]s worst first, %[2]s best first)", glyphs.sortDesc, glyphs.sortAsc)
+	sortHelp := "Next / previous sort: none, then LOSS, RTT, AVG, JIT, each worst first (desc) and best first (asc)"
 	want := [][2]string{
 		{"? / Esc", "Show / close this help; the scroll keys below scroll it, other keys are ignored here"},
 		{"q / Ctrl+C", "Quit"},
@@ -95,7 +96,7 @@ func TestBindingsHelpAndFooterUnchanged(t *testing.T) {
 		{"c", "Cycle latency colors: relative, classic, colorblind"},
 		{"z", "Freeze / resume the display (probing continues); handy for copying or screenshots"},
 		{"m", "Mouse capture on / off (off by default so text can be selected); on lets the wheel scroll"},
-		{"o", "Switch preset: " + glyphs.up + glyphs.down + " select, Enter switch (statistics restart), Esc close"},
+		{"o", "Switch preset: Up/Dn select, Enter switch (statistics restart), Esc close"},
 		{glyphs.up + " " + glyphs.down + " / k j", "Scroll one row"},
 		{"PgUp PgDn / b f Space", "Scroll one page"},
 		{"Home End / g G", "Jump to top / bottom"},
@@ -119,6 +120,17 @@ func TestScrollToKeys(t *testing.T) {
 	} {
 		if got, ok := scrollTo(key, 5, 10, 20); !ok || got != want {
 			t.Errorf("scrollTo(%q) = %d, %v, want %d", key, got, ok, want)
+		}
+	}
+}
+
+// Help descriptions wrap to the terminal width, so an East Asian Ambiguous rune (2 cells on some consoles) would misplace the wrap (issue #85).
+func TestHelpDescriptionsAreNotAmbiguous(t *testing.T) {
+	for _, b := range bindings {
+		for _, r := range b.desc {
+			if width.LookupRune(r).Kind() == width.EastAsianAmbiguous {
+				t.Errorf("help desc of %q contains ambiguous-width rune %q: %s", b.help, r, b.desc)
+			}
 		}
 	}
 }

@@ -53,7 +53,7 @@ var bindings = []binding{
 			return nil
 		}},
 	{keys: []string{"s", "S"}, help: "s / S", footer: "sort",
-		desc: fmt.Sprintf("Next / previous sort: none, LOSS %[1]s%[2]s, RTT %[1]s%[2]s, AVG %[1]s%[2]s, JIT %[1]s%[2]s (%[1]s worst first, %[2]s best first)", glyphs.sortDesc, glyphs.sortAsc),
+		desc: "Next / previous sort: none, then LOSS, RTT, AVG, JIT, each worst first (desc) and best first (asc)",
 		run: func(m *model, key string) tea.Cmd {
 			// the sort reorders the whole list; go back to the top to see the worst targets
 			m.sort, m.sortAsc = nextSort(m.sort, m.sortAsc, keyDir(key, "S"))
@@ -122,7 +122,7 @@ var bindings = []binding{
 			return tea.DisableMouse
 		}},
 	// o's hint is the footer's menuHint, shown only when the preset menu is available; the menu's own keys are in menuKey.
-	{keys: []string{"o"}, help: "o", desc: "Switch preset: " + glyphs.up + glyphs.down + " select, Enter switch (statistics restart), Esc close", footer: "presets",
+	{keys: []string{"o"}, help: "o", desc: "Switch preset: Up/Dn select, Enter switch (statistics restart), Esc close", footer: "presets",
 		run: func(m *model, _ string) tea.Cmd {
 			m.openMenu()
 			return nil

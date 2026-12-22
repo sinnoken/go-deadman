@@ -209,6 +209,7 @@ func (w worker) runNative(ctx context.Context, addr netip.Addr) nativeExit {
 	handle := func(ev probeEvent) {
 		switch ev.kind {
 		case evSend:
+			d.setPathErr(epoch, PathOK) // native sends again, so an earlier path error is stale
 			if tracker.sent(ev.seq, ev.at) {
 				d.record(epoch, resultLoss, 0, true) // same sequence resent (the previous send failed)
 			}
@@ -265,8 +266,9 @@ func (w worker) runNative(ctx context.Context, addr netip.Addr) nativeExit {
 
 		case <-runDone:
 			// in infinite mode, Run ending by itself means native is currently unusable
-			d.setPathErr(epoch, classifyPathErr(runErr))
+			// a transient failure is not shown: the fallback reports the real state
 			if permanentNativeError(runErr) {
+				d.setPathErr(epoch, classifyPathErr(runErr))
 				return nativeUnavailable
 			}
 			return nativeFailed
