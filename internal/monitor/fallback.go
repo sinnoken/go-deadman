@@ -141,9 +141,9 @@ func (w worker) fallbackWorker(ctx context.Context, addr netip.Addr, retry time.
 		if first.genCtx.Err() != nil {
 			return fallbackChanged
 		}
-		// ping ran (or could not): either way this supersedes any earlier native error
-		d.setPathErr(epoch, classifyPathErr(perr))
 		res, rtt := parsePing(out, df)
+		// ping ran (or could not): either way this supersedes any earlier native error
+		d.setPathErr(epoch, fallbackPathErr(perr, out, res))
 		// system ping's -W/-w have only coarse second or millisecond units; a reply arriving after the timeout counts as loss, as in native
 		if res == resultOK && rtt > float64(timeout)/float64(time.Millisecond) {
 			res, rtt = resultLoss, 0
@@ -195,6 +195,22 @@ func parsePing(out string, df bool) (probeResult, float64) {
 		return resultFragNeeded, 0
 	}
 	return resultLoss, 0
+}
+
+// permPattern matches the system ping's permission failures ("socket: Operation not permitted" on Linux,
+// "Permission denied" elsewhere); ping then exits non-zero, which systemPing reports as a plain no-reply.
+var permPattern = regexp.MustCompile(`(?i)operation not permitted|permission denied`)
+
+// fallbackPathErr is the path error after one system ping: the start error if any, else no permission when a probe without a reply
+// printed a permission failure. A reply always clears it.
+func fallbackPathErr(perr error, out string, res probeResult) PathErr {
+	if perr != nil {
+		return classifyPathErr(perr)
+	}
+	if res != resultOK && permPattern.MatchString(out) {
+		return PathNoPermission
+	}
+	return PathOK
 }
 
 // rttPattern matches "=N ms" or "<N ms" in system ping output; group 1 is the whitespace after =/<, group 2 the number.

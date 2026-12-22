@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"os/exec"
 	"testing"
 	"unicode/utf8"
 )
@@ -216,6 +217,7 @@ func TestParsePing(t *testing.T) {
 	}{
 		{"linux reply", "64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time=0.045 ms", true, resultOK, 0.045},
 		{"win reply", "Reply from 8.8.8.8: bytes=1472 time=15ms TTL=117", false, resultOK, 15},
+		{"linux no raw", "ping: socket: Operation not permitted\n", true, resultLoss, 0},
 		{"timeout", "Request timed out.", true, resultLoss, 0},
 		{"empty", "", true, resultLoss, 0},
 
@@ -253,5 +255,34 @@ func TestParsePing(t *testing.T) {
 		if r, ok := parseRTT(c.out); ok != (c.res == resultOK) || (ok && r != c.rtt) {
 			t.Errorf("%s: parseRTT disagrees: %v, %v", c.name, r, ok)
 		}
+	}
+}
+
+func TestFallbackPathErr(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		err  error
+		out  string
+		res  probeResult
+		want PathErr
+	}{
+		{"linux eperm", nil, "ping: socket: Operation not permitted\n", resultLoss, PathNoPermission},
+		{"macos denied", nil, "ping: icmp socket: Permission denied\n", resultLoss, PathNoPermission},
+		{"reply wins", nil, "Operation not permitted\n64 bytes from 1.1.1.1: icmp_seq=1 ttl=64 time=1 ms", resultOK, PathOK},
+		{"plain loss", nil, "Request timed out.", resultLoss, PathOK},
+		{"start error", exec.ErrNotFound, "", resultLoss, PathPingNotFound},
+	} {
+		if got := fallbackPathErr(c.err, c.out, c.res); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// A reset drops a stale path error with the rest of the statistics.
+func TestResetClearsPathErr(t *testing.T) {
+	d := &Device{PathErr: PathOther}
+	d.ResetStats()
+	if got := d.Snapshot().PathErr; got != PathOK {
+		t.Errorf("PathErr = %v after reset, want none", got)
 	}
 }

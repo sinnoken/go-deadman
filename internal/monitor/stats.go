@@ -194,6 +194,7 @@ func (d *Device) resetLocked() {
 	d.JitWindow, d.JitSum, d.Jitter = nil, 0, 0
 	d.prevRTT, d.prevOK = 0, false
 	d.History, d.HistIdx, d.HistCount = [HistSize]Heartbeat{}, 0, 0
+	d.PathErr = PathOK
 }
 
 // UpdateStats is the only place the native and fallback ping paths write results,
