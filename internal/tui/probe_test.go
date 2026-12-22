@@ -268,7 +268,7 @@ func TestIntervalKeysStepAndClamp(t *testing.T) {
 			t.Fatalf("i to step %d: interval %v, want %v", i, got, steps[i])
 		}
 		// testModel results are not native, so the footer adds the fallback jitter
-		if f := footerOf(m.View()); !strings.Contains(f, " "+steps[i].String()+" ±10%"+sepDot) {
+		if f := footerOf(m.View()); !strings.Contains(f, " "+steps[i].String()+" +/-10%"+sepDot) {
 			t.Fatalf("i to step %d: footer should show %v: %q", i, steps[i], f)
 		}
 	}

@@ -72,7 +72,7 @@ func TestMenuOpenClose(t *testing.T) {
 		t.Fatalf("o should open the menu on the current preset: %+v calls %d", m.menu, *calls)
 	}
 	v := m.View()
-	for _, want := range []string{"┌─ Presets ", "* p02", "Preset number 4", "↑↓: select  Enter: switch  Esc: close"} {
+	for _, want := range []string{"┌─ Presets ", "* p02", "Preset number 4", "Up/Dn: select  Enter: switch  Esc: close"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("menu view lacks %q:\n%s", want, v)
 		}

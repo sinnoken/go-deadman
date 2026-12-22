@@ -103,7 +103,9 @@ func TestSortCycle(t *testing.T) {
 	seq := []string{"LOSS50▼", "LOSS50▲", "RTT▼", "RTT▲", "AVG▼", "AVG▲", "JIT▼", "JIT▲"}
 	for _, want := range seq {
 		m = press(m, "s")
-		if v := m.View(); !strings.Contains(v, want) || !strings.Contains(v, "Sort: "+want) {
+		// the footer is ASCII only: it spells the header's mark as desc/asc
+		footer := "Sort: " + strings.NewReplacer("▼", " desc", "▲", " asc").Replace(want)
+		if v := m.View(); !strings.Contains(headerOf(v), want) || !strings.Contains(footerOf(v), footer) {
 			t.Fatalf("after s: header/footer lack %q:\n%s", want, v)
 		}
 	}
@@ -155,7 +157,7 @@ func TestSortAvgJitAndDirection(t *testing.T) {
 	}
 }
 
-// headerOf returns the header line (after the status line); the footer's "Sort: X▼" also has the marker, so only the header is checked.
+// headerOf returns the header line (after the status line), the only chrome line with a sort mark.
 func headerOf(view string) string { return strings.Split(view, "\n")[1] }
 
 func TestSortMarkOnHeader(t *testing.T) {
