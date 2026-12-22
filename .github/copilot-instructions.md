@@ -220,13 +220,23 @@ reports the module version from build info.
   - `tui.go` — Bubble Tea model, `handleKey`, `View`, `renderRow`. Redraws on
     `monitor.Updates()`, throttled to `renderFPS`; rows beyond
     `height - chromeRows` (5) scroll via `offset`. `c` cycles the palette
-    (no reset); `-palette` / `palette:` set the start value.
+    (no reset); `-palette` / `palette:` set the start value. On
+    `WindowSizeMsg` the width goes through `layoutWidth`: with
+    `spareLastColumn` (default on Windows only) the screen is laid out one
+    column narrower, so nothing is written to the last column, where legacy
+    conhost wraps at once and one wide glyph would scroll the screen (#83).
+    Tests switch the variable to cover both widths on every OS.
   - `chrome.go` — the top status line (` go-deadman <ver> · <host> · <probe
     mode>` on the left, `N targets · L with loss · D down` on the right,
     dropped item by item when narrow), group headers for labelled separators
     (`── Name ───`, plain `---` stays a dashed line), and the two-zone footer
     (key hints left; `Rows · Sort · interval · size[ DF] · window · ms ·
     palette` right-aligned, dropped by importance before keys are cut).
+    The status line and footer are pure ASCII (`Up/Dn`, `+/-10%`,
+    `Sort: RTT desc`; `asciiOnly` for hostname, version and notice): they
+    span the full width, so a glyph drawn 2 cells wide wraps the last line
+    and scrolls the screen (#83). `TestChromeIsASCII` checks every
+    `forEachModeView` mode.
   - `layout.go` — `colMode` (`Tab`: HOSTNAME+ADDRESS → HOSTNAME → ADDRESS) and
     `computeLayout(width, colMode, lossW)`, which assigns widths by priority so
     no line exceeds the terminal width. Columns drop in the order HISTORY, JIT,
@@ -242,7 +252,7 @@ reports the module version from build info.
     green/yellow/red. Loss, FAIL and FRAG are red in every palette. The
     baseline is computed once per row per frame (`paintFor`).
   - `glyphs.go` — the single `glyphs` table defines every non-ASCII glyph on
-    screen (`▁…█`, `─│┌┐└┘`, `▼▲`, `↑↓`, `±`, `—`); they are East Asian
+    screen (`▁…█`, `─│┌┐└┘`, `▼▲`, `↑↓`, `—`); they are East Asian
     Ambiguous width, so never write these runes directly. Box corners are
     square because Windows console fonts lack the arc corners and fall back to
     a wide font that wraps menu rows (issue #63). The ASCII glyph set was

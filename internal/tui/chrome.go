@@ -23,6 +23,20 @@ const (
 	edgeW   = 1 // trailing space on the right area, mirroring the left area's leading space
 )
 
+// The status line and footer span the full width and must stay pure ASCII: a glyph the terminal draws
+// 2 cells wide wraps the line, the last line scrolls the screen, and stale rows remain (issue #83).
+// Body text (help rows, HISTORY, rules, the menu box, header sort marks) keeps its glyphs.
+
+// asciiOnly replaces runes outside printable ASCII with '?', for outside text shown in the chrome (hostname, version, notice).
+func asciiOnly(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < ' ' || r > '~' {
+			return '?'
+		}
+		return r
+	}, s)
+}
+
 // statusLine is the top line: program name, version, host and probe path on the left; target,
 // lossy and down counts on the right. When narrow, right items are dropped front to back (down count last);
 // if nothing fits, only the left side is shown, truncated. The title always wins.
@@ -30,7 +44,7 @@ func (m model) statusLine(rows []row, probe string) string {
 	info := []string{appName}
 	for _, v := range []string{m.version, m.hostname, probe} {
 		if v != "" {
-			info = append(info, v)
+			info = append(info, asciiOnly(v))
 		}
 	}
 	left := " " + info[0]
@@ -66,7 +80,7 @@ func (m model) statusLine(rows []row, probe string) string {
 	// The hint and frozen marker are never dropped with the other items (see keep below); hint first, FROZEN last.
 	keep := 0
 	if m.notice != "" {
-		right = append(right, styledText{m.notice, warnStyle})
+		right = append(right, styledText{asciiOnly(m.notice), warnStyle})
 		keep++
 	}
 	// FROZEN goes last and is dropped last, so a stale view is never mistaken for live.
@@ -158,11 +172,11 @@ func (m model) footer(probe, rowsInfo string) string {
 	keySt, alert := dimStyle, false
 	switch scr := m.screen(); {
 	case scr == screenMenu:
-		left, hint = " "+glyphs.up+glyphs.down+": select  Enter: switch  Esc: close", ""
+		left, hint = " Up/Dn: select  Enter: switch  Esc: close", ""
 	case scr == screenHelp:
 		left, hint = " ?/Esc: close help", ""
 		if rowsInfo != "" {
-			hint = "  " + glyphs.up + glyphs.down + ": scroll"
+			hint = "  Up/Dn: scroll"
 		}
 	case m.confirm.key != "":
 		left, hint = " "+m.confirm.prompt, ""
@@ -174,7 +188,7 @@ func (m model) footer(probe, rowsInfo string) string {
 	// The configured jitter applies only to the fallback send interval; hidden for native to avoid confusion with the JIT column.
 	interval := intervalLabel(m.cfg)
 	if interval != "" && probe != "native" && probe != "-" {
-		interval += fmt.Sprintf(" %s%.f%%", glyphs.plusMinus, m.cfg.Jitter*100)
+		interval += fmt.Sprintf(" +/-%.f%%", m.cfg.Jitter*100)
 	}
 	// Scroll position and packet settings matter most: changing the latter resets stats, so the current size must be visible even when narrow.
 	items := []footerItem{
@@ -188,7 +202,11 @@ func (m model) footer(probe, rowsInfo string) string {
 		{m.pal.name(), 4, false},
 	}
 	if m.sort != sortConfig {
-		items[2].text = "Sort: " + m.sort.label(m.loss) + m.sortMarkFor()
+		dir := "desc" // worst first, the header's sortDesc mark
+		if m.sortAsc {
+			dir = "asc"
+		}
+		items[2].text = "Sort: " + m.sort.label(m.loss) + " " + dir
 	}
 	items = slices.DeleteFunc(items, func(it footerItem) bool { return it.text == "" })
 

@@ -282,7 +282,7 @@ func forEachModeView(t *testing.T, fn func(m model, what string)) {
 			fn(press(m, "z"), "notice frozen palette "+p.name())
 		}
 	}
-	// with DF on and a large packet the footer is longest; a row whose latest failure is FRAG; the fallback jitter (±, +/-) is in the footer too
+	// with DF on and a large packet the footer is longest; a row whose latest failure is FRAG; the fallback jitter (+/-) is in the footer too
 	for _, size := range []int{monitor.SizeSteps[len(monitor.SizeSteps)-1], monitor.MaxSize} {
 		for lm := range lossModes {
 			for width := 20; width <= 200; width++ {
@@ -586,7 +586,7 @@ func TestJitterNeedsAPair(t *testing.T) {
 
 func TestFooterJitterOnlyInFallback(t *testing.T) {
 	m := testModel(t, 200) // d[0] native, d[1] fallback: mixed
-	if v := m.View(); !strings.Contains(v, " 1s ±10%"+sepDot) {
+	if v := m.View(); !strings.Contains(v, " 1s +/-10%"+sepDot) {
 		t.Fatalf("mixed mode should show the fallback jitter:\n%s", v)
 	}
 	cfg, err := monitor.LoadConfig([]byte("devices:\n  - ip: \"192.0.2.1\"\n"))
@@ -595,7 +595,7 @@ func TestFooterJitterOnlyInFallback(t *testing.T) {
 	}
 	cfg.Devices[0].UpdateStats(1, true, true)
 	m = model{cfg: cfg, width: 200, height: 20}
-	if v := m.View(); !strings.Contains(v, " 1s"+sepDot) || strings.Contains(v, "±") {
+	if v := m.View(); !strings.Contains(v, " 1s"+sepDot) || strings.Contains(v, "+/-") {
 		t.Fatalf("native-only should not show jitter:\n%s", v)
 	}
 }

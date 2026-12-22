@@ -3,6 +3,7 @@ package tui
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -13,6 +14,19 @@ import (
 )
 
 const renderFPS = 20 // redraw rate cap
+
+// spareLastColumn lays the screen out one column narrower than the window, so nothing is written to the last column.
+// On by default on Windows, where legacy conhost wraps right after the last cell is written: one wide glyph that
+// slipped past the width tests would then scroll the whole screen (issue #83). A variable so tests cover both widths.
+var spareLastColumn = runtime.GOOS == "windows"
+
+// layoutWidth is the width the screen is laid out with for a window of w columns.
+func layoutWidth(w int) int {
+	if spareLastColumn && w > 1 {
+		return w - 1
+	}
+	return w
+}
 
 var (
 	titleStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("205"))
@@ -114,7 +128,7 @@ func (m model) Init() tea.Cmd {
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width, m.height = msg.Width, msg.Height
+		m.width, m.height = layoutWidth(msg.Width), msg.Height
 		m.offset = m.clampOffset(m.offset)
 	case tea.KeyMsg:
 		return m.handleKey(msg)

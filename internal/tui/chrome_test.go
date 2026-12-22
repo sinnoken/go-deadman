@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/sinnoken/go-deadman/internal/monitor"
@@ -208,5 +209,93 @@ func TestHeaderNeutralColour(t *testing.T) {
 	}
 	if p := styleAt(t, lines[2], "─"); !has256(p, "245") {
 		t.Errorf("rule style %v, want dim 245", p)
+	}
+}
+
+// nonASCII returns the first byte outside ASCII in s, or -1; SGR sequences are ASCII.
+func nonASCII(s string) int {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return i
+		}
+	}
+	return -1
+}
+
+// The status line and footer span the full width; a glyph drawn 2 cells wide there wraps the last line
+// and scrolls the screen (issue #83), so both must be pure ASCII in every mode.
+func TestChromeIsASCII(t *testing.T) {
+	check := func(m model, what string) {
+		t.Helper()
+		v := m.View()
+		for name, line := range map[string]string{"status line": statusOf(v), "footer": footerOf(v)} {
+			if i := nonASCII(line); i >= 0 {
+				t.Fatalf("%s width %d: %s has non-ASCII at byte %d: %q", what, m.width, name, i, line)
+			}
+		}
+	}
+	forEachModeView(t, check)
+	// outside text: a non-ASCII hostname, version or notice is shown with '?'
+	m := statusModel(t, 160)
+	m.hostname, m.version, m.notice = "主機-é", "v1—x", "bad ±"
+	check(m, "non-ASCII host")
+	if line := statusOf(m.View()); !strings.Contains(line, "v1?x | ??-? |") || !strings.Contains(line, "bad ?") {
+		t.Errorf("status line = %q", line)
+	}
+}
+
+// setSpareLastColumn switches the Windows layout seam for one test.
+func setSpareLastColumn(t *testing.T, on bool) {
+	t.Helper()
+	old := spareLastColumn
+	spareLastColumn = on
+	t.Cleanup(func() { spareLastColumn = old })
+}
+
+// With spareLastColumn every line, including the fitted confirm prompt and notice, stays out of the last column.
+func TestSpareLastColumn(t *testing.T) {
+	for _, spare := range []bool{false, true} {
+		setSpareLastColumn(t, spare)
+		if got := layoutWidth(1); got != 1 {
+			t.Errorf("spare %v: layoutWidth(1) = %d, want 1", spare, got)
+		}
+		for width := 20; width <= 200; width++ {
+			want := width
+			if spare {
+				want--
+			}
+			resize := func(m model) model {
+				next, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: 30})
+				return next.(model)
+			}
+			m := statusModel(t, 0)
+			m.notice = "warning: 12 unknown config keys (listed on exit)"
+			m = resize(m)
+			if m.width != want {
+				t.Fatalf("spare %v: window %d laid out at %d, want %d", spare, width, m.width, want)
+			}
+			views := map[string]model{
+				"rows":         m,
+				"frozen":       press(m, "z"),
+				"confirm DF":   press(m, "d"),
+				"confirm size": press(m, "p"),
+				"help":         press(m, "?"),
+			}
+			if width%10 == 0 {
+				views["menu"] = press(resize(menuModel(t, 0, 30, 25, "p03")), "o")
+			}
+			for what, v := range views {
+				for i, line := range strings.Split(v.View(), "\n") {
+					if w := lipgloss.Width(line); w > want {
+						t.Fatalf("spare %v %s: window %d, line %d is %d cells, want <= %d", spare, what, width, i, w, want)
+					}
+				}
+			}
+			if width == 200 {
+				if !strings.Contains(statusOf(m.View()), "warning: 12 unknown") || !strings.HasPrefix(footerOf(press(m, "d").View()), " Press d again") {
+					t.Errorf("spare %v: notice or confirm prompt missing at width %d", spare, width)
+				}
+			}
+		}
 	}
 }
