@@ -214,7 +214,7 @@ func TestHeaderNeutralColour(t *testing.T) {
 
 // nonASCII returns the first byte outside ASCII in s, or -1; SGR sequences are ASCII.
 func nonASCII(s string) int {
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if s[i] >= 0x80 {
 			return i
 		}
