@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"golang.org/x/text/width"
 
 	"github.com/sinnoken/go-deadman/internal/monitor"
 )
@@ -223,7 +224,7 @@ func nonASCII(s string) int {
 }
 
 // The status line and footer span the full width; a glyph drawn 2 cells wide there wraps the last line
-// and scrolls the screen (issue #83), so both must be pure ASCII in every mode.
+// and scrolls the screen (issue #83). Their fixed texts are pure ASCII in every mode.
 func TestChromeIsASCII(t *testing.T) {
 	check := func(m model, what string) {
 		t.Helper()
@@ -235,12 +236,23 @@ func TestChromeIsASCII(t *testing.T) {
 		}
 	}
 	forEachModeView(t, check)
-	// outside text: a non-ASCII hostname, version or notice is shown with '?'
+}
+
+// Outside text in the status line (hostname, version, notice) keeps wide CJK but loses ambiguous-width runes.
+func TestStatusLineStripsAmbiguous(t *testing.T) {
 	m := statusModel(t, 160)
-	m.hostname, m.version, m.notice = "主機-é", "v1—x", "bad ±"
-	check(m, "non-ASCII host")
-	if line := statusOf(m.View()); !strings.Contains(line, "v1?x | ??-? |") || !strings.Contains(line, "bad ?") {
+	m.hostname, m.version, m.notice = "主機-é", "v1—x", "bad ±\t"
+	line := statusOf(m.View())
+	if !strings.Contains(line, "v1?x | 主機-? |") || !strings.Contains(line, "bad ??") {
 		t.Errorf("status line = %q", line)
+	}
+	for _, r := range line {
+		if width.LookupRune(r).Kind() == width.EastAsianAmbiguous {
+			t.Errorf("status line has ambiguous-width %q: %q", r, line)
+		}
+	}
+	if w := lipgloss.Width(line); w != m.width {
+		t.Errorf("status line is %d cells, want %d: %q", w, m.width, line)
 	}
 }
 

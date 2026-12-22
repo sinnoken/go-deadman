@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"golang.org/x/text/width"
 
 	"github.com/sinnoken/go-deadman/internal/monitor"
 )
@@ -23,14 +24,16 @@ const (
 	edgeW   = 1 // trailing space on the right area, mirroring the left area's leading space
 )
 
-// The status line and footer span the full width and must stay pure ASCII: a glyph the terminal draws
-// 2 cells wide wraps the line, the last line scrolls the screen, and stale rows remain (issue #83).
-// Body text (help rows, HISTORY, rules, the menu box, header sort marks) keeps its glyphs.
+// The status line and footer span the full width and must have no ambiguous-width runes: a glyph the
+// terminal draws 2 cells wide while lipgloss counts 1 wraps the line, the last line scrolls the screen,
+// and stale rows remain (issue #83). Their fixed texts are ASCII; body text (help rows, HISTORY, rules,
+// the menu box, header sort marks) keeps its glyphs.
 
-// asciiOnly replaces runes outside printable ASCII with '?', for outside text shown in the chrome (hostname, version, notice).
-func asciiOnly(s string) string {
+// stripAmbiguous replaces control characters and East Asian Ambiguous runes with '?', for outside text shown in
+// the chrome (hostname, version, notice). Wide runes (CJK, kana) stay: lipgloss measures them as 2 cells, like terminals.
+func stripAmbiguous(s string) string {
 	return strings.Map(func(r rune) rune {
-		if r < ' ' || r > '~' {
+		if r < ' ' || r == 0x7f || width.LookupRune(r).Kind() == width.EastAsianAmbiguous {
 			return '?'
 		}
 		return r
@@ -44,7 +47,7 @@ func (m model) statusLine(rows []row, probe string) string {
 	info := []string{appName}
 	for _, v := range []string{m.version, m.hostname, probe} {
 		if v != "" {
-			info = append(info, asciiOnly(v))
+			info = append(info, stripAmbiguous(v))
 		}
 	}
 	left := " " + info[0]
@@ -80,7 +83,7 @@ func (m model) statusLine(rows []row, probe string) string {
 	// The hint and frozen marker are never dropped with the other items (see keep below); hint first, FROZEN last.
 	keep := 0
 	if m.notice != "" {
-		right = append(right, styledText{asciiOnly(m.notice), warnStyle})
+		right = append(right, styledText{stripAmbiguous(m.notice), warnStyle})
 		keep++
 	}
 	// FROZEN goes last and is dropped last, so a stale view is never mistaken for live.

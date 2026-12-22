@@ -232,11 +232,12 @@ reports the module version from build info.
     (`── Name ───`, plain `---` stays a dashed line), and the two-zone footer
     (key hints left; `Rows · Sort · interval · size[ DF] · window · ms ·
     palette` right-aligned, dropped by importance before keys are cut).
-    The status line and footer are pure ASCII (`Up/Dn`, `+/-10%`,
-    `Sort: RTT desc`; `asciiOnly` for hostname, version and notice): they
-    span the full width, so a glyph drawn 2 cells wide wraps the last line
-    and scrolls the screen (#83). `TestChromeIsASCII` checks every
-    `forEachModeView` mode.
+    The status line and footer have no ambiguous-width characters: their
+    fixed texts are ASCII (`Up/Dn`, `+/-10%`, `Sort: RTT desc`), and
+    `stripAmbiguous` replaces East Asian Ambiguous runes (wide CJK stays) in
+    hostname, version and notice. They span the full width, so a glyph drawn
+    2 cells wide wraps the last line and scrolls the screen (#83).
+    `TestChromeIsASCII` checks every `forEachModeView` mode.
   - `layout.go` — `colMode` (`Tab`: HOSTNAME+ADDRESS → HOSTNAME → ADDRESS) and
     `computeLayout(width, colMode, lossW)`, which assigns widths by priority so
     no line exceeds the terminal width. Columns drop in the order HISTORY, JIT,
