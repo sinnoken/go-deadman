@@ -30,6 +30,9 @@ func TestLoadConfigPresets(t *testing.T) {
 // Target cap for topic presets; the internet overview and the tasks LAN template are exempt.
 const maxThemedTargets = 16
 
+// defaultTargets is the fixed size of the default preset: a target that goes is replaced, not just removed (#60).
+const defaultTargets = 35
+
 func checkPresetContent(t *testing.T, name string, cfg Config) {
 	t.Helper()
 	if cfg.Description == "" {
@@ -53,6 +56,9 @@ func checkPresetContent(t *testing.T, name string, cfg Config) {
 	}
 	if targets == 0 || (name != presets.Default && name != "tasks" && targets > maxThemedTargets) {
 		t.Errorf("preset %s: %d targets, want 1-%d", name, targets, maxThemedTargets)
+	}
+	if name == presets.Default && targets != defaultTargets {
+		t.Errorf("preset %s: %d targets, want exactly %d", name, targets, defaultTargets)
 	}
 }
 

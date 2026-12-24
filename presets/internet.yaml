@@ -2,7 +2,7 @@ description: "Overview: backbone, cloud, IX, DNS and Taiwan ISPs (default)"
 interval: 1s
 jitter: 0.1
 devices:
-  # --- 世界前 5 大 ISP 業者 ---
+  # --- 全球骨幹業者 ---
   - name: "--- Global backbone"
   - name: "Lumen AS3356"
     ip: "4.2.2.1"  # a.resolvers.level3.net
@@ -14,6 +14,12 @@ devices:
     ip: "213.200.64.94"  # route-server.ip4.gtt.net
   - name: "Telstra AU"
     ip: "139.130.4.4"  # uneeda.telstra.net
+  - name: "Tata AS6453"
+    ip: "66.198.161.16"  # lg.as6453.net
+  - name: "Deutsche Telekom AS3320"
+    ip: "194.25.0.60"  # resolv-h.dtag.de
+  - name: "Verizon AS701"
+    ip: "198.6.1.1"  # cache00.ns.uu.net
 
   # --- 三大公有雲入口 ---
   - name: "--- Cloud edge"
@@ -30,6 +36,12 @@ devices:
     ip: "202.232.2.2"  # ns2.iij4u.or.jp
   - name: "AMS-IX Amsterdam"
     ip: "195.69.144.11"  # AS1200
+  - name: "KT KR"
+    ip: "168.126.63.1"  # kns.kornet.net
+  - name: "HKT HK"
+    ip: "205.252.144.228"  # AS4760
+  - name: "StarHub SG"
+    ip: "203.116.1.78"  # pridns.starhub.net.sg
 
   # --- 全球 Anycast DNS & CDN 標竿 ---
   - name: "--- Anycast DNS & CDN"
@@ -43,6 +55,8 @@ devices:
     ip: "208.67.222.222"  # resolver1.opendns.com
   - name: "AliDNS"
     ip: "223.5.5.5"  # public1.alidns.com
+  - name: "Akamai"
+    host: "a248.e.akamai.net"
 
   # --- 世界的 BGP 登記業者 ---
   - name: "--- Transit & root DNS"
@@ -52,15 +66,22 @@ devices:
     ip: "66.28.0.45"  # res1.dns.cogentco.com
   - name: "a.root Verisign"
     ip: "198.41.0.4"  # a.root-servers.net
+  - name: "l.root ICANN"
+    ip: "199.7.83.42"  # l.root-servers.net
+
+  # --- 南美、非洲與南亞 ---
+  - name: "--- Other continents"
+  - name: "Sao Paulo"
+    host: "sao-br-ping.vultr.com"
+  - name: "Johannesburg"
+    host: "jnb-za-ping.vultr.com"
+  - name: "Mumbai"
+    host: "bom-in-ping.vultr.com"
 
   # --- 台灣主要 ISP 業者 ---
   - name: "--- Taiwan ISPs"
   - name: "HiNet"
     ip: "168.95.1.1"  # dns.hinet.net
-  - name: "Seednet FET"
-    ip: "139.175.1.1"  # frd01.seed.net.tw
-  - name: "Taiwan Mobile"
-    ip: "61.31.233.1"  # dns.tfn.net.tw
   - name: "So-net"
     ip: "61.64.127.2"  # ns2.so-net.net.tw
   - name: "FET (ex-APTG)"

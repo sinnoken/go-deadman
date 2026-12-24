@@ -362,17 +362,22 @@ reports the module version from build info.
   it on the same line (`ip: "8.8.8.8"  # dns.google`; it must match by forward or
   reverse lookup). Write `# AS4760` only when there is no name. Use `host` for
   everything else, because a domain follows its operator. The same target has the
-  same name in every preset. Add a target only after 3 of 3 ping replies (GitHub
-  runners block ICMP, so CI cannot check that) and never one that rate-limits
-  ICMP. Each YAML starts with a Chinese comment, a verification-date comment and
-  `description:`; update the README "Presets" table when adding or removing one.
-- Reviewing presets: `gh workflow run presets.yml` runs
-  `.github/scripts/check_presets.py`, which checks every address against its
-  official name, every domain for redirects to a new one, and lists what needs
-  attention in the run summary. It also runs on pull requests that change presets;
-  findings are warnings and it is not a required check. DNS cannot show a service
-  shutdown or a company rename, so search for announcements too. Fix everything in
-  one pull request per review; a target that only misses pings is not changed.
+  same name in every preset. A target must answer ping from most networks around
+  the world (from its region for a regional preset), because nobody knows who runs
+  the tool; never add one that rate-limits ICMP. `internet`, the default, has
+  exactly 35 targets: replace what you remove, preferably with a target from a
+  themed preset. Each YAML starts with a Chinese comment, a verification-date
+  comment and `description:`; update the README "Presets" table when adding or
+  removing one.
+- Reviewing presets: `presets.yml` runs `.github/scripts/check_presets.py` every
+  month (or `gh workflow run presets.yml`). It checks every address against its
+  official name and every domain for redirects, pings every target through
+  Globalping (GitHub runners block ICMP; the free quota is 250 tests an hour, so a
+  run can wait an hour), and writes the result to #60, which is open while
+  something needs fixing. Pull requests that change presets get the same check but
+  ping only the targets they add. Findings are warnings, not failures, and it is
+  not a required check. It cannot see a coming shutdown or a company rename, so
+  search for announcements too. Fix everything in one pull request per review.
 - To monitor IPv6, write the IPv6 address in `ip`; hostnames resolve to IPv4
   first.
 - CI pins actions to commit SHAs and tools to versions; keep coverage at
