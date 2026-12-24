@@ -257,7 +257,7 @@ func TestTrackStatesIgnoresTargetsWithoutResults(t *testing.T) {
 }
 
 func TestScrollKeys(t *testing.T) {
-	base := presetModel(t, 120, 20)
+	base := presetModel(t, 120, 15)
 	page := base.visibleRows()
 	last := len(base.cfg.Devices) - page
 	const start = 5
