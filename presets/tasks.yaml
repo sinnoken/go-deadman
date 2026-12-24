@@ -2,10 +2,10 @@ description: "LAN template: public DNS, home gateway and 192.168.77.x hosts"
 interval: 1s
 devices:
   - name: "--- Internet & gateway"
-  - name: "Google-DNS"
-    ip: "8.8.8.8"
-  - name: "Cloudflare"
-    ip: "1.1.1.1"
+  - name: "Google DNS"
+    ip: "8.8.8.8"  # dns.google
+  - name: "Cloudflare DNS"
+    ip: "1.1.1.1"  # one.one.one.one
   - name: "I-040GW"
     ip: "192.168.1.1"
   - name: "--- LAN 192.168.77.x"

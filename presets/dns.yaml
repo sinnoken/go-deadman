@@ -1,41 +1,39 @@
 # 公共遞迴 DNS
-# 驗證：2026-10-26，自台灣 HiNet 以 IPv4 ping 3 次全數回應
+# 驗證：2026-12-25，IP、網域與名稱已核對；加入時 ping 3 次全數回應
 description: "Public recursive DNS resolvers"
 interval: 1s
 jitter: 0.1
 devices:
   - name: "--- Global anycast"
-  - name: "Google"
-    ip: "8.8.8.8"
-  - name: "Google-2"
-    ip: "8.8.4.4"
-  - name: "Cloudflare"
-    ip: "1.1.1.1"
-  - name: "Cloudflare-2"
-    ip: "1.0.0.1"
+  - name: "Google DNS"
+    ip: "8.8.8.8"  # dns.google
+  - name: "Google DNS-2"
+    ip: "8.8.4.4"  # dns.google
+  - name: "Cloudflare DNS"
+    ip: "1.1.1.1"  # one.one.one.one
+  - name: "Cloudflare DNS-2"
+    ip: "1.0.0.1"  # one.one.one.one
   - name: "Quad9"
-    ip: "9.9.9.9"
+    ip: "9.9.9.9"  # dns.quad9.net
   - name: "Quad9-2"
-    ip: "149.112.112.112"
+    ip: "149.112.112.112"  # dns.quad9.net
   - name: "OpenDNS"
-    ip: "208.67.222.222"
+    ip: "208.67.222.222"  # resolver1.opendns.com
   - name: "OpenDNS-2"
-    ip: "208.67.220.220"
+    ip: "208.67.220.220"  # resolver2.opendns.com
   - name: "--- Filtering & privacy"
   - name: "AdGuard"
-    ip: "94.140.14.14"
+    ip: "94.140.14.14"  # dns.adguard-dns.com
   - name: "Control D"
-    ip: "76.76.2.0"
+    ip: "76.76.2.0"  # p0.freedns.controld.com
   - name: "NextDNS"
-    ip: "45.90.28.0"
+    ip: "45.90.28.0"  # dns1.nextdns.io
   - name: "CleanBrowsing"
-    ip: "185.228.168.9"
-  - name: "Mullvad"
-    ip: "194.242.2.2"
+    ip: "185.228.168.9"  # security-filter-dns.cleanbrowsing.org
   - name: "DNS.SB"
-    ip: "185.222.222.222"
+    ip: "185.222.222.222"  # public-dns-a.dns.sb
   - name: "--- Taiwan resolvers"
   - name: "HiNet"
-    ip: "168.95.1.1"
+    ip: "168.95.1.1"  # dns.hinet.net
   - name: "TWNIC Quad101"
-    ip: "101.101.101.101"
+    ip: "101.101.101.101"  # twnic-public-dns.twnic.tw

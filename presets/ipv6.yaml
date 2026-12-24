@@ -1,27 +1,27 @@
 # IPv6 連線（Windows 上要以系統管理員執行才會走 native）
-# 驗證：2026-10-26，自台灣 HiNet 以 IPv6 ping 3 次全數回應
+# 驗證：2026-12-25，IP、網域與名稱已核對；加入時 ping 3 次全數回應
 description: "IPv6 reachability (on Windows these need Administrator for native mode)"
 interval: 1s
 jitter: 0.1
 devices:
   - name: "--- Public DNS"
   - name: "Google DNS"
-    ip: "2001:4860:4860::8888"
-  - name: "Cloudflare"
-    ip: "2606:4700:4700::1111"
-  - name: "Cloudflare-2"
-    ip: "2606:4700:4700::1001"
+    ip: "2001:4860:4860::8888"  # dns.google
+  - name: "Cloudflare DNS"
+    ip: "2606:4700:4700::1111"  # one.one.one.one
+  - name: "Cloudflare DNS-2"
+    ip: "2606:4700:4700::1001"  # one.one.one.one
   - name: "Quad9"
-    ip: "2620:fe::fe"
+    ip: "2620:fe::fe"  # dns.quad9.net
   - name: "OpenDNS"
-    ip: "2620:119:35::35"
+    ip: "2620:119:35::35"  # resolver1.opendns.com
   - name: "AdGuard"
-    ip: "2a10:50c0::ad1:ff"
+    ip: "2a10:50c0::ad1:ff"  # dns.adguard-dns.com
   - name: "--- Taiwan DNS"
   - name: "HiNet"
-    ip: "2001:b000:168::1"
+    ip: "2001:b000:168::1"  # dns.hinet.net
   - name: "TWNIC Quad101"
-    ip: "2001:de4::101"
+    ip: "2001:de4::101"  # twnic-public-dns.twnic.tw
   - name: "--- Root DNS"
   - name: "k.root RIPE NCC"
-    ip: "2001:7fd::1"
+    ip: "2001:7fd::1"  # k.root-servers.net

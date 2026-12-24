@@ -1,29 +1,31 @@
 # 中國大陸三大電信、DNS 與主要網站
-# 驗證：2026-10-26，自台灣 HiNet 以 IPv4 ping 3 次全數回應
+# 驗證：2026-12-25，IP、網域與名稱已核對；加入時 ping 3 次全數回應
 description: "Mainland China carriers, DNS and major sites"
 interval: 1s
 jitter: 0.1
 devices:
   - name: "--- Public DNS"
   - name: "AliDNS"
-    ip: "223.5.5.5"
+    ip: "223.5.5.5"  # public1.alidns.com
   - name: "AliDNS-2"
-    ip: "223.6.6.6"
+    ip: "223.6.6.6"  # public2.alidns.com
   - name: "DNSPod"
-    ip: "119.29.29.29"
+    ip: "119.29.29.29"  # pdns.dnspod.cn
   - name: "Baidu DNS"
-    ip: "180.76.76.76"
+    ip: "180.76.76.76"  # public-dns-a.baidu.com
   - name: "CNNIC SDNS"
-    ip: "1.2.4.8"
+    ip: "1.2.4.8"  # public1.sdns.cn
+  - name: "360 DNS"
+    ip: "123.125.81.6"  # pub1.sdns.360.cn
   - name: "--- Carrier DNS"
   - name: "China Telecom Shanghai"
-    ip: "202.96.209.133"
+    ip: "202.96.209.133"  # ns-pd.online.sh.cn
   - name: "China Telecom Guangdong"
-    ip: "202.96.128.86"
+    ip: "202.96.128.86"  # cache-a.guangzhou.gd.cn
   - name: "China Unicom Beijing"
-    ip: "123.125.81.6"
+    ip: "123.123.123.123"  # AS4808
   - name: "China Mobile Guangdong"
-    ip: "211.136.192.6"
+    ip: "211.136.192.6"  # ns5.gd.cnmobile.net
   - name: "--- Major sites"
   - name: "Baidu"
     host: "www.baidu.com"

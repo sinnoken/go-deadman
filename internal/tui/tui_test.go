@@ -186,7 +186,7 @@ func TestViewFitsHeight(t *testing.T) {
 
 func TestScrolling(t *testing.T) {
 	m := presetModel(t, 120, 20)
-	first, last := "Lumen-Level3", "Google-IDC-Taiwan"
+	first, last := "Lumen AS3356", "TANet NTU DNS"
 	if v := m.View(); !strings.Contains(v, first) || strings.Contains(v, last) || !strings.Contains(v, fmt.Sprintf("Rows 1-%d/", 20-chromeRows)) {
 		t.Fatalf("initial view wrong:\n%s", v)
 	}

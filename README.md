@@ -127,25 +127,25 @@ Every binary embeds all of these. `internet` is the default overview and `tasks`
 
 | Preset | Monitors | Targets |
 |---|---|---:|
-| `internet` | Overview: backbone, cloud, IX, DNS and Taiwan ISPs (default) | 31 |
+| `internet` | Overview: backbone, cloud, IX, DNS and Taiwan ISPs (default) | 26 |
 | `tasks` | LAN template: public DNS, home gateway and 192.168.77.x hosts | 28 |
 | `asia-pacific` | Major Asia-Pacific carriers (their public DNS / core hosts) | 11 |
 | `backbone` | Tier-1 and major international backbone carriers | 11 |
 | `cdn` | CDN providers (nearest edge as resolved from your network) | 12 |
-| `china` | Mainland China carriers, DNS and major sites | 12 |
+| `china` | Mainland China carriers, DNS and major sites | 13 |
 | `cloud` | Public cloud entry points and Asia-Pacific regions | 10 |
 | `continents` | Latency map across continents (Vultr ping endpoints) | 16 |
 | `dev` | Developer services and package registries | 16 |
-| `dns` | Public recursive DNS resolvers | 16 |
+| `dns` | Public recursive DNS resolvers | 15 |
 | `gaming` | Game platforms and stores | 12 |
 | `ipv6` | IPv6 reachability (on Windows these need Administrator for native mode) | 9 |
-| `ix` | Internet exchange operators (their web front-ends, not peering LANs) | 11 |
+| `ix` | Internet exchange operators (their web front-ends, not peering LANs) | 10 |
 | `ntp` | Public NTP time servers | 9 |
 | `root-dns` | DNS root servers a-m (g-root drops ICMP) | 12 |
 | `saas` | Office SaaS and AI services | 14 |
 | `social` | Social networks and messaging | 15 |
 | `streaming` | Video and music streaming services | 11 |
-| `taiwan` | Taiwan ISPs (their public DNS servers) | 9 |
+| `taiwan` | Taiwan ISPs (their public DNS servers) | 8 |
 | `taiwan-infra` | Taiwan Internet infrastructure and public services | 9 |
 | `tld-dns` | Authoritative name servers of major TLDs | 16 |
 | `transpacific` | Trans-Pacific path: East Asia, Pacific and US West (Vultr ping endpoints) | 9 |

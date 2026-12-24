@@ -1,21 +1,21 @@
 # 公有雲入口與亞太區域
-# 驗證：2026-10-26，自台灣 HiNet 以 IPv4 ping 3 次全數回應
+# 驗證：2026-12-25，IP、網域與名稱已核對；加入時 ping 3 次全數回應
 description: "Public cloud entry points and Asia-Pacific regions"
 interval: 1s
 jitter: 0.1
 devices:
   - name: "--- Global edge"
-  - name: "AWS Global Accelerator"
-    ip: "15.197.142.173"
+  - name: "AWS edge"
+    host: "aws.amazon.com"
   - name: "Google Cloud Storage"
     host: "storage.googleapis.com"
   - name: "Microsoft Azure edge"
-    ip: "204.79.197.200"
+    ip: "204.79.197.200"  # a-0001.a-msedge.net
   - name: "--- AWS regions"
   - name: "AWS S3 Taipei"
-    host: "s3.ap-east-2.amazonaws.com"
+    host: "s3.ap-east-2.amazonaws.com"  # redirects to aws.amazon.com
   - name: "AWS S3 Tokyo"
-    host: "s3.ap-northeast-1.amazonaws.com"
+    host: "s3.ap-northeast-1.amazonaws.com"  # redirects to aws.amazon.com
   - name: "--- Alibaba & Tencent"
   - name: "Alibaba Hong Kong"
     host: "oss-cn-hongkong.aliyuncs.com"

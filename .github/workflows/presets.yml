@@ -1,0 +1,30 @@
+# Checks that preset addresses, domains and names are still right (#60). It needs only DNS and HTTPS,
+# because GitHub runners block ICMP. Findings are warnings in the run summary, not failures, and this
+# is not a required check: outside changes must not block a pull request.
+# Start a review with: gh workflow run presets.yml
+name: Preset check
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: ['presets/*.yaml', '.github/scripts/check_presets.py', '.github/workflows/presets.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Check addresses, domains and names
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: python3 .github/scripts/check_presets.py

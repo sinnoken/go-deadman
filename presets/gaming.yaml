@@ -1,5 +1,5 @@
 # 遊戲平台與商店
-# 驗證：2026-10-26，自台灣 HiNet 以 IPv4 ping 3 次全數回應
+# 驗證：2026-12-25，IP、網域與名稱已核對；加入時 ping 3 次全數回應
 description: "Game platforms and stores"
 interval: 1s
 jitter: 0.1

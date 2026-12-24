@@ -36,7 +36,9 @@ go-deadman 是以 Bubble Tea 製作的 TUI，持續對一組目標發送 ICMP pi
 
 ## Preset 規則
 
-- 新目標必須從使用者網路實際 ping 過，3 次全部回應才可加入；限制 ICMP 速率的一律不收（CI 無法檢查可達性）。
-- 基礎設施類寫 `ip`，服務類用 `name` + `host`；要測 IPv6 在 `ip` 直接寫 IPv6 位址。
+- 位址本身就是服務的（公共 DNS、根與 TLD 伺服器、骨幹）寫 `ip`，並在同一行註明官方名稱（`# dns.google`，正查或反查要對得上；沒有名稱才寫 `# AS4760`）。其他一律寫 `host`，網域會跟著業者更新；網站會轉到別的網域是正常時，註明 `# redirects to …`。要測 IPv6 在 `ip` 直接寫 IPv6 位址。
+- 同一個目標在每份 preset 都用同一個名稱，名稱要和官方名稱對得上。
+- 檢查與更新：跑 `gh workflow run presets.yml` 看執行摘要，另外查服務關閉與公司改名的公告（DNS 看不出來）。一次檢查全部、一個 PR 改完；不因單一目標沒回應就修改。
+- 新目標要實際 ping 過，3 次全部回應才可加入；限制 ICMP 速率的一律不收（CI 的機器擋 ICMP，無法檢查）。
 - 專題 preset 每份 1–16 個目標（`internet`、`tasks` 除外）；開頭要有中文說明與 `# 驗證：YYYY-MM-DD，…` 註解（`internet`、`tasks` 除外）及 `description:`。
 - 新增或刪除 preset 時同步更新 README 的「Presets」表格。
