@@ -10,7 +10,7 @@ devices:
   - name: "KT KR"
     ip: "168.126.63.1"  # kns.kornet.net
   - name: "SK Broadband KR"
-    ip: "210.220.163.82"  # bns1.hananet.net
+    ip: "210.180.98.85"  # ns.hananet.net
   - name: "LG U+ KR"
     ip: "164.124.101.2"  # ns.lgtelecom.com
   - name: "--- Hong Kong & SE Asia"
