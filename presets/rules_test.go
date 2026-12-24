@@ -66,7 +66,8 @@ func TestPresetFilesFollowRules(t *testing.T) {
 				if m := verifiedLine.FindStringSubmatch(l); m != nil {
 					found = true
 					d, err := time.Parse(time.DateOnly, m[1])
-					if err != nil || d.After(time.Now()) {
+					// dates are written in the maintainer's time zone, at most 14 hours ahead of UTC
+					if err != nil || d.After(time.Now().Add(14*time.Hour)) {
 						t.Errorf("%s: bad verification date %q", n, m[1])
 					}
 				}
@@ -107,6 +108,74 @@ func TestPresetFilesFollowRules(t *testing.T) {
 					t.Errorf("ipv6: target %q must have an IPv6 literal in ip, got %q", d.Name, d.IP)
 				}
 			}
+		}
+	}
+}
+
+// One target has one name in every preset; otherwise the same address reads as two different things (#60).
+func TestTargetsHaveOneName(t *testing.T) {
+	type use struct{ preset, name string }
+	first := map[string]use{}
+	for _, n := range Names() {
+		data, _ := Get(n)
+		cfg, err := monitor.LoadConfig(data)
+		if err != nil {
+			t.Fatalf("%s: %v", n, err)
+		}
+		for _, d := range cfg.Devices {
+			key := d.IP + strings.ToLower(d.Host) // LoadConfig allows only one of them
+			if d.IsSeparator() || key == "" {
+				continue
+			}
+			u, ok := first[key]
+			if !ok {
+				first[key] = use{n, d.Name}
+			} else if u.name != d.Name {
+				t.Errorf("%s: %s is named %q, but %q in %s", n, key, d.Name, u.name, u.preset)
+			}
+		}
+	}
+}
+
+// ipLine matches an ip: entry and its trailing comment. It reads the raw file because the decoder drops comments.
+var ipLine = regexp.MustCompile(`(?m)^ +ip: "([^"]+)"(?: +# (.+))?$`)
+
+// ipReference is what .github/scripts/check_presets.py compares an address with: the operator's name for it,
+// or its origin AS when it has none.
+var ipReference = regexp.MustCompile(`^(AS[1-9][0-9]*|[a-z0-9-]+(\.[a-z0-9-]+)+)$`)
+
+// Every public address names its reference, so a wrong or moved one can be found without ping (#60).
+// LAN addresses in the tasks template have nothing to compare with.
+func TestPublicAddressesHaveReference(t *testing.T) {
+	refs := map[string]string{}
+	for _, n := range Names() {
+		data, _ := Get(n)
+		cfg, err := monitor.LoadConfig(data)
+		if err != nil {
+			t.Fatalf("%s: %v", n, err)
+		}
+		want := 0
+		for _, d := range cfg.Devices {
+			if d.IP != "" {
+				want++
+			}
+		}
+		lines := ipLine.FindAllStringSubmatch(string(data), -1)
+		if len(lines) != want {
+			t.Errorf("%s: %d ip: lines match the expected layout, want %d", n, len(lines), want)
+		}
+		for _, m := range lines {
+			ip, ref := m[1], m[2]
+			if a, err := netip.ParseAddr(ip); err != nil || a.IsPrivate() {
+				continue
+			}
+			if !ipReference.MatchString(ref) {
+				t.Errorf("%s: %s needs its official name or AS number as a comment, got %q", n, ip, ref)
+			}
+			if prev, ok := refs[ip]; ok && prev != ref {
+				t.Errorf("%s: %s has reference %q, but %q elsewhere", n, ip, ref, prev)
+			}
+			refs[ip] = ref
 		}
 	}
 }

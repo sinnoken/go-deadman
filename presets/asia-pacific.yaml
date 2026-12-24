@@ -1,31 +1,31 @@
 # 亞太主要電信業者（量測其公共 DNS 或核心主機）
-# 驗證：2026-10-26，自台灣 HiNet 以 IPv4 ping 3 次全數回應
+# 驗證：2026-12-25，IP、網域與名稱已核對；加入時 ping 3 次全數回應
 description: "Major Asia-Pacific carriers (their public DNS / core hosts)"
 interval: 1s
 jitter: 0.1
 devices:
   - name: "--- Japan & Korea"
   - name: "IIJ JP"
-    ip: "202.232.2.2"
+    ip: "202.232.2.2"  # ns2.iij4u.or.jp
   - name: "KT KR"
-    ip: "168.126.63.1"
+    ip: "168.126.63.1"  # kns.kornet.net
   - name: "SK Broadband KR"
-    ip: "210.220.163.82"
+    ip: "210.180.98.85"  # ns.hananet.net
   - name: "LG U+ KR"
-    ip: "164.124.101.2"
+    ip: "164.124.101.2"  # ns.lgtelecom.com
   - name: "--- Hong Kong & SE Asia"
   - name: "HKT HK"
-    ip: "205.252.144.228"
+    ip: "205.252.144.228"  # AS4760
   - name: "StarHub SG"
-    ip: "203.116.1.78"
+    ip: "203.116.1.78"  # pridns.starhub.net.sg
   - name: "VNPT VN"
-    ip: "203.162.4.191"
+    ip: "203.162.4.191"  # hcm-server02.vnn.vn
   - name: "Viettel VN"
-    ip: "203.113.131.1"
+    ip: "203.113.131.1"  # dns1.vietel.com.vn
   - name: "PLDT PH"
-    host: "www.pldt.com"
+    ip: "125.5.87.230"  # iserv02.pldt.com.ph
   - name: "--- Oceania"
   - name: "Telstra AU"
-    ip: "139.130.4.4"
+    ip: "139.130.4.4"  # uneeda.telstra.net
   - name: "Optus AU"
-    ip: "211.29.132.12"
+    ip: "211.29.132.12"  # dns.mas.optusnet.com.au

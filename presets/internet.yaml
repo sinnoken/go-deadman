@@ -2,85 +2,96 @@ description: "Overview: backbone, cloud, IX, DNS and Taiwan ISPs (default)"
 interval: 1s
 jitter: 0.1
 devices:
-  # --- 世界前 5 大 ISP 業者 ---
+  # --- 全球骨幹業者 ---
   - name: "--- Global backbone"
-  - name: "Lumen-Level3"
-    ip: "4.2.2.1"
-  - name: "NTT-Communications"
-    ip: "129.250.35.250"
-  - name: "Telia-Arelion"
-    ip: "62.115.146.197"
-  - name: "GTT-Global-Core"
-    ip: "213.200.64.94"       
-  - name: "Telstra-Global"
-    ip: "139.130.4.4"
+  - name: "Lumen AS3356"
+    ip: "4.2.2.1"  # a.resolvers.level3.net
+  - name: "NTT AS2914"
+    ip: "129.250.35.250"  # x.ns.gin.ntt.net
+  - name: "Arelion AS1299"
+    ip: "62.115.137.132"  # ash-bb2-link.ip.twelve99.net
+  - name: "GTT AS3257"
+    ip: "213.200.64.94"  # route-server.ip4.gtt.net
+  - name: "Telstra AU"
+    ip: "139.130.4.4"  # uneeda.telstra.net
+  - name: "Tata AS6453"
+    ip: "66.198.161.16"  # lg.as6453.net
+  - name: "Deutsche Telekom AS3320"
+    ip: "194.25.0.60"  # resolv-h.dtag.de
+  - name: "Verizon AS701"
+    ip: "198.6.1.1"  # cache00.ns.uu.net
 
-  # --- 三大公有雲 Anycast 入口 ---
+  # --- 三大公有雲入口 ---
   - name: "--- Cloud edge"
-  - name: "GCP-Anycast-DNS"
-    ip: "8.8.8.8"
-  - name: "AWS-Global-Accel"
-    ip: "15.197.142.173"
-  - name: "Azure-MS-Edge"
-    ip: "204.79.197.200"
+  - name: "Google DNS"
+    ip: "8.8.8.8"  # dns.google
+  - name: "AWS edge"
+    host: "aws.amazon.com"
+  - name: "Microsoft Azure edge"
+    ip: "204.79.197.200"  # a-0001.a-msedge.net
 
-  # --- 世界前 5 大 IX 業者與亞太骨幹 ---
+  # --- IX 業者與亞太骨幹 ---
   - name: "--- IX & Asia backbone"
-  - name: "IIJ-Japan"         # [更新] 替換 PCCW，改用日本 IIJ 頂級骨幹
-    ip: "202.232.2.2"
-  - name: "AMS-IX-Amsterdam"
-    ip: "195.69.144.11"
-  - name: "LINX-London-RS"
-    ip: "195.66.225.254"
-  - name: "Equinix-Ashburn-RS"
-    ip: "199.204.137.1"
-  - name: "HKIX-Hong-Kong"
-    ip: "137.189.6.21"
+  - name: "IIJ JP"         # [更新] 替換 PCCW，改用日本 IIJ 頂級骨幹
+    ip: "202.232.2.2"  # ns2.iij4u.or.jp
+  - name: "AMS-IX Amsterdam"
+    ip: "195.69.144.11"  # AS1200
+  - name: "KT KR"
+    ip: "168.126.63.1"  # kns.kornet.net
+  - name: "HKT HK"
+    ip: "205.252.144.228"  # AS4760
+  - name: "StarHub SG"
+    ip: "203.116.1.78"  # pridns.starhub.net.sg
 
   # --- 全球 Anycast DNS & CDN 標竿 ---
   - name: "--- Anycast DNS & CDN"
-  - name: "Cloudflare-Anycast"
-    ip: "1.1.1.1"
-  - name: "Quad9-Edge-DNS"
-    ip: "9.9.9.9"
-  - name: "Fastly-Anycast"
-    ip: "151.101.1.57"
-  - name: "Cisco-OpenDNS"
-    ip: "208.67.222.222"
-  - name: "AliDNS-Anycast"
-    ip: "223.5.5.5"
+  - name: "Cloudflare DNS"
+    ip: "1.1.1.1"  # one.one.one.one
+  - name: "Quad9"
+    ip: "9.9.9.9"  # dns.quad9.net
+  - name: "Fastly"
+    ip: "151.101.1.57"  # AS54113
+  - name: "OpenDNS"
+    ip: "208.67.222.222"  # resolver1.opendns.com
+  - name: "AliDNS"
+    ip: "223.5.5.5"  # public1.alidns.com
+  - name: "Akamai"
+    host: "a248.e.akamai.net"
 
   # --- 世界的 BGP 登記業者 ---
   - name: "--- Transit & root DNS"
-  - name: "Hurricane-Electric"
-    ip: "74.82.42.42"
-  - name: "Cogent-Communications"
-    ip: "66.28.0.45"
-  - name: "Verisign-Root"
-    ip: "198.41.0.4"
+  - name: "Hurricane Electric AS6939"
+    ip: "74.82.42.42"  # ordns.he.net
+  - name: "Cogent AS174"
+    ip: "66.28.0.45"  # res1.dns.cogentco.com
+  - name: "a.root Verisign"
+    ip: "198.41.0.4"  # a.root-servers.net
+  - name: "l.root ICANN"
+    ip: "199.7.83.42"  # l.root-servers.net
+
+  # --- 南美、非洲與南亞 ---
+  - name: "--- Other continents"
+  - name: "Sao Paulo"
+    host: "sao-br-ping.vultr.com"
+  - name: "Johannesburg"
+    host: "jnb-za-ping.vultr.com"
+  - name: "Mumbai"
+    host: "bom-in-ping.vultr.com"
 
   # --- 台灣主要 ISP 業者 ---
   - name: "--- Taiwan ISPs"
-  - name: "HiNet-Chunghwa"
-    ip: "168.95.1.1"
-  - name: "Seednet-FET"
-    ip: "139.175.1.1"
-  - name: "TWM-Taiwan-Fixed"
-    ip: "61.31.233.1"
-  - name: "Kbro-Cable-Net"
-    ip: "203.79.224.30"
-  - name: "So-net-Taiwan"
-    ip: "61.64.127.2"
-  - name: "APTG-Telecom"
-    ip: "210.200.211.225"
-  - name: "Vee-Time"
-    ip: "210.59.1.1"
+  - name: "HiNet"
+    ip: "168.95.1.1"  # dns.hinet.net
+  - name: "So-net"
+    ip: "61.64.127.2"  # ns2.so-net.net.tw
+  - name: "FET (ex-APTG)"
+    ip: "210.200.211.225"  # mdn.apol.com.tw
+  - name: "VeeTime"
+    ip: "203.217.96.2"  # ns1.vee.com.tw
 
   # --- 台灣公共基礎建設與重要節點 ---
   - name: "--- Taiwan infrastructure"
-  - name: "TWNIC-Quad101"
-    ip: "101.101.101.101"
-  - name: "TANet-NTU-DNS"
-    ip: "140.112.254.4"
-  - name: "Google-IDC-Taiwan"
-    ip: "142.251.43.3"
+  - name: "TWNIC Quad101"
+    ip: "101.101.101.101"  # twnic-public-dns.twnic.tw
+  - name: "TANet NTU DNS"
+    ip: "140.112.254.4"  # dns.ntu.edu.tw

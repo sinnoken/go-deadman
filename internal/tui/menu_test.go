@@ -350,7 +350,7 @@ func TestMenuOverlayDimsDashboard(t *testing.T) {
 	m := press(menuModel(t, 120, 30, 4, "p00"), "o")
 	v := m.View()
 	// dashboard text outside the box is recolored with fadedStyle; the original title style no longer appears
-	if p := styleAt(t, v, "Lumen-Level3"); !has256(p, "240") {
+	if p := styleAt(t, v, "Lumen AS3356"); !has256(p, "240") {
 		t.Errorf("dashboard under the menu should be faded: %v", p)
 	}
 	if p := styleAt(t, v, "Presets"); !hasParams(p, "1") {

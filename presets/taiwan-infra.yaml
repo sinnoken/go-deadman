@@ -1,19 +1,19 @@
 # 台灣網路基礎建設與公共服務
-# 驗證：2026-10-26，自台灣 HiNet 以 IPv4 ping 3 次全數回應
+# 驗證：2026-12-25，IP、網域與名稱已核對；加入時 ping 3 次全數回應
 description: "Taiwan Internet infrastructure and public services"
 interval: 1s
 jitter: 0.1
 devices:
   - name: "--- TWNIC"
   - name: "TWNIC Quad101"
-    ip: "101.101.101.101"
+    ip: "101.101.101.101"  # twnic-public-dns.twnic.tw
   - name: "TWNIC Quad101-2"
-    ip: "101.102.103.104"
+    ip: "101.102.103.104"  # twnic-public-dns.twnic.tw
   - name: "TWNIC"
     host: "www.twnic.tw"
   - name: "--- Academic network"
   - name: "TANet NTU DNS"
-    ip: "140.112.254.4"
+    ip: "140.112.254.4"  # dns.ntu.edu.tw
   - name: "NCHC"
     host: "www.nchc.org.tw"
   - name: "Academia Sinica"

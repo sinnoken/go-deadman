@@ -1,0 +1,67 @@
+# Keeps preset addresses, domains and names right, and finds targets that stopped answering (#60).
+# Every month, or with `gh workflow run presets.yml`, it checks everything and writes the result to #60:
+# the issue is open while something needs fixing. People choose the replacements.
+# A pull request that changes presets gets the same check, but pings only the targets it adds.
+# GitHub runners cannot ping, so that part goes through Globalping. Findings never fail a run and nothing
+# here is a required check: changes elsewhere on the Internet must not block a pull request.
+name: Preset check
+
+on:
+  schedule:
+    - cron: '41 3 1 * *'   # 1st of every month, 11:41 in Taipei
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: ['presets/*.yaml', '.github/scripts/check_presets.py', '.github/workflows/presets.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || 'review' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pull-request:
+    name: Check addresses, domains and names
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2   # HEAD^1 is the base branch, which tells new targets from old ones
+
+      - run: python3 .github/scripts/check_presets.py --ping-since HEAD^1
+
+  review:
+    name: Review every target
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150   # may wait an hour for the Globalping quota
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: check
+        run: python3 .github/scripts/check_presets.py --ping-all --output report.md
+
+      - name: Update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FINDINGS: ${{ steps.check.outputs.findings }}
+        run: |
+          gh issue edit 60 --body-file report.md
+          state=$(gh issue view 60 --json state -q .state)
+          if [ "$FINDINGS" -gt 0 ]; then
+            [ "$state" = OPEN ] || gh issue reopen 60
+            gh issue comment 60 --body "Preset check: $FINDINGS targets to fix or replace. The list is in the description."
+          elif [ "$state" = OPEN ]; then
+            gh issue close 60 --comment "Preset check: nothing to fix."
+          fi

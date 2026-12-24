@@ -1,41 +1,41 @@
 # 主要頂級網域的權威 DNS
-# 驗證：2026-10-26，自台灣 HiNet 以 IPv4 ping 3 次全數回應
+# 驗證：2026-12-25，IP、網域與名稱已核對；加入時 ping 3 次全數回應
 description: "Authoritative name servers of major TLDs"
 interval: 1s
 jitter: 0.1
 devices:
   - name: "--- Generic TLDs"
   - name: ".com/.net a.gtld"
-    ip: "192.5.6.30"
+    ip: "192.5.6.30"  # a.gtld-servers.net
   - name: ".com/.net b.gtld"
-    ip: "192.33.14.30"
+    ip: "192.33.14.30"  # b.gtld-servers.net
   - name: ".org a0"
-    ip: "199.19.56.1"
+    ip: "199.19.56.1"  # a0.org.afilias-nst.info
   - name: ".org b0"
-    ip: "199.19.54.1"
+    ip: "199.19.54.1"  # b0.org.afilias-nst.org
   - name: ".info a0"
-    ip: "199.254.31.1"
+    ip: "199.254.31.1"  # a0.info.afilias-nst.info
   - name: ".asia a0"
-    ip: "199.19.55.1"
+    ip: "199.19.55.1"  # a0.asia.afilias-nst.info
   - name: "--- Asia-Pacific ccTLDs"
   - name: ".tw a.dns.tw"
-    ip: "203.73.24.25"
+    ip: "203.73.24.25"  # a.dns.tw
   - name: ".tw b.dns.tw"
-    ip: "210.201.138.58"
+    ip: "210.201.138.58"  # b.dns.tw
   - name: ".tw c.dns.tw"
-    ip: "203.66.87.201"
+    ip: "203.66.87.201"  # c.dns.tw
   - name: ".jp a.dns.jp"
-    ip: "203.119.1.1"
+    ip: "203.119.1.1"  # a.dns.jp
   - name: ".jp b.dns.jp"
-    ip: "202.12.30.131"
+    ip: "202.12.30.131"  # b.dns.jp
   - name: ".cn a.dns.cn"
-    ip: "203.119.25.1"
+    ip: "203.119.25.1"  # a.dns.cn
   - name: ".au a.au"
-    ip: "58.65.254.1"
+    ip: "58.65.254.1"  # a.au
   - name: "--- Other ccTLDs"
   - name: ".uk dns1.nic.uk"
-    ip: "213.248.216.1"
+    ip: "213.248.216.1"  # dns1.nic.uk
   - name: ".nl ns1.dns.nl"
-    ip: "194.0.28.53"
+    ip: "194.0.28.53"  # ns1.dns.nl
   - name: ".us a.cctld.us"
-    ip: "156.154.124.70"
+    ip: "156.154.124.70"  # a.cctld.us

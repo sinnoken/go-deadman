@@ -1,30 +1,30 @@
 # Tier-1 與主要國際骨幹業者
-# 驗證：2026-10-26，自台灣 HiNet 以 IPv4 ping 3 次全數回應
+# 驗證：2026-12-25，IP、網域與名稱已核對；加入時 ping 3 次全數回應
 description: "Tier-1 and major international backbone carriers"
 interval: 1s
 jitter: 0.1
 devices:
   - name: "--- Tier-1 backbone"
   - name: "Lumen AS3356"
-    ip: "4.2.2.1"
+    ip: "4.2.2.1"  # a.resolvers.level3.net
   - name: "NTT AS2914"
-    ip: "129.250.35.250"
+    ip: "129.250.35.250"  # x.ns.gin.ntt.net
   - name: "Arelion AS1299"
-    ip: "62.115.146.197"
+    ip: "62.115.137.132"  # ash-bb2-link.ip.twelve99.net
   - name: "GTT AS3257"
-    ip: "213.200.64.94"
+    ip: "213.200.64.94"  # route-server.ip4.gtt.net
   - name: "Cogent AS174"
-    ip: "66.28.0.45"
+    ip: "66.28.0.45"  # res1.dns.cogentco.com
   - name: "Verizon AS701"
-    ip: "198.6.1.1"
+    ip: "198.6.1.1"  # cache00.ns.uu.net
   - name: "Tata AS6453"
-    ip: "66.198.161.16"
+    ip: "66.198.161.16"  # lg.as6453.net
   - name: "Deutsche Telekom AS3320"
-    ip: "194.25.0.60"
+    ip: "194.25.0.60"  # resolv-h.dtag.de
   - name: "--- Other major carriers"
   - name: "Hurricane Electric AS6939"
-    ip: "74.82.42.42"
-  - name: "Telstra"
-    ip: "139.130.4.4"
+    ip: "74.82.42.42"  # ordns.he.net
+  - name: "Telstra AU"
+    ip: "139.130.4.4"  # uneeda.telstra.net
   - name: "Liberty Global AS6830"
-    ip: "84.116.62.160"
+    ip: "84.116.62.160"  # AS6830

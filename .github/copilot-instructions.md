@@ -357,12 +357,27 @@ reports the module version from build info.
 - Keep presets on the same schema; `TestLoadConfigPresets` validates every one
   and `checkPresetContent` requires a `description`, no duplicate targets and
   1–16 targets per themed preset (`internet` and `tasks` exempt).
-- Preset targets: add one only after pinging it from the maintainer's network
-  with 3 of 3 replies (GitHub runners block ICMP, so CI cannot check
-  reachability); drop targets that rate-limit ICMP. Prefer `ip` for
-  infrastructure, `name` + `host` for services. Each YAML starts with a Chinese
-  comment, a verification-date comment and `description:`; update the README
-  "Presets" table when adding or removing one.
+- Preset targets: use `ip` only when the address is the service itself (public
+  DNS, root and TLD servers, backbone routers), and put the operator's name for
+  it on the same line (`ip: "8.8.8.8"  # dns.google`; it must match by forward or
+  reverse lookup). Write `# AS4760` only when there is no name. Use `host` for
+  everything else, because a domain follows its operator. The same target has the
+  same name in every preset. A target must answer ping from most networks around
+  the world (from its region for a regional preset), because nobody knows who runs
+  the tool; never add one that rate-limits ICMP. `internet`, the default, has
+  exactly 35 targets: replace what you remove, preferably with a target from a
+  themed preset. Each YAML starts with a Chinese comment, a verification-date
+  comment and `description:`; update the README "Presets" table when adding or
+  removing one.
+- Reviewing presets: `presets.yml` runs `.github/scripts/check_presets.py` every
+  month (or `gh workflow run presets.yml`). It checks every address against its
+  official name and every domain for redirects, pings every target through
+  Globalping (GitHub runners block ICMP; the free quota is 250 tests an hour, so a
+  run can wait an hour), and writes the result to #60, which is open while
+  something needs fixing. Pull requests that change presets get the same check but
+  ping only the targets they add. Findings are warnings, not failures, and it is
+  not a required check. It cannot see a coming shutdown or a company rename, so
+  search for announcements too. Fix everything in one pull request per review.
 - To monitor IPv6, write the IPv6 address in `ip`; hostnames resolve to IPv4
   first.
 - CI pins actions to commit SHAs and tools to versions; keep coverage at
@@ -372,8 +387,10 @@ reports the module version from build info.
   `-list-presets` lists every embedded preset).
 - `presets/rules_test.go` enforces preset conventions: lowercase names, no
   unknown YAML keys, a Chinese header and a `# 驗證：YYYY-MM-DD，` line (except
-  `internet` and `tasks`), no duplicate targets after normalising, IPv6
-  literals in `ipv6`, and a README Presets table that matches the YAML.
+  `internet` and `tasks`), no duplicate targets after normalising, one name per
+  target across presets, an official name or AS number beside every public
+  address, IPv6 literals in `ipv6`, and a README Presets table that matches the
+  YAML.
 - `parseRTT` is locale- and encoding-independent: non-English Windows `ping`
   writes in the console code page (CP950, CP936, CP932, CP949…), not UTF-8,
   so it matches only ASCII. `rttPattern` finds `=N ms` / `<N ms`; the first
