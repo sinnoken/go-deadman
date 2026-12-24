@@ -29,16 +29,17 @@ Run a single test with `go test ./internal/monitor -run '^TestName$' -count=1`.
 CI jobs run in parallel: "Test (race, coverage)" (tidy, gofmt, then race
 tests and the coverage gate in a single `go test`), "Lint and security scan"
 (golangci-lint, which also runs govet, for linux/darwin/windows; govulncheck
-and gosec, whose binaries are cached by tool and Go version), "Test on
-windows-latest" and "Test on
-macos-latest". The gate job "Test, lint and security scan" aggregates the first
+and gosec, whose binaries are cached by tool and Go version) and "Test on
+windows-latest". The gate job "Test, lint and security scan" aggregates the first
 two; it and "Test on windows-latest" are the required checks in the `main`
-ruleset, so change the ruleset before renaming either. The macOS test is a
-separate job that skips pull requests (macOS runners queue for a long time);
-macOS-specific code (`icmp_darwin.go`) is checked on pull requests by the lint
-job with GOOS=darwin. The macOS test runs on pushes to main, tags and manual
-dispatch, and release builds do not wait for it (darwin binaries are
-cross-compiled on ubuntu; waiting once held a release for hours). OS tests are separate named jobs, not
+ruleset, so change the ruleset before renaming either. macOS tests have their
+own workflow (`macos.yml`), so a missing macOS runner (GitHub cancels the job
+after 15 minutes) does not fail the CI run. It runs on pushes to main that touch
+Go code, modules or presets, on tags and on manual dispatch; it is not a
+required check, and releases do not wait for it (darwin binaries are
+cross-compiled on ubuntu; waiting once held a release for hours). Pull requests
+only lint macOS-specific code (`icmp_darwin.go`) with GOOS=darwin; before merging
+a change to it, run `gh workflow run macOS --ref <branch>`. OS tests are separate named jobs, not
 a matrix: a matrix job skipped by `if` reports an unexpanded name that never
 matches a required check.
 Pull requests have no `paths-ignore` (a skipped required check would block

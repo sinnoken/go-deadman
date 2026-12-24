@@ -10,7 +10,7 @@ go-deadman 是以 Bubble Tea 製作的 TUI，持續對一組目標發送 ICMP pi
 - 本機不安裝、也不下載 Go，推到分支由 CI 驗證（`-race` 也只在 CI 跑）。
 - CI 會跑 `gofmt -l .` 與 `go mod tidy -diff`，go.mod 沒 tidy 或沒 gofmt 都會失敗。
 - main 的必要檢查是彙總 job「Test, lint and security scan」（`gate`）與「Test on windows-latest」，改名前要先改 ruleset。
-- OS 測試不要寫成 matrix（被 `if` 略過的 matrix job 名稱不會展開，對不上必要檢查）；macOS 測試 PR 不跑，發版不等它。
+- OS 測試不要寫成 matrix（被 `if` 略過的 matrix job 名稱不會展開，對不上必要檢查）；macOS 測試在獨立的 `macos.yml`：PR 不跑、不是必要檢查、發版不等它；改到 `icmp_darwin.go` 時，合併前先跑 `gh workflow run macOS --ref <分支>`。
 - PR 觸發不可加 `paths-ignore`（只改文件的 PR 會永遠等不到必要檢查）；每個 job 都要設 `timeout-minutes`。
 - action 一律鎖 commit SHA、工具鎖版本；更新時一併更新註解中的版本號。
 
