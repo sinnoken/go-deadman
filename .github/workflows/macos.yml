@@ -8,7 +8,7 @@ name: macOS
 
 on:
   push:
-    branches: [main, ci/macos-workflow]
+    branches: [main]
     tags: ['v*']
     # Only files that can change a test result. GitHub ignores path filters for tag pushes, so tags always run.
     paths: ['**.go', 'go.mod', 'go.sum', 'presets/**', '.github/workflows/macos.yml']
