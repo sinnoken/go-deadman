@@ -57,11 +57,16 @@ jobs:
           GH_REPO: ${{ github.repository }}
           FINDINGS: ${{ steps.check.outputs.findings }}
         run: |
-          gh issue edit 60 --body-file report.md
+          {
+            echo "The [Preset check](https://github.com/$GH_REPO/actions/workflows/presets.yml) workflow rewrites this issue every month. It is open while something needs fixing."
+            echo
+            cat report.md
+          } > body.md
+          gh issue edit 60 --body-file body.md
           state=$(gh issue view 60 --json state -q .state)
           if [ "$FINDINGS" -gt 0 ]; then
             [ "$state" = OPEN ] || gh issue reopen 60
-            gh issue comment 60 --body "Preset check: $FINDINGS targets to fix or replace. The list is in the description."
+            gh issue comment 60 --body "Preset check: $FINDINGS to fix or replace. The list is in the description."
           elif [ "$state" = OPEN ]; then
             gh issue close 60 --comment "Preset check: nothing to fix."
           fi

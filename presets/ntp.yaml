@@ -19,7 +19,7 @@ devices:
   - name: "JP NICT"
     host: "ntp.nict.jp"
   - name: "US NIST"
-    host: "time.nist.gov"
+    host: "time-a-b.nist.gov"
   - name: "--- NTP pool"
   - name: "pool.ntp.org"
     host: "pool.ntp.org"
