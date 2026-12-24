@@ -1,0 +1,32 @@
+# macOS tests run apart from CI (build.yml) because GitHub sometimes has no macOS runner: it cancels the
+# job after 15 minutes of waiting, which used to turn the whole CI run red. This is not a required check.
+# Pull requests only get the GOOS=darwin lint in build.yml; before merging a change to icmp_darwin.go, run
+#   gh workflow run macOS --ref <branch>
+# Releases do not wait for it: darwin binaries are cross-compiled on ubuntu (the Go linker signs them ad hoc),
+# and waiting for a runner once held the v1.17.0 release for hours.
+name: macOS
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    # Only files that can change a test result. GitHub ignores path filters for tag pushes, so tags always run.
+    paths: ['**.go', 'go.mod', 'go.sum', 'presets/**', '.github/workflows/macos.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-macos:
+    name: Test on macos-latest
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+
+      - run: go test -count=1 ./...
